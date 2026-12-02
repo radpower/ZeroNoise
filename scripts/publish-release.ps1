@@ -34,15 +34,18 @@ $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
 $tag = "v$Version"
 $downloadUrl = "https://github.com/radpower/ZeroNoise/releases/download/$tag/$installerName"
 
+$platformEntry = [ordered]@{
+    signature = $signature
+    url       = $downloadUrl
+}
+
 $manifest = [ordered]@{
     version   = $Version
     notes     = $Notes
     pub_date  = $pubDate
     platforms = [ordered]@{
-        "windows-x86_64" = [ordered]@{
-            signature = $signature
-            url       = $downloadUrl
-        }
+        "windows-x86_64"      = $platformEntry
+        "windows-x86_64-nsis" = $platformEntry
     }
 }
 
