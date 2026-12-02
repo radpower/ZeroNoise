@@ -1,6 +1,6 @@
-//! Native Windows Audio Output Device Enumerator & Instant Switcher.
-//! Uses official Win32 Core Audio (`IMMDeviceEnumerator`) + `IPolicyConfig` COM
-//! (zero external binaries, <2ms execution, 100% Anti-Cheat Safe).
+//! Native Windows Audio Output Device Switcher & Per-App Volume Mixer.
+//! Uses official Win32 Core Audio (`IMMDeviceEnumerator`, `IAudioSessionManager2`,
+//! `ISimpleAudioVolume`) + `IPolicyConfig` COM — zero external binaries, 100% Anti-Cheat Safe.
 
 use serde::Serialize;
 
@@ -12,32 +12,45 @@ pub struct AudioDeviceInfo {
     pub is_default: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AudioSessionInfo {
+    pub pid: u32,
+    pub name: String,
+    pub volume_percent: u32,
+    pub muted: bool,
+}
+
 #[cfg(windows)]
 mod win_audio {
-    use super::AudioDeviceInfo;
+    use super::{AudioDeviceInfo, AudioSessionInfo};
+    use std::collections::HashMap;
     use std::ffi::c_void;
-    use windows::core::{GUID, HRESULT, PCWSTR};
+    use windows::core::{GUID, HRESULT, Interface, PCWSTR};
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
+    use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Media::Audio::{
-        eConsole, eMultimedia, eCommunications, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+        eCommunications, eConsole, eMultimedia, eRender, IAudioSessionControl2,
+        IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator,
         DEVICE_STATE_ACTIVE, ERole,
     };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
         COINIT_MULTITHREADED, STGM_READ,
     };
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
 
-    // Standard Windows PolicyConfigClient CLSID & IPolicyConfig IID (used by EarTrumpet / SoundSwitch)
     const CLSID_POLICY_CONFIG_CLIENT: GUID = GUID::from_u128(0x870af99c_171d_4f9e_af0d_e63df40c2bc9);
     const IID_IPOLICY_CONFIG: GUID = GUID::from_u128(0xf8679f50_850a_41cf_9c72_430f290290c8);
 
     #[repr(C)]
     struct IPolicyConfigVtbl {
-        // IUnknown (0..2)
         query_interface: *const c_void,
         add_ref: *const c_void,
         release: unsafe extern "system" fn(*mut c_void) -> u32,
-        // IPolicyConfig methods (3..12)
         _get_mix_format: *const c_void,
         _get_device_format: *const c_void,
         _reset_device_format: *const c_void,
@@ -48,9 +61,7 @@ mod win_audio {
         _set_share_mode: *const c_void,
         _get_property_value: *const c_void,
         _set_property_value: *const c_void,
-        // Method #13: SetDefaultEndpoint(PCWSTR wszDeviceId, ERole eRole)
-        set_default_endpoint:
-            unsafe extern "system" fn(*mut c_void, PCWSTR, ERole) -> HRESULT,
+        set_default_endpoint: unsafe extern "system" fn(*mut c_void, PCWSTR, ERole) -> HRESULT,
     }
 
     #[repr(C)]
@@ -71,6 +82,41 @@ mod win_audio {
                 unsafe { CoUninitialize() };
             }
         }
+    }
+
+    fn snapshot_pid_names() -> HashMap<u32, String> {
+        let mut map = HashMap::new();
+        unsafe {
+            let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+                return map;
+            };
+            let mut entry = PROCESSENTRY32W {
+                dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+                ..Default::default()
+            };
+            if Process32FirstW(snap, &mut entry).is_ok() {
+                loop {
+                    let nul = entry
+                        .szExeFile
+                        .iter()
+                        .position(|&c| c == 0)
+                        .unwrap_or(entry.szExeFile.len());
+                    let raw = String::from_utf16_lossy(&entry.szExeFile[..nul]);
+                    let clean = raw
+                        .trim_end_matches(".exe")
+                        .trim_end_matches(".EXE")
+                        .to_string();
+                    if !clean.is_empty() {
+                        map.insert(entry.th32ProcessID, clean);
+                    }
+                    if Process32NextW(snap, &mut entry).is_err() {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+        map
     }
 
     pub fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
@@ -139,13 +185,13 @@ mod win_audio {
 
         unsafe {
             let mut raw_ptr: *mut c_void = std::ptr::null_mut();
-            let hr = windows::Win32::System::Com::CoCreateInstance::<_, windows::core::IUnknown>(
+            let hr = CoCreateInstance::<_, windows::core::IUnknown>(
                 &CLSID_POLICY_CONFIG_CLIENT,
                 None,
                 CLSCTX_ALL,
             );
             let unk = hr.map_err(|e| format!("Audio PolicyConfig unavailable: {e}"))?;
-            let qi_hr = windows::core::Interface::query(&unk, &IID_IPOLICY_CONFIG, &mut raw_ptr);
+            let qi_hr = Interface::query(&unk, &IID_IPOLICY_CONFIG, &mut raw_ptr);
             if qi_hr.is_err() || raw_ptr.is_null() {
                 return Err("Could not bind Windows IPolicyConfig interface.".to_string());
             }
@@ -159,17 +205,125 @@ mod win_audio {
             release_fn(raw_ptr);
 
             if r1.is_err() && r2.is_err() {
-                return Err(format!("Failed to switch audio output device (0x{:08X}).", r1.0 as u32));
+                return Err(format!(
+                    "Failed to switch audio output device (0x{:08X}).",
+                    r1.0 as u32
+                ));
             }
         }
 
         list_audio_devices()
     }
+
+    pub fn list_audio_sessions() -> Result<Vec<AudioSessionInfo>, String> {
+        let _com = ComGuard::init();
+        let pid_names = snapshot_pid_names();
+
+        unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                    .map_err(|e| format!("Core Audio unavailable: {e}"))?;
+            let device = enumerator
+                .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                .or_else(|_| enumerator.GetDefaultAudioEndpoint(eRender, eConsole))
+                .map_err(|e| format!("No active audio endpoint: {e}"))?;
+
+            let mgr: IAudioSessionManager2 = device
+                .Activate(CLSCTX_ALL, None)
+                .map_err(|e| format!("Audio session manager unavailable: {e}"))?;
+            let session_enum = mgr
+                .GetSessionEnumerator()
+                .map_err(|e| format!("Failed to enumerate audio sessions: {e}"))?;
+            let count = session_enum.GetCount().unwrap_or(0);
+
+            let mut by_pid: HashMap<u32, AudioSessionInfo> = HashMap::new();
+            for i in 0..count {
+                let Ok(ctrl) = session_enum.GetSession(i) else {
+                    continue;
+                };
+                let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                    continue;
+                };
+                let pid = ctrl2.GetProcessId().unwrap_or(0);
+                if pid == 0 {
+                    continue;
+                }
+                let Ok(vol_iface) = ctrl.cast::<ISimpleAudioVolume>() else {
+                    continue;
+                };
+                let vol = vol_iface.GetMasterVolume().unwrap_or(1.0);
+                let muted = vol_iface.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+
+                let name = pid_names
+                    .get(&pid)
+                    .cloned()
+                    .unwrap_or_else(|| format!("App #{pid}"));
+
+                by_pid.entry(pid).or_insert(AudioSessionInfo {
+                    pid,
+                    name,
+                    volume_percent: (vol.clamp(0.0, 1.0) * 100.0).round() as u32,
+                    muted,
+                });
+            }
+
+            let mut list: Vec<AudioSessionInfo> = by_pid.into_values().collect();
+            list.sort_by(|a, b| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()));
+            Ok(list)
+        }
+    }
+
+    pub fn update_audio_session(
+        target_pid: u32,
+        volume_percent: Option<u32>,
+        muted: Option<bool>,
+    ) -> Result<Vec<AudioSessionInfo>, String> {
+        let _com = ComGuard::init();
+        unsafe {
+            let enumerator: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                    .map_err(|e| format!("Core Audio unavailable: {e}"))?;
+            let device = enumerator
+                .GetDefaultAudioEndpoint(eRender, eMultimedia)
+                .or_else(|_| enumerator.GetDefaultAudioEndpoint(eRender, eConsole))
+                .map_err(|e| format!("No active audio endpoint: {e}"))?;
+
+            let mgr: IAudioSessionManager2 = device
+                .Activate(CLSCTX_ALL, None)
+                .map_err(|e| format!("Audio session manager unavailable: {e}"))?;
+            let session_enum = mgr
+                .GetSessionEnumerator()
+                .map_err(|e| format!("Failed to enumerate audio sessions: {e}"))?;
+            let count = session_enum.GetCount().unwrap_or(0);
+
+            for i in 0..count {
+                let Ok(ctrl) = session_enum.GetSession(i) else {
+                    continue;
+                };
+                let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+                    continue;
+                };
+                if ctrl2.GetProcessId().unwrap_or(0) != target_pid {
+                    continue;
+                }
+                if let Ok(vol_iface) = ctrl.cast::<ISimpleAudioVolume>() {
+                    if let Some(pct) = volume_percent {
+                        let f = (pct.min(100) as f32) / 100.0;
+                        let _ = vol_iface.SetMasterVolume(f, std::ptr::null());
+                    }
+                    if let Some(m) = muted {
+                        let _ = vol_iface.SetMute(m, std::ptr::null());
+                    }
+                }
+            }
+        }
+        list_audio_sessions()
+    }
 }
 
 #[cfg(not(windows))]
 mod win_audio {
-    use super::AudioDeviceInfo;
+    use super::{AudioDeviceInfo, AudioSessionInfo};
 
     pub fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
         Ok(Vec::new())
@@ -178,6 +332,20 @@ mod win_audio {
     pub fn set_default_audio_device(_device_id: &str) -> Result<Vec<AudioDeviceInfo>, String> {
         Err("Audio switching is only available on Windows.".to_string())
     }
+
+    pub fn list_audio_sessions() -> Result<Vec<AudioSessionInfo>, String> {
+        Ok(Vec::new())
+    }
+
+    pub fn update_audio_session(
+        _target_pid: u32,
+        _volume_percent: Option<u32>,
+        _muted: Option<bool>,
+    ) -> Result<Vec<AudioSessionInfo>, String> {
+        Err("Audio mixer is only available on Windows.".to_string())
+    }
 }
 
-pub use win_audio::{list_audio_devices, set_default_audio_device};
+pub use win_audio::{
+    list_audio_devices, list_audio_sessions, set_default_audio_device, update_audio_session,
+};

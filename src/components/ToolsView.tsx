@@ -4,11 +4,16 @@ import { listen } from "@tauri-apps/api/event";
 import {
   Activity,
   AlertTriangle,
+  Archive,
   Check,
   CheckCircle2,
+  Clock,
+  FolderOpen,
+  FolderPlus,
   Globe,
   HardDrive,
   Headphones,
+  HeartPulse,
   Loader2,
   Monitor,
   Play,
@@ -19,22 +24,30 @@ import {
   Search,
   Shield,
   ShieldCheck,
+  Sliders,
+  Sparkles,
   Square,
+  Thermometer,
   Trash2,
   Volume2,
+  VolumeX,
   Wifi,
 } from "lucide-react";
 import { OoklaSpeedtestCard } from "./OoklaSpeedtestCard";
+import { MousePollingTester } from "./MousePollingTester";
 import { Sparkline } from "./Sparkline";
 import type {
   AppPreferences,
   AudioDeviceInfo,
+  AudioSessionInfo,
   CleanCategoryInfo,
   CleanExecutionResult,
+  ConfigBackupsOverview,
   DiskDriveInfo,
   DisplayMonitorInfo,
   DnsBenchmarkItem,
   GameServerPingItem,
+  PhysicalDiskHealth,
   PingMonitorTick,
   ProfilesStateSnapshot,
   StartupAppEntry,
@@ -84,16 +97,19 @@ export function ToolsView({
   const [monitorTick, setMonitorTick] = useState<PingMonitorTick | null>(null);
   const [monitorHistory, setMonitorHistory] = useState<number[]>([]);
 
-  // Display & Audio state
+  // Display, Audio Switcher & Per-App Volume Mixer state
   const [displays, setDisplays] = useState<DisplayMonitorInfo[]>([]);
   const [loadingDisplays, setLoadingDisplays] = useState(false);
   const [busyDisplay, setBusyDisplay] = useState<string | null>(null);
   const [audioDevices, setAudioDevices] = useState<AudioDeviceInfo[]>([]);
+  const [audioSessions, setAudioSessions] = useState<AudioSessionInfo[]>([]);
   const [loadingAudio, setLoadingAudio] = useState(false);
   const [busyAudioId, setBusyAudioId] = useState<string | null>(null);
 
-  // Storage & Cleaner state
+  // Storage, S.M.A.R.T. Lifespan & Cleaner state
+  const [physicalDisks, setPhysicalDisks] = useState<PhysicalDiskHealth[]>([]);
   const [drives, setDrives] = useState<DiskDriveInfo[]>([]);
+  const [trimmingDrive, setTrimmingDrive] = useState<string | null>(null);
   const [cleanCategories, setCleanCategories] = useState<CleanCategoryInfo[]>([]);
   const [selectedCleanIds, setSelectedCleanIds] = useState<string[]>([
     "user_temp",
@@ -101,6 +117,10 @@ export function ToolsView({
     "dx_shader_cache",
     "nvidia_cache",
     "amd_cache",
+    "discord_cache",
+    "steam_html_cache",
+    "epic_webcache",
+    "crash_dumps",
     "delivery_opt_cache",
   ]);
   const [scanningJunk, setScanningJunk] = useState(false);
@@ -108,11 +128,13 @@ export function ToolsView({
   const [lastCleanResult, setLastCleanResult] =
     useState<CleanExecutionResult | null>(null);
 
-  // Startup Manager state
+  // Startup & Game Config Backups state
   const [startupApps, setStartupApps] = useState<StartupAppEntry[]>([]);
   const [startupQuery, setStartupQuery] = useState("");
   const [loadingStartup, setLoadingStartup] = useState(false);
   const [busyStartupId, setBusyStartupId] = useState<string | null>(null);
+  const [backups, setBackups] = useState<ConfigBackupsOverview | null>(null);
+  const [backingUpId, setBackingUpId] = useState<string | null>(null);
 
   // Live Packet Loss listener
   useEffect(() => {
@@ -205,18 +227,20 @@ export function ToolsView({
     }
   };
 
-  // Display & Audio handlers
+  // Display, Audio Switcher & App Volume Mixer handlers
   const handleLoadDisplayAudio = useCallback(async () => {
     if (!isTauriRuntime()) return;
     setLoadingDisplays(true);
     setLoadingAudio(true);
     try {
-      const [mons, devs] = await Promise.all([
+      const [mons, devs, sessions] = await Promise.all([
         invoke<DisplayMonitorInfo[]>("list_displays"),
         invoke<AudioDeviceInfo[]>("list_audio_devices"),
+        invoke<AudioSessionInfo[]>("list_audio_sessions"),
       ]);
       setDisplays(mons);
       setAudioDevices(devs);
+      setAudioSessions(sessions);
     } catch {
       // ignore
     } finally {
@@ -254,6 +278,8 @@ export function ToolsView({
         { deviceId: device.id }
       );
       setAudioDevices(updated);
+      const sessions = await invoke<AudioSessionInfo[]>("list_audio_sessions");
+      setAudioSessions(sessions);
       onNotify("success", `Audio switched to ${device.name}.`);
     } catch (err) {
       onNotify(
@@ -281,23 +307,58 @@ export function ToolsView({
       onNotify(
         "success",
         deviceId
-          ? "Focus Mode will auto-switch to this audio device when active."
+          ? "Focus Mode will auto-switch to this audio device."
           : "Auto audio switching disabled."
       );
     } catch (err) {
-      onNotify("error", typeof err === "string" ? err : "Failed to save audio rule.");
+      onNotify("error", typeof err === "string" ? err : "Failed to save rule.");
     }
   };
 
-  // Storage & Cleaner handlers
+  const handleSessionVolume = async (pid: number, volumePercent: number) => {
+    setAudioSessions((prev) =>
+      prev.map((s) => (s.pid === pid ? { ...s, volumePercent } : s))
+    );
+    if (!isTauriRuntime()) return;
+    try {
+      await invoke("update_audio_session", {
+        pid,
+        volumePercent,
+        muted: null,
+      });
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleSessionMute = async (pid: number, nextMuted: boolean) => {
+    setAudioSessions((prev) =>
+      prev.map((s) => (s.pid === pid ? { ...s, muted: nextMuted } : s))
+    );
+    if (!isTauriRuntime()) return;
+    try {
+      const updated = await invoke<AudioSessionInfo[]>("update_audio_session", {
+        pid,
+        volumePercent: null,
+        muted: nextMuted,
+      });
+      setAudioSessions(updated);
+    } catch {
+      // ignore
+    }
+  };
+
+  // Storage, S.M.A.R.T. Lifespan & Cleaner handlers
   const handleScanStorageAndJunk = useCallback(async () => {
     if (!isTauriRuntime() || scanningJunk) return;
     setScanningJunk(true);
     try {
-      const [diskList, cats] = await Promise.all([
+      const [physList, diskList, cats] = await Promise.all([
+        invoke<PhysicalDiskHealth[]>("list_physical_disk_health"),
         invoke<DiskDriveInfo[]>("list_storage_drives"),
         invoke<CleanCategoryInfo[]>("scan_cleanable_junk"),
       ]);
+      setPhysicalDisks(physList);
       setDrives(diskList);
       setCleanCategories(cats);
       setSelectedCleanIds(
@@ -307,6 +368,21 @@ export function ToolsView({
       setScanningJunk(false);
     }
   }, [scanningJunk]);
+
+  const handleTrimSsd = async (mountPoint: string) => {
+    if (!isTauriRuntime() || trimmingDrive) return;
+    setTrimmingDrive(mountPoint);
+    try {
+      const msg = await invoke<string>("run_ssd_retrim", {
+        driveLetter: mountPoint,
+      });
+      onNotify("success", msg);
+    } catch (err) {
+      onNotify("error", typeof err === "string" ? err : "SSD TRIM failed.");
+    } finally {
+      setTrimmingDrive(null);
+    }
+  };
 
   const handleRunCleanup = async () => {
     if (!isTauriRuntime() || cleaningJunk || selectedCleanIds.length === 0) {
@@ -335,17 +411,21 @@ export function ToolsView({
     );
   };
 
-  // Startup handlers
-  const handleLoadStartup = useCallback(async () => {
-    if (!isTauriRuntime() || loadingStartup) return;
+  // Startup & Config Backups handlers
+  const handleLoadStartupAndBackups = useCallback(async () => {
+    if (!isTauriRuntime()) return;
     setLoadingStartup(true);
     try {
-      const list = await invoke<StartupAppEntry[]>("list_startup_apps");
+      const [list, bkp] = await Promise.all([
+        invoke<StartupAppEntry[]>("list_startup_apps"),
+        invoke<ConfigBackupsOverview>("list_config_backups"),
+      ]);
       setStartupApps(list);
+      setBackups(bkp);
     } finally {
       setLoadingStartup(false);
     }
-  }, [loadingStartup]);
+  }, []);
 
   const handleToggleStartup = async (app: StartupAppEntry) => {
     if (!isTauriRuntime() || busyStartupId || app.isProtected) return;
@@ -367,6 +447,52 @@ export function ToolsView({
     }
   };
 
+  const handleCreateConfigBackup = async (targetId: string, name: string) => {
+    if (!isTauriRuntime() || backingUpId) return;
+    setBackingUpId(targetId);
+    try {
+      const updated = await invoke<ConfigBackupsOverview>(
+        "create_config_backup",
+        { targetId }
+      );
+      setBackups(updated);
+      onNotify("success", `Backup ZIP created for ${name}!`);
+    } catch (err) {
+      onNotify("error", typeof err === "string" ? err : "Backup failed.");
+    } finally {
+      setBackingUpId(null);
+    }
+  };
+
+  const handleAddBackupFolder = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const updated = await invoke<ConfigBackupsOverview | null>(
+        "add_custom_backup_folder"
+      );
+      if (updated) {
+        setBackups(updated);
+        onNotify("success", "Custom config folder added.");
+      }
+    } catch (err) {
+      onNotify("error", typeof err === "string" ? err : "Could not add folder.");
+    }
+  };
+
+  const handleDeleteArchive = async (fileName: string) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const updated = await invoke<ConfigBackupsOverview>(
+        "delete_backup_archive",
+        { fileName }
+      );
+      setBackups(updated);
+      onNotify("info", `Deleted ${fileName}.`);
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
     if (subTab === "network") {
@@ -377,7 +503,7 @@ export function ToolsView({
     } else if (subTab === "storage") {
       if (cleanCategories.length === 0) handleScanStorageAndJunk();
     } else if (subTab === "startup") {
-      if (startupApps.length === 0) handleLoadStartup();
+      if (startupApps.length === 0 && !backups) handleLoadStartupAndBackups();
     }
   }, [
     subTab,
@@ -386,11 +512,12 @@ export function ToolsView({
     displays.length,
     cleanCategories.length,
     startupApps.length,
+    backups,
     handleBenchmarkDns,
     handlePingGameServers,
     handleLoadDisplayAudio,
     handleScanStorageAndJunk,
-    handleLoadStartup,
+    handleLoadStartupAndBackups,
   ]);
 
   const totalSelectedMb = useMemo(
@@ -430,8 +557,8 @@ export function ToolsView({
             Tools
           </h1>
           <p className="text-[13px] text-zinc-400 mt-0.5">
-            Speedtest, packet loss monitor, Display Hz, Audio switcher, SSD &amp;
-            cleaner.
+            Speedtest, packet loss, Display Hz, Audio mixer, Mouse Hz, S.M.A.R.T.
+            SSD health &amp; backups.
           </p>
         </div>
 
@@ -439,9 +566,9 @@ export function ToolsView({
           {(
             [
               { id: "network", label: "Network", icon: Wifi },
-              { id: "display", label: "Display & Audio", icon: Monitor },
+              { id: "display", label: "Audio & Display", icon: Monitor },
               { id: "storage", label: "Storage", icon: HardDrive },
-              { id: "startup", label: "Startup", icon: Power },
+              { id: "startup", label: "Startup & Backups", icon: Power },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -465,13 +592,13 @@ export function ToolsView({
       </div>
 
       {/* =================================================================== */}
-      {/* TAB 1: NETWORK (60FPS SPEEDTEST + PACKET LOSS MONITOR + DNS)        */}
+      {/* TAB 1: NETWORK (60FPS SPEEDTEST + HISTORY + PACKET LOSS + DNS)      */}
       {/* =================================================================== */}
       {subTab === "network" && (
         <div className="space-y-5 animate-view-enter">
           <OoklaSpeedtestCard previewMode={previewMode} onNotify={onNotify} />
 
-          {/* Continuous Packet Loss & Live Ping Monitor (Mini PingPlotter) */}
+          {/* Continuous Packet Loss & Live Ping Monitor */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
@@ -737,7 +864,7 @@ export function ToolsView({
       )}
 
       {/* =================================================================== */}
-      {/* TAB 2: DISPLAY REFRESH RATE (HZ) GUARD & AUDIO OUTPUT SWITCHER      */}
+      {/* TAB 2: AUDIO, PER-APP MIXER, DISPLAY HZ & MOUSE POLLING TESTER      */}
       {/* =================================================================== */}
       {subTab === "display" && (
         <div className="space-y-5 animate-view-enter">
@@ -751,8 +878,7 @@ export function ToolsView({
                     Display Refresh Rate (Hz) Guard
                   </h2>
                   <p className="text-[12px] text-zinc-400">
-                    Ensures your monitors are running at their maximum refresh
-                    rate (never stuck at 60 Hz).
+                    Ensures your monitors run at max Hz (never stuck at 60 Hz).
                   </p>
                 </div>
               </div>
@@ -773,108 +899,98 @@ export function ToolsView({
             </div>
 
             <div className="space-y-3">
-              {displays.length === 0 ? (
-                <div className="py-6 text-center text-[12.5px] text-zinc-500">
-                  {loadingDisplays
-                    ? "Detecting monitors..."
-                    : "No active monitors detected."}
-                </div>
-              ) : (
-                displays.map((mon) => (
-                  <div
-                    key={mon.deviceName}
-                    className={`rounded-xl p-4 border space-y-3 ${
-                      mon.suboptimalHz
-                        ? "bg-amber-500/[0.06] border-amber-500/35"
-                        : "bg-white/[0.02] border-white/[0.06]"
-                    }`}
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-[14px] font-semibold text-zinc-100">
-                            {mon.friendlyName}
+              {displays.map((mon) => (
+                <div
+                  key={mon.deviceName}
+                  className={`rounded-xl p-4 border space-y-3 ${
+                    mon.suboptimalHz
+                      ? "bg-amber-500/[0.06] border-amber-500/35"
+                      : "bg-white/[0.02] border-white/[0.06]"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[14px] font-semibold text-zinc-100">
+                          {mon.friendlyName}
+                        </span>
+                        {mon.isPrimary && (
+                          <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
+                            Primary
                           </span>
-                          {mon.isPrimary && (
-                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-                              Primary
-                            </span>
-                          )}
-                          {mon.suboptimalHz && (
-                            <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">
-                              <AlertTriangle className="w-3 h-3" />
-                              Running below {mon.maxHz} Hz!
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[12px] font-mono text-zinc-400 mt-0.5">
-                          {mon.width} × {mon.height} · Current:{" "}
-                          <strong className="text-zinc-100">
-                            {mon.currentHz} Hz
-                          </strong>{" "}
-                          (Max: {mon.maxHz} Hz)
-                        </p>
+                        )}
+                        {mon.suboptimalHz && (
+                          <span className="inline-flex items-center gap-1 text-[10.5px] font-medium px-2 py-0.5 rounded bg-amber-500/20 text-amber-300">
+                            <AlertTriangle className="w-3 h-3" />
+                            Below {mon.maxHz} Hz!
+                          </span>
+                        )}
                       </div>
-
-                      {mon.suboptimalHz && (
-                        <button
-                          type="button"
-                          disabled={busyDisplay === mon.deviceName}
-                          onClick={() => handleSetHz(mon.deviceName, mon.maxHz)}
-                          className="px-3.5 py-1.5 rounded-xl text-[12px] font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition-colors cursor-pointer"
-                        >
-                          Switch to {mon.maxHz} Hz
-                        </button>
-                      )}
+                      <p className="text-[12px] font-mono text-zinc-400 mt-0.5">
+                        {mon.width} × {mon.height} ·{" "}
+                        <strong className="text-zinc-100">
+                          {mon.currentHz} Hz
+                        </strong>{" "}
+                        (Max: {mon.maxHz} Hz)
+                      </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {mon.availableHz.map((hz) => {
-                        const isCur = hz === mon.currentHz;
-                        return (
-                          <button
-                            key={hz}
-                            type="button"
-                            disabled={isCur || busyDisplay === mon.deviceName}
-                            onClick={() => handleSetHz(mon.deviceName, hz)}
-                            className={`px-2.5 py-1 rounded-lg text-[11.5px] font-mono transition-colors ${
-                              isCur
-                                ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 cursor-default"
-                                : "bg-white/[0.04] hover:bg-white/[0.1] text-zinc-300 border border-white/[0.07] cursor-pointer"
-                            }`}
-                          >
-                            {hz} Hz
-                          </button>
-                        );
-                      })}
-                    </div>
+                    {mon.suboptimalHz && (
+                      <button
+                        type="button"
+                        disabled={busyDisplay === mon.deviceName}
+                        onClick={() => handleSetHz(mon.deviceName, mon.maxHz)}
+                        className="px-3.5 py-1.5 rounded-xl text-[12px] font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition-colors cursor-pointer"
+                      >
+                        Switch to {mon.maxHz} Hz
+                      </button>
+                    )}
                   </div>
-                ))
-              )}
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {mon.availableHz.map((hz) => {
+                      const isCur = hz === mon.currentHz;
+                      return (
+                        <button
+                          key={hz}
+                          type="button"
+                          disabled={isCur || busyDisplay === mon.deviceName}
+                          onClick={() => handleSetHz(mon.deviceName, hz)}
+                          className={`px-2.5 py-1 rounded-lg text-[11.5px] font-mono transition-colors ${
+                            isCur
+                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 cursor-default"
+                              : "bg-white/[0.04] hover:bg-white/[0.1] text-zinc-300 border border-white/[0.07] cursor-pointer"
+                          }`}
+                        >
+                          {hz} Hz
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ))}
             </div>
           </div>
 
-          {/* Audio Output Quick Switcher */}
+          {/* Audio Output Switcher */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2.5">
-                <Headphones className="w-4.5 h-4.5 text-cyan-400" />
-                <div>
-                  <h2 className="text-[15px] font-semibold text-zinc-100">
-                    Audio Output Quick Switcher
-                  </h2>
-                  <p className="text-[12px] text-zinc-400">
-                    Switch between Headset and Speakers in 1 click, or
-                    auto-switch when Focus Mode activates.
-                  </p>
-                </div>
+            <div className="flex items-center gap-2.5">
+              <Headphones className="w-4.5 h-4.5 text-cyan-400" />
+              <div>
+                <h2 className="text-[15px] font-semibold text-zinc-100">
+                  Audio Output Switcher
+                </h2>
+                <p className="text-[12px] text-zinc-400">
+                  Switch Headset ↔ Speakers in 1 click or auto-switch on Focus
+                  Mode.
+                </p>
               </div>
             </div>
 
             <div className="space-y-2">
               {loadingAudio && audioDevices.length === 0 ? (
-                <div className="py-6 text-center text-[12.5px] text-zinc-500">
-                  Loading Windows audio devices...
+                <div className="py-4 text-center text-[12.5px] text-zinc-500">
+                  Loading audio devices...
                 </div>
               ) : (
                 audioDevices.map((dev) => (
@@ -883,7 +999,7 @@ export function ToolsView({
                     type="button"
                     disabled={dev.isDefault || busyAudioId === dev.id}
                     onClick={() => handleSelectAudio(dev)}
-                    className={`w-full rounded-xl px-4 py-3 border flex items-center justify-between gap-3 text-left transition-colors ${
+                    className={`w-full rounded-xl px-4 py-2.5 border flex items-center justify-between gap-3 text-left transition-colors ${
                       dev.isDefault
                         ? "bg-emerald-500/[0.07] border-emerald-500/30 text-zinc-100 cursor-default"
                         : "bg-white/[0.02] hover:bg-white/[0.05] border-white/[0.06] text-zinc-300 cursor-pointer"
@@ -899,7 +1015,6 @@ export function ToolsView({
                         {dev.name}
                       </span>
                     </span>
-
                     {dev.isDefault ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-300 shrink-0">
                         <Check className="w-3.5 h-3.5" />
@@ -907,7 +1022,7 @@ export function ToolsView({
                       </span>
                     ) : (
                       <span className="text-[11.5px] text-zinc-400 shrink-0">
-                        {busyAudioId === dev.id ? "Switching..." : "Select"}
+                        Select
                       </span>
                     )}
                   </button>
@@ -915,7 +1030,6 @@ export function ToolsView({
               )}
             </div>
 
-            {/* Auto-Switch on Focus Mode */}
             {preferences && audioDevices.length > 0 && (
               <div className="pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
                 <div>
@@ -923,15 +1037,13 @@ export function ToolsView({
                     Auto-Switch Audio on Focus Mode
                   </p>
                   <p className="text-[11.5px] text-zinc-400">
-                    Automatically switches to your gaming headset in-game and
-                    restores previous output on exit.
+                    Switches to your gaming headset in-game and reverts on exit.
                   </p>
                 </div>
-
                 <select
                   value={preferences.gamingAudioDeviceId ?? ""}
                   onChange={(e) => handleSetFocusAudioDevice(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl bg-zinc-950 border border-white/[0.09] text-[12px] text-zinc-200 max-w-[230px] focus:outline-none focus:border-emerald-500/50 cursor-pointer"
+                  className="px-3 py-1.5 rounded-xl bg-zinc-950 border border-white/[0.09] text-[12px] text-zinc-200 max-w-[230px] cursor-pointer"
                 >
                   <option value="">Disabled (Keep current)</option>
                   {audioDevices.map((d) => (
@@ -943,15 +1055,196 @@ export function ToolsView({
               </div>
             )}
           </div>
+
+          {/* Per-App Volume Mixer (Windows Core Audio) */}
+          <div className="glass-panel rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Sliders className="w-4.5 h-4.5 text-emerald-400" />
+                <div>
+                  <h2 className="text-[15px] font-semibold text-zinc-100">
+                    Per-App Volume Mixer
+                  </h2>
+                  <p className="text-[12px] text-zinc-400">
+                    Control individual volume or mute Discord, Spotify, browsers,
+                    and games natively.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {audioSessions.length === 0 ? (
+              <p className="text-[12.5px] text-zinc-500 py-4 text-center">
+                No active app audio streams right now. Play audio in an app and
+                click Refresh.
+              </p>
+            ) : (
+              <div className="space-y-2.5">
+                {audioSessions.map((sess) => (
+                  <div
+                    key={sess.pid}
+                    className="rounded-xl px-4 py-2.5 bg-white/[0.02] border border-white/[0.06] flex items-center justify-between gap-4"
+                  >
+                    <div className="flex items-center gap-2.5 w-40 shrink-0 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() => handleSessionMute(sess.pid, !sess.muted)}
+                        title={sess.muted ? "Unmute" : "Mute"}
+                        className={`p-1.5 rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                          sess.muted
+                            ? "bg-rose-500/15 border-rose-500/30 text-rose-300"
+                            : "bg-white/[0.04] border-white/[0.07] text-zinc-300 hover:text-emerald-300"
+                        }`}
+                      >
+                        {sess.muted ? (
+                          <VolumeX className="w-3.5 h-3.5" />
+                        ) : (
+                          <Volume2 className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                      <span className="text-[12.5px] font-medium text-zinc-100 truncate">
+                        {sess.name}
+                      </span>
+                    </div>
+
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={sess.volumePercent}
+                      onChange={(e) =>
+                        handleSessionVolume(sess.pid, Number(e.target.value))
+                      }
+                      className="flex-1 accent-emerald-500 cursor-pointer"
+                    />
+
+                    <span className="w-10 text-right text-[12px] font-mono tabular-nums text-zinc-300 shrink-0">
+                      {sess.muted ? "Mute" : `${sess.volumePercent}%`}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Mouse Polling Rate (Hz) Tester */}
+          <MousePollingTester />
         </div>
       )}
 
       {/* =================================================================== */}
-      {/* TAB 3: STORAGE & SSD HEALTH + TEMP & SHADER CLEANER                 */}
+      {/* TAB 3: S.M.A.R.T. DISK LIFESPAN + TRIM + EXPANDED CLEANER           */}
       {/* =================================================================== */}
       {subTab === "storage" && (
         <div className="space-y-5 animate-view-enter">
-          {/* SSD / NVMe Drives Grid */}
+          {/* Physical Disk S.M.A.R.T. Health & Lifespan Cycles */}
+          {physicalDisks.length > 0 && (
+            <div className="glass-panel rounded-2xl p-5 space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5">
+                  <HeartPulse className="w-4.5 h-4.5 text-emerald-400" />
+                  <div>
+                    <h2 className="text-[15px] font-semibold text-zinc-100">
+                      Disk Health &amp; Lifespan Cycles (S.M.A.R.T.)
+                    </h2>
+                    <p className="text-[12px] text-zinc-400">
+                      Native Windows Storage Reliability counters — zero kernel
+                      drivers, 100% anti-cheat safe.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {physicalDisks.map((pd, idx) => {
+                  const life = pd.lifespanRemainingPercent;
+                  const isHealthy = pd.healthStatus
+                    .toLowerCase()
+                    .includes("healthy");
+                  const lifeColor =
+                    life === null
+                      ? "bg-cyan-400"
+                      : life >= 75
+                      ? "bg-emerald-400"
+                      : life >= 40
+                      ? "bg-amber-400"
+                      : "bg-rose-500";
+
+                  return (
+                    <div
+                      key={`${pd.friendlyName}-${idx}`}
+                      className="rounded-xl p-4 bg-white/[0.02] border border-white/[0.06] space-y-3"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[13.5px] font-semibold text-zinc-100 truncate">
+                            {pd.friendlyName}
+                          </p>
+                          <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
+                            {pd.busType} · {pd.mediaType} ·{" "}
+                            {pd.sizeGb.toFixed(0)} GB
+                          </p>
+                        </div>
+                        <span
+                          className={`text-[10px] font-semibold uppercase px-2 py-0.5 rounded-full shrink-0 ${
+                            isHealthy
+                              ? "bg-emerald-500/15 text-emerald-300"
+                              : "bg-amber-500/20 text-amber-300"
+                          }`}
+                        >
+                          {pd.healthStatus}
+                        </span>
+                      </div>
+
+                      {/* Remaining Lifespan Bar */}
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[11.5px]">
+                          <span className="text-zinc-400">
+                            Remaining Lifespan
+                          </span>
+                          <span className="font-mono font-semibold text-zinc-100 tabular-nums">
+                            {life !== null
+                              ? `${life}% (${pd.wearPercent}% wear)`
+                              : "Healthy (No wear counter)"}
+                          </span>
+                        </div>
+                        <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${lifeColor}`}
+                            style={{ width: `${life ?? 100}%` }}
+                          />
+                        </div>
+                      </div>
+
+                      {/* Power-On Hours + Temp + Errors */}
+                      <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] font-mono text-zinc-400">
+                        {pd.powerOnHours !== null && (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-cyan-400" />
+                            {pd.powerOnHours.toLocaleString()}h on
+                          </span>
+                        )}
+                        {pd.temperatureC !== null && (
+                          <span className="inline-flex items-center gap-1">
+                            <Thermometer className="w-3 h-3 text-amber-400" />
+                            {pd.temperatureC}°C
+                          </span>
+                        )}
+                        {(pd.readErrors ?? 0) + (pd.writeErrors ?? 0) > 0 && (
+                          <span className="text-rose-400">
+                            {(pd.readErrors ?? 0) + (pd.writeErrors ?? 0)}{" "}
+                            errors
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Logical Partitions + Safe SSD TRIM */}
           {drives.length > 0 && (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
               {drives.map((disk) => (
@@ -974,9 +1267,22 @@ export function ToolsView({
                         {disk.mountPoint} {disk.name}
                       </span>
                     </div>
-                    <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.05] text-zinc-400 shrink-0">
-                      {disk.kind}
-                    </span>
+                    {disk.isSsd && (
+                      <button
+                        type="button"
+                        disabled={trimmingDrive === disk.mountPoint}
+                        onClick={() => handleTrimSsd(disk.mountPoint)}
+                        title="Run safe Windows ReTrim on this SSD"
+                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10.5px] font-medium bg-emerald-500/12 hover:bg-emerald-500/22 text-emerald-300 border border-emerald-500/25 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
+                      >
+                        {trimmingDrive === disk.mountPoint ? (
+                          <Loader2 className="w-3 h-3 animate-spin" />
+                        ) : (
+                          <Sparkles className="w-3 h-3" />
+                        )}
+                        <span>TRIM</span>
+                      </button>
+                    )}
                   </div>
 
                   <div className="h-2 w-full rounded-full bg-white/[0.06] overflow-hidden">
@@ -999,30 +1305,23 @@ export function ToolsView({
                       {disk.usedPercent.toFixed(0)}%)
                     </span>
                   </div>
-
-                  {disk.lowSpaceWarning && (
-                    <p className="text-[11px] text-amber-300 flex items-center gap-1.5">
-                      <AlertTriangle className="w-3 h-3 shrink-0" />
-                      Above 88% full — SSDs can lose speed &amp; cause stutters.
-                    </p>
-                  )}
                 </div>
               ))}
             </div>
           )}
 
-          {/* Temp & Shader Cleaner */}
+          {/* Expanded Temp, Shader & Launcher Caches Cleaner */}
           <div className="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-[15px] font-semibold text-zinc-100">
-                Temp &amp; GPU Shader Cache Cleaner
+                Temp, Shader &amp; Launcher Cache Cleaner
               </h2>
               <p className="text-[12px] text-zinc-400 mt-0.5">
                 Selected:{" "}
                 <strong className="font-mono tabular-nums text-emerald-300">
                   {totalSelectedMb.toFixed(1)} MB
                 </strong>{" "}
-                • locked/in-use files are automatically skipped.
+                • includes Discord, Steam, Epic caches &amp; Crash Dumps.
               </p>
             </div>
 
@@ -1125,86 +1424,192 @@ export function ToolsView({
       )}
 
       {/* =================================================================== */}
-      {/* TAB 4: STARTUP APPS MANAGER                                         */}
+      {/* TAB 4: STARTUP APPS + GAME CONFIG BACKUPS (.ZIP)                    */}
       {/* =================================================================== */}
       {subTab === "startup" && (
-        <div className="space-y-4 animate-view-enter">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-              <input
-                type="text"
-                value={startupQuery}
-                onChange={(e) => setStartupQuery(e.target.value)}
-                placeholder={`Filter ${startupApps.length} startup app(s)...`}
-                className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
-              />
+        <div className="space-y-6 animate-view-enter">
+          {/* Game Config & Save Backups (.zip snapshots) */}
+          <div className="glass-panel rounded-2xl p-5 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <Archive className="w-4.5 h-4.5 text-emerald-400" />
+                <div>
+                  <h2 className="text-[15px] font-semibold text-zinc-100">
+                    Game Config &amp; Crosshair Backups
+                  </h2>
+                  <p className="text-[12px] text-zinc-400">
+                    1-click local ZIP snapshots of your CS2, VALORANT, Apex,
+                    Fortnite, R6, or custom config folders.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleAddBackupFolder}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium bg-white/[0.04] hover:bg-white/[0.09] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer"
+                >
+                  <FolderPlus className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>Add Folder</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => invoke("open_backups_folder").catch(() => {})}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.08] transition-colors cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5" />
+                  <span>Open Folder</span>
+                </button>
+              </div>
             </div>
 
-            <button
-              type="button"
-              onClick={handleLoadStartup}
-              disabled={loadingStartup}
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[12px] font-medium bg-white/[0.05] hover:bg-white/[0.1] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer"
-            >
-              <RefreshCw
-                className={`w-3.5 h-3.5 ${loadingStartup ? "animate-spin" : ""}`}
-              />
-              <span>Refresh</span>
-            </button>
+            {backups && (
+              <>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {backups.targets
+                    .filter((t) => t.exists || t.custom)
+                    .map((t) => (
+                      <div
+                        key={t.id}
+                        className="rounded-xl px-3.5 py-3 bg-white/[0.02] border border-white/[0.06] flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-[13px] font-medium text-zinc-100 truncate">
+                            {t.name}
+                          </p>
+                          <p className="text-[10.5px] font-mono text-zinc-500 truncate mt-0.5">
+                            {t.path}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={!t.exists || backingUpId === t.id}
+                          onClick={() => handleCreateConfigBackup(t.id, t.name)}
+                          className="px-3 py-1.5 rounded-lg text-[11.5px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/25 transition-colors cursor-pointer shrink-0 disabled:opacity-40"
+                        >
+                          {backingUpId === t.id ? "Zipping..." : "Backup"}
+                        </button>
+                      </div>
+                    ))}
+                </div>
+
+                {backups.archives.length > 0 && (
+                  <div className="pt-3 border-t border-white/[0.06] space-y-2">
+                    <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+                      Saved Snapshots ({backups.archives.length})
+                    </span>
+                    <div className="space-y-1.5">
+                      {backups.archives.slice(0, 6).map((arc) => (
+                        <div
+                          key={arc.fileName}
+                          className="rounded-xl px-3.5 py-2 bg-white/[0.02] border border-white/[0.05] flex items-center justify-between gap-3 text-[12px]"
+                        >
+                          <span className="font-mono text-zinc-200 truncate">
+                            {arc.fileName}
+                          </span>
+                          <div className="flex items-center gap-3 shrink-0">
+                            <span className="font-mono text-zinc-500 text-[11px]">
+                              {arc.sizeKb.toFixed(0)} KB
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteArchive(arc.fileName)}
+                              className="p-1 text-zinc-500 hover:text-rose-300 cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </div>
 
-          <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
-            {filteredStartup.map((app) => {
-              const isBusy = busyStartupId === app.id;
-              return (
-                <div
-                  key={app.id}
-                  className="px-4 py-3.5 flex items-center justify-between gap-4 hover:bg-white/[0.02] transition-colors"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[13.5px] font-medium text-zinc-100 truncate">
-                        {app.name}
-                      </span>
-                      <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/[0.04] text-zinc-400">
-                        {app.scope === "machine" ? "All Users" : "User"}
-                      </span>
-                      {app.isProtected && (
-                        <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300">
-                          <Shield className="w-2.5 h-2.5" />
-                          Protected
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] font-mono text-zinc-500 truncate mt-0.5">
-                      {app.command}
-                    </p>
-                  </div>
+          {/* Startup Apps Manager */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative flex-1 min-w-[200px]">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={startupQuery}
+                  onChange={(e) => setStartupQuery(e.target.value)}
+                  placeholder={`Filter ${startupApps.length} startup app(s)...`}
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+                />
+              </div>
 
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={app.enabled}
-                    disabled={app.isProtected || isBusy}
-                    onClick={() => handleToggleStartup(app)}
-                    className={`relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full border transition-colors ${
-                      app.isProtected
-                        ? "opacity-40 cursor-not-allowed bg-emerald-500/30 border-emerald-500/30"
-                        : app.enabled
-                        ? "bg-emerald-500 border-emerald-400 cursor-pointer"
-                        : "bg-zinc-800 border-white/10 cursor-pointer"
-                    }`}
+              <button
+                type="button"
+                onClick={handleLoadStartupAndBackups}
+                disabled={loadingStartup}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-[12px] font-medium bg-white/[0.05] hover:bg-white/[0.1] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer"
+              >
+                <RefreshCw
+                  className={`w-3.5 h-3.5 ${
+                    loadingStartup ? "animate-spin" : ""
+                  }`}
+                />
+                <span>Refresh</span>
+              </button>
+            </div>
+
+            <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
+              {filteredStartup.map((app) => {
+                const isBusy = busyStartupId === app.id;
+                return (
+                  <div
+                    key={app.id}
+                    className="px-4 py-3.5 flex items-center justify-between gap-4 hover:bg-white/[0.02] transition-colors"
                   >
-                    <span
-                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                        app.enabled ? "translate-x-5" : "translate-x-0.5"
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="text-[13.5px] font-medium text-zinc-100 truncate">
+                          {app.name}
+                        </span>
+                        <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/[0.04] text-zinc-400">
+                          {app.scope === "machine" ? "All Users" : "User"}
+                        </span>
+                        {app.isProtected && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300">
+                            <Shield className="w-2.5 h-2.5" />
+                            Protected
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] font-mono text-zinc-500 truncate mt-0.5">
+                        {app.command}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={app.enabled}
+                      disabled={app.isProtected || isBusy}
+                      onClick={() => handleToggleStartup(app)}
+                      className={`relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full border transition-colors ${
+                        app.isProtected
+                          ? "opacity-40 cursor-not-allowed bg-emerald-500/30 border-emerald-500/30"
+                          : app.enabled
+                          ? "bg-emerald-500 border-emerald-400 cursor-pointer"
+                          : "bg-zinc-800 border-white/10 cursor-pointer"
                       }`}
-                    />
-                  </button>
-                </div>
-              );
-            })}
+                    >
+                      <span
+                        className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                          app.enabled ? "translate-x-5" : "translate-x-0.5"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
           </div>
         </div>
       )}
@@ -1213,8 +1618,8 @@ export function ToolsView({
       <div className="rounded-xl px-4 py-3 bg-white/[0.02] border border-white/[0.06] flex items-center gap-2.5 text-[12px] text-zinc-400">
         <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
         <span>
-          100% Safe &amp; Anti-Cheat Compliant — uses native Win32 APIs and
-          never touches game files or anti-cheat services.
+          100% Safe &amp; Anti-Cheat Compliant — uses native Win32/CIM APIs with
+          zero kernel drivers.
         </span>
       </div>
     </section>

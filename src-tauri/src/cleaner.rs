@@ -39,7 +39,28 @@ fn build_clean_targets() -> Vec<CleanTargetDef> {
     let local_app_data = std::env::var("LOCALAPPDATA")
         .map(PathBuf::from)
         .unwrap_or_default();
+    let app_data = std::env::var("APPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_default();
     let user_temp = std::env::temp_dir();
+
+    let mut epic_caches = Vec::new();
+    let epic_saved = local_app_data.join("EpicGamesLauncher").join("Saved");
+    if let Ok(entries) = fs::read_dir(&epic_saved) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.is_dir() {
+                if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
+                    if name.to_ascii_lowercase().starts_with("webcache") {
+                        epic_caches.push(p);
+                    }
+                }
+            }
+        }
+    }
+    if epic_caches.is_empty() {
+        epic_caches.push(epic_saved.join("webcache"));
+    }
 
     vec![
         CleanTargetDef {
@@ -76,6 +97,37 @@ fn build_clean_targets() -> Vec<CleanTargetDef> {
             paths: vec![
                 local_app_data.join("AMD").join("DxCache"),
                 local_app_data.join("AMD").join("GLCache"),
+            ],
+        },
+        CleanTargetDef {
+            id: "discord_cache",
+            title: "Discord Media & GPU Cache",
+            description: "Reclaims cached images/videos from Discord without logging you out.",
+            paths: vec![
+                app_data.join("discord").join("Cache").join("Cache_Data"),
+                app_data.join("discord").join("Code Cache"),
+                app_data.join("discord").join("GPUCache"),
+            ],
+        },
+        CleanTargetDef {
+            id: "steam_html_cache",
+            title: "Steam Browser & Store Cache",
+            description: "Clears Steam's embedded web cache (keeps all games & logins safe).",
+            paths: vec![local_app_data.join("Steam").join("htmlcache")],
+        },
+        CleanTargetDef {
+            id: "epic_webcache",
+            title: "Epic Games Launcher WebCache",
+            description: "Removes bloated Epic Store browser cache files safely.",
+            paths: epic_caches,
+        },
+        CleanTargetDef {
+            id: "crash_dumps",
+            title: "Windows Crash Dumps & Minidumps",
+            description: "Deletes old application crash dump files (.dmp) that waste disk space.",
+            paths: vec![
+                PathBuf::from(r"C:\Windows\Minidump"),
+                local_app_data.join("CrashDumps"),
             ],
         },
         CleanTargetDef {

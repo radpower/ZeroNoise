@@ -367,6 +367,13 @@ export interface AudioDeviceInfo {
   isDefault: boolean;
 }
 
+export interface AudioSessionInfo {
+  pid: number;
+  name: string;
+  volumePercent: number;
+  muted: boolean;
+}
+
 export interface DiskDriveInfo {
   mountPoint: string;
   name: string;
@@ -377,6 +384,57 @@ export interface DiskDriveInfo {
   freeGb: number;
   usedPercent: number;
   lowSpaceWarning: boolean;
+  isSsd: boolean;
+}
+
+export interface PhysicalDiskHealth {
+  friendlyName: string;
+  mediaType: string;
+  busType: string;
+  healthStatus: string;
+  sizeGb: number;
+  wearPercent: number | null;
+  lifespanRemainingPercent: number | null;
+  temperatureC: number | null;
+  powerOnHours: number | null;
+  readErrors: number | null;
+  writeErrors: number | null;
+}
+
+export interface HardwareRigSpecs {
+  cpuName: string;
+  gpuName: string;
+  gpuDriverVersion: string;
+  motherboard: string;
+  biosVersion: string;
+  osName: string;
+  ramTotalGb: number;
+  ramSpeedMhz: number | null;
+  ramSticks: number;
+  ramType: string;
+  xmpWarning: boolean;
+  xmpNote: string;
+}
+
+export interface ConfigBackupTarget {
+  id: string;
+  name: string;
+  path: string;
+  exists: boolean;
+  custom: boolean;
+}
+
+export interface SavedBackupArchive {
+  fileName: string;
+  fullPath: string;
+  sizeKb: number;
+  createdEpoch: number;
+}
+
+export interface ConfigBackupsOverview {
+  backupsDir: string;
+  targets: ConfigBackupTarget[];
+  archives: SavedBackupArchive[];
 }
 
 export interface CleanCategoryInfo {

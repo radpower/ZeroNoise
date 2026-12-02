@@ -7,10 +7,37 @@ import {
   ArrowUp,
   Flame,
   Globe,
+  History,
   RotateCcw,
+  Trash2,
 } from "lucide-react";
 import { Sparkline } from "./Sparkline";
 import type { SpeedtestProgress, SpeedtestResult } from "../types/system";
+
+interface SpeedtestHistoryEntry extends SpeedtestResult {
+  timestamp: number;
+}
+
+const HISTORY_STORAGE_KEY = "zeronoise_speedtest_history_v1";
+
+function loadSpeedtestHistory(): SpeedtestHistoryEntry[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.slice(0, 8) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveSpeedtestHistory(entries: SpeedtestHistoryEntry[]) {
+  try {
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(entries.slice(0, 8)));
+  } catch {
+    // ignore storage errors
+  }
+}
 
 interface OoklaSpeedtestCardProps {
   previewMode?: boolean;
@@ -65,6 +92,10 @@ export function OoklaSpeedtestCard({
   const [ulCurve, setUlCurve] = useState<number[]>(
     previewMode ? [90, 145, 190, 210, 218, 215] : []
   );
+  const [history, setHistory] = useState<SpeedtestHistoryEntry[]>(() =>
+    loadSpeedtestHistory()
+  );
+  const [showHistory, setShowHistory] = useState(false);
 
   useEffect(() => {
     if (!isTauriRuntime()) return;
@@ -129,6 +160,11 @@ export function OoklaSpeedtestCard({
       setLiveMbps(res.downloadMbps);
       setPhase("done");
       setPhasePct(100);
+      setHistory((prev) => {
+        const next = [{ ...res, timestamp: Date.now() }, ...prev].slice(0, 8);
+        saveSpeedtestHistory(next);
+        return next;
+      });
       onNotify(
         "success",
         `Speedtest complete: ${res.downloadMbps.toFixed(1)} Mbps down / ${res.uploadMbps.toFixed(1)} Mbps up (${res.pingMs.toFixed(1)} ms).`
@@ -365,27 +401,93 @@ export function OoklaSpeedtestCard({
             )}
           </div>
 
-          {/* Server Footer + Retest */}
+          {/* Server Footer + History Toggle + Retest */}
           <div className="flex items-center justify-between gap-2 text-[11.5px]">
             <div className="flex items-center gap-1.5 text-zinc-400 min-w-0">
               <Globe className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
               <span className="truncate">{server}</span>
             </div>
 
-            {phase === "done" && (
-              <button
-                type="button"
-                onClick={handleStart}
-                disabled={running}
-                className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/[0.05] hover:bg-emerald-500/20 hover:text-emerald-300 text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer shrink-0"
-              >
-                <RotateCcw className="w-3 h-3" />
-                <span>Test Again</span>
-              </button>
-            )}
+            <div className="flex items-center gap-1.5 shrink-0">
+              {history.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowHistory((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.07] transition-colors cursor-pointer"
+                >
+                  <History className="w-3 h-3 text-cyan-400" />
+                  <span>History ({history.length})</span>
+                </button>
+              )}
+
+              {phase === "done" && (
+                <button
+                  type="button"
+                  onClick={handleStart}
+                  disabled={running}
+                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg bg-white/[0.05] hover:bg-emerald-500/20 hover:text-emerald-300 text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Test Again</span>
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>
+
+      {/* Collapsible Recent Speedtest History */}
+      {showHistory && history.length > 0 && (
+        <div className="pt-4 border-t border-white/[0.06] space-y-2 animate-view-enter">
+          <div className="flex items-center justify-between">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-zinc-500">
+              Recent Speedtests
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                setHistory([]);
+                saveSpeedtestHistory([]);
+                setShowHistory(false);
+              }}
+              className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-rose-300 cursor-pointer"
+            >
+              <Trash2 className="w-3 h-3" />
+              <span>Clear</span>
+            </button>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {history.map((item) => (
+              <div
+                key={item.timestamp}
+                className="rounded-xl px-3 py-2 bg-white/[0.02] border border-white/[0.05] flex items-center justify-between text-[11.5px] font-mono tabular-nums"
+              >
+                <span className="text-zinc-500 text-[10.5px]">
+                  {new Date(item.timestamp).toLocaleDateString([], {
+                    month: "short",
+                    day: "numeric",
+                  })}{" "}
+                  {new Date(item.timestamp).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })}
+                </span>
+                <div className="flex items-center gap-2.5">
+                  <span className="text-emerald-300">
+                    {item.pingMs.toFixed(0)}ms
+                  </span>
+                  <span className="text-cyan-300">
+                    ↓{item.downloadMbps.toFixed(0)}
+                  </span>
+                  <span className="text-violet-300">
+                    ↑{item.uploadMbps.toFixed(0)}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

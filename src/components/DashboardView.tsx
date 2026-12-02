@@ -17,11 +17,13 @@ import {
   XCircle,
 } from "lucide-react";
 import { Sparkline } from "./Sparkline";
+import { RigSpecsModal } from "./RigSpecsModal";
 import type {
   AppEnvironmentInfo,
   AutoTriggerStatus,
   FocusModeStatus,
   GamingHealthSummary,
+  HardwareRigSpecs,
   NavTab,
   PollingStatusPayload,
   RamTrimResult,
@@ -64,6 +66,23 @@ export function DashboardView({
   const [trimming, setTrimming] = useState(false);
   const [trimResult, setTrimResult] = useState<RamTrimResult | null>(null);
   const [fixingCheckId, setFixingCheckId] = useState<string | null>(null);
+  const [specsOpen, setSpecsOpen] = useState(false);
+  const [rigSpecs, setRigSpecs] = useState<HardwareRigSpecs | null>(null);
+  const [loadingSpecs, setLoadingSpecs] = useState(false);
+
+  const handleOpenRigSpecs = async () => {
+    setSpecsOpen(true);
+    if (rigSpecs || !isTauriRuntime()) return;
+    setLoadingSpecs(true);
+    try {
+      const s = await invoke<HardwareRigSpecs>("get_hardware_rig_specs");
+      setRigSpecs(s);
+    } catch {
+      // ignore
+    } finally {
+      setLoadingSpecs(false);
+    }
+  };
 
   const handleTrimRam = async () => {
     if (!isTauriRuntime() || trimming) return;
@@ -376,12 +395,21 @@ export function DashboardView({
                 </span>
               </div>
 
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
-                  <h2 className="text-[15px] font-semibold text-zinc-100">
-                    Gaming Health
-                  </h2>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                    <h2 className="text-[15px] font-semibold text-zinc-100">
+                      Gaming Health
+                    </h2>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleOpenRigSpecs}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.08] transition-colors cursor-pointer shrink-0"
+                  >
+                    Rig Specs &amp; XMP
+                  </button>
                 </div>
                 <p className="text-[12px] text-zinc-400 mt-1 truncate">
                   {health.cpuBrand} • {health.totalRamGb.toFixed(0)} GB RAM
@@ -509,6 +537,15 @@ export function DashboardView({
           </div>
         </div>
       </div>
+      <RigSpecsModal
+        open={specsOpen}
+        specs={rigSpecs}
+        loading={loadingSpecs}
+        onClose={() => setSpecsOpen(false)}
+        onCopied={() =>
+          onNotify("success", "PC Rig Specs copied to clipboard!")
+        }
+      />
     </section>
   );
 }

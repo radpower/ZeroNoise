@@ -1,5 +1,6 @@
 mod audio;
 mod auto_trigger;
+mod backups;
 mod cleaner;
 mod debloat;
 mod display;
@@ -13,13 +14,15 @@ mod network;
 mod process_control;
 mod profiles;
 mod safety;
+mod specs;
 mod startup;
 mod storage;
 
-use audio::AudioDeviceInfo;
+use audio::{AudioDeviceInfo, AudioSessionInfo};
 use auto_trigger::{
     start_auto_trigger_watcher, AutoTriggerController, AutoTriggerStatus, PickedExecutable,
 };
+use backups::ConfigBackupsOverview;
 use cleaner::{CleanCategoryInfo, CleanExecutionResult};
 use debloat::{AppxPackageInfo, AppxRemovalResult, DebloatTweakStatus, RestorePointResult};
 use display::DisplayMonitorInfo;
@@ -34,8 +37,9 @@ use process_control::{
 };
 use profiles::{AppPreferences, OverlaySettings, ProfileManager, ProfilesStateSnapshot, UserProfile};
 use serde::Serialize;
+use specs::HardwareRigSpecs;
 use startup::StartupAppEntry;
-use storage::DiskDriveInfo;
+use storage::{DiskDriveInfo, PhysicalDiskHealth};
 use std::collections::HashSet;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -1181,10 +1185,84 @@ async fn set_default_audio_device(device_id: String) -> Result<Vec<AudioDeviceIn
 }
 
 #[tauri::command]
+async fn list_audio_sessions() -> Result<Vec<AudioSessionInfo>, String> {
+    tauri::async_runtime::spawn_blocking(audio::list_audio_sessions)
+        .await
+        .map_err(|e| format!("Failed to read audio mixer sessions: {e}"))?
+}
+
+#[tauri::command]
+async fn update_audio_session(
+    pid: u32,
+    volume_percent: Option<u32>,
+    muted: Option<bool>,
+) -> Result<Vec<AudioSessionInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        audio::update_audio_session(pid, volume_percent, muted)
+    })
+    .await
+    .map_err(|e| format!("Failed to update app volume: {e}"))?
+}
+
+#[tauri::command]
 async fn list_storage_drives() -> Result<Vec<DiskDriveInfo>, String> {
     tauri::async_runtime::spawn_blocking(storage::list_storage_drives)
         .await
         .map_err(|e| format!("Failed to read disk drives: {e}"))
+}
+
+#[tauri::command]
+async fn list_physical_disk_health() -> Result<Vec<PhysicalDiskHealth>, String> {
+    tauri::async_runtime::spawn_blocking(storage::list_physical_disk_health)
+        .await
+        .map_err(|e| format!("Failed to query S.M.A.R.T. disk health: {e}"))
+}
+
+#[tauri::command]
+async fn run_ssd_retrim(drive_letter: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || storage::run_ssd_retrim(&drive_letter))
+        .await
+        .map_err(|e| format!("Failed to run SSD TRIM: {e}"))?
+}
+
+#[tauri::command]
+async fn get_hardware_rig_specs() -> Result<HardwareRigSpecs, String> {
+    tauri::async_runtime::spawn_blocking(specs::get_hardware_rig_specs)
+        .await
+        .map_err(|e| format!("Failed to query hardware specs: {e}"))
+}
+
+#[tauri::command]
+async fn list_config_backups() -> Result<ConfigBackupsOverview, String> {
+    tauri::async_runtime::spawn_blocking(backups::list_config_backups)
+        .await
+        .map_err(|e| format!("Failed to list config backups: {e}"))
+}
+
+#[tauri::command]
+async fn create_config_backup(target_id: String) -> Result<ConfigBackupsOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || backups::create_config_backup(&target_id))
+        .await
+        .map_err(|e| format!("Failed to create config backup: {e}"))?
+}
+
+#[tauri::command]
+async fn add_custom_backup_folder() -> Result<Option<ConfigBackupsOverview>, String> {
+    tauri::async_runtime::spawn_blocking(backups::add_custom_backup_folder)
+        .await
+        .map_err(|e| format!("Failed to add backup folder: {e}"))?
+}
+
+#[tauri::command]
+async fn delete_backup_archive(file_name: String) -> Result<ConfigBackupsOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || backups::delete_backup_archive(&file_name))
+        .await
+        .map_err(|e| format!("Failed to delete backup: {e}"))?
+}
+
+#[tauri::command]
+fn open_backups_folder() -> Result<(), String> {
+    backups::open_backups_folder()
 }
 
 #[tauri::command]
@@ -1653,7 +1731,17 @@ pub fn run() {
             set_display_refresh_rate,
             list_audio_devices,
             set_default_audio_device,
+            list_audio_sessions,
+            update_audio_session,
             list_storage_drives,
+            list_physical_disk_health,
+            run_ssd_retrim,
+            get_hardware_rig_specs,
+            list_config_backups,
+            create_config_backup,
+            add_custom_backup_folder,
+            delete_backup_archive,
+            open_backups_folder,
             scan_cleanable_junk,
             run_safe_cleanup,
             get_debloat_tweaks,
