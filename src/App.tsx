@@ -9,6 +9,7 @@ import { DashboardView } from "./components/DashboardView";
 import { GamesView } from "./components/GamesView";
 import { FocusModeView } from "./components/FocusModeView";
 import { DebloatView } from "./components/DebloatView";
+import { ToolsView } from "./components/ToolsView";
 import { ProfilesView } from "./components/ProfilesView";
 import { Toast } from "./components/Toast";
 import {
@@ -22,6 +23,7 @@ import type {
   FocusModeStatus,
   GameEntry,
   GamingBoostStatus,
+  GamingHealthSummary,
   MetricsDelta,
   NavTab,
   PollingStatusPayload,
@@ -47,7 +49,21 @@ const BROWSER_PREVIEW_GAMES: GameEntry[] = [
     profileId: "competitive-fps",
     coverUrl:
       "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/header.jpg",
+    favorite: true,
     launchCount: 42,
+    lastPlayedAt: null,
+  },
+  {
+    id: "riot-valorant",
+    name: "VALORANT",
+    source: "riot",
+    launchTarget: "C:\\Riot Games\\Riot Client\\RiotClientServices.exe",
+    processName: "valorant-win64-shipping.exe",
+    profileId: "competitive-fps",
+    coverUrl:
+      "https://cmsassets.rgpub.io/sanity/images/dsfx7636/news_live/4c621d201c906d4df93ff9f11a91bf1f4c7bc4c0-1920x1080.jpg",
+    favorite: true,
+    launchCount: 31,
     lastPlayedAt: null,
   },
   {
@@ -59,19 +75,8 @@ const BROWSER_PREVIEW_GAMES: GameEntry[] = [
     profileId: "balanced-gaming",
     coverUrl:
       "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1091500/header.jpg",
+    favorite: false,
     launchCount: 18,
-    lastPlayedAt: null,
-  },
-  {
-    id: "steam-1245620",
-    name: "ELDEN RING",
-    source: "steam",
-    launchTarget: "steam://rungameid/1245620",
-    processName: "eldenring.exe",
-    profileId: "balanced-gaming",
-    coverUrl:
-      "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1245620/header.jpg",
-    launchCount: 11,
     lastPlayedAt: null,
   },
   {
@@ -83,6 +88,7 @@ const BROWSER_PREVIEW_GAMES: GameEntry[] = [
     profileId: "competitive-fps",
     coverUrl:
       "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1172470/header.jpg",
+    favorite: false,
     launchCount: 27,
     lastPlayedAt: null,
   },
@@ -142,12 +148,63 @@ const BROWSER_PREVIEW_TWEAKS: DebloatTweakStatus[] = [
   },
 ];
 
+const BROWSER_PREVIEW_HEALTH: GamingHealthSummary = {
+  score: 88,
+  cpuBrand: "AMD Ryzen 7 7800X3D 8-Core",
+  gpuName: "NVIDIA GeForce RTX 4070 Ti",
+  totalRamGb: 32,
+  checks: [
+    {
+      id: "game_mode",
+      label: "Windows Game Mode & HAGS",
+      passed: true,
+      actionTab: "debloat",
+      tweakId: "enable_game_mode_hags",
+    },
+    {
+      id: "game_dvr",
+      label: "Xbox Game DVR Disabled",
+      passed: true,
+      actionTab: "debloat",
+      tweakId: "disable_game_dvr",
+    },
+    {
+      id: "mmcss",
+      label: "MMCSS Priority & No Throttling",
+      passed: true,
+      actionTab: "debloat",
+      tweakId: "mmcss_gaming_priority",
+    },
+    {
+      id: "mouse_accel",
+      label: "1:1 Raw Mouse (No Accel)",
+      passed: true,
+      actionTab: "debloat",
+      tweakId: "disable_mouse_acceleration",
+    },
+    {
+      id: "power_plan",
+      label: "Ultimate Performance Power",
+      passed: false,
+      actionTab: "debloat",
+      tweakId: "ultimate_performance_plan",
+    },
+    {
+      id: "auto_trigger",
+      label: "Auto-Trigger Active",
+      passed: true,
+      actionTab: "focus",
+      tweakId: null,
+    },
+  ],
+};
+
 export default function App() {
   const isBrowserPreview = !isTauriRuntime();
 
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "0.4.0",
+    version: "0.5.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -167,6 +224,13 @@ export default function App() {
           ramPercent: 24.4,
           processCount: 168,
           cpuCores: 16,
+          gpu: {
+            name: "NVIDIA GeForce RTX 4070 Ti",
+            usagePercent: 36,
+            tempCelsius: 54,
+            vramUsedGb: 3.8,
+            vramTotalGb: 12.0,
+          },
         }
       : null
   );
@@ -179,6 +243,14 @@ export default function App() {
     isBrowserPreview
       ? [31, 30.8, 30.5, 29.9, 25.1, 24.8, 24.6, 24.5, 24.4, 24.4]
       : []
+  );
+  const [gpuHistory, setGpuHistory] = useState<number[]>(
+    isBrowserPreview
+      ? [28, 31, 34, 30, 38, 41, 35, 37, 36, 36]
+      : []
+  );
+  const [health, setHealth] = useState<GamingHealthSummary | null>(
+    isBrowserPreview ? BROWSER_PREVIEW_HEALTH : null
   );
   const [focusStatus, setFocusStatus] = useState<FocusModeStatus | null>(
     isBrowserPreview
@@ -326,6 +398,16 @@ export default function App() {
     []
   );
 
+  const refreshHealth = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const h = await invoke<GamingHealthSummary>("get_gaming_health_summary");
+      setHealth(h);
+    } catch {
+      // ignore
+    }
+  }, []);
+
   const checkForAppUpdates = useCallback(
     async (silent: boolean) => {
       if (!isTauriRuntime() || checkingUpdate) return;
@@ -415,12 +497,18 @@ export default function App() {
     [showToast]
   );
 
-  const pushHistory = useCallback((cpu: number, ram: number) => {
-    setCpuHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), cpu]);
-    setRamHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), ram]);
-  }, []);
+  const pushHistory = useCallback(
+    (cpu: number, ram: number, gpuPct?: number | null) => {
+      setCpuHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), cpu]);
+      setRamHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), ram]);
+      if (gpuPct !== null && gpuPct !== undefined) {
+        setGpuHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), gpuPct]);
+      }
+    },
+    []
+  );
 
-  // Keyboard shortcuts: Ctrl+1..5
+  // Keyboard shortcuts: Ctrl+1..6
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;
@@ -429,7 +517,8 @@ export default function App() {
         "2": "games",
         "3": "focus",
         "4": "debloat",
-        "5": "profiles",
+        "5": "tools",
+        "6": "profiles",
       };
       if (map[e.key]) {
         e.preventDefault();
@@ -440,6 +529,13 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
 
+  // Refresh Gaming Health Score when returning to Dashboard
+  useEffect(() => {
+    if (activeTab === "dashboard" && isTauriRuntime()) {
+      refreshHealth();
+    }
+  }, [activeTab, refreshHealth]);
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
 
@@ -448,7 +544,7 @@ export default function App() {
 
     const bootstrap = async () => {
       try {
-        const [env, status, snap, focus, boost, triggers, profs] =
+        const [env, status, snap, focus, boost, triggers, profs, healthData] =
           await Promise.all([
             invoke<AppEnvironmentInfo>("get_app_environment"),
             invoke<PollingStatusPayload>("get_polling_status"),
@@ -457,6 +553,7 @@ export default function App() {
             invoke<GamingBoostStatus>("get_gaming_boost_status"),
             invoke<AutoTriggerStatus>("get_auto_trigger_status"),
             invoke<ProfilesStateSnapshot>("get_profiles_state"),
+            invoke<GamingHealthSummary>("get_gaming_health_summary"),
           ]);
         if (!mounted) return;
         setEnvInfo(env);
@@ -466,7 +563,12 @@ export default function App() {
         setBoostStatus(boost);
         setTriggerStatus(triggers);
         setProfilesState(profs);
-        pushHistory(snap.cpuPercent, snap.ramPercent);
+        setHealth(healthData);
+        pushHistory(
+          snap.cpuPercent,
+          snap.ramPercent,
+          snap.gpu?.usagePercent ?? null
+        );
       } catch {
         // Ignore outside Tauri context
       }
@@ -501,8 +603,13 @@ export default function App() {
               ramPercent: delta.ramPercent ?? prev?.ramPercent ?? 0,
               processCount: delta.processCount ?? prev?.processCount ?? 0,
               cpuCores: delta.cpuCores ?? prev?.cpuCores ?? 0,
+              gpu: delta.gpu !== undefined ? delta.gpu : prev?.gpu ?? null,
             };
-            pushHistory(next.cpuPercent, next.ramPercent);
+            pushHistory(
+              next.cpuPercent,
+              next.ramPercent,
+              next.gpu?.usagePercent ?? null
+            );
             return next;
           });
         }
@@ -651,12 +758,16 @@ export default function App() {
               metrics={metrics}
               cpuHistory={cpuHistory}
               ramHistory={ramHistory}
+              gpuHistory={gpuHistory}
               polling={polling}
               envInfo={envInfo}
               focusStatus={focusStatus}
               triggerStatus={triggerStatus}
+              health={health}
+              onRefreshHealth={refreshHealth}
               onRamTrimmed={handleRamTrimmed}
               onNavigate={setActiveTab}
+              onNotify={showToast}
             />
           )}
 
@@ -694,6 +805,14 @@ export default function App() {
               previewTweaks={
                 isBrowserPreview ? BROWSER_PREVIEW_TWEAKS : undefined
               }
+            />
+          )}
+
+          {activeTab === "tools" && (
+            <ToolsView
+              isElevated={envInfo.isElevated}
+              previewMode={isBrowserPreview}
+              onNotify={showToast}
             />
           )}
 

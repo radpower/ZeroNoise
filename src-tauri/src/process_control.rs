@@ -108,15 +108,15 @@ mod nt_native {
     fn get_nt_api() -> Result<&'static NtProcessApi, String> {
         let res = NT_API.get_or_init(|| unsafe {
             let library = libloading::Library::new("ntdll.dll")
-                .map_err(|e| format!("Falha ao carregar ntdll.dll: {e}"))?;
+                .map_err(|e| format!("Failed to load ntdll.dll: {e}"))?;
 
             let nt_suspend = *library
                 .get::<NtSuspendResumeFn>(b"NtSuspendProcess\0")
-                .map_err(|e| format!("Símbolo NtSuspendProcess não encontrado: {e}"))?;
+                .map_err(|e| format!("NtSuspendProcess symbol not found: {e}"))?;
 
             let nt_resume = *library
                 .get::<NtSuspendResumeFn>(b"NtResumeProcess\0")
-                .map_err(|e| format!("Símbolo NtResumeProcess não encontrado: {e}"))?;
+                .map_err(|e| format!("NtResumeProcess symbol not found: {e}"))?;
 
             Ok(NtProcessApi {
                 _library: library,
@@ -135,7 +135,7 @@ mod nt_native {
         let api = get_nt_api()?;
         unsafe {
             let handle = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid)
-                .map_err(|e| format!("OpenProcess falhou para PID {pid}: {e}"))?;
+                .map_err(|e| format!("OpenProcess failed for PID {pid}: {e}"))?;
 
             let status = (api.nt_suspend)(handle);
             let _ = CloseHandle(handle);
@@ -144,7 +144,7 @@ mod nt_native {
                 Ok(())
             } else {
                 Err(format!(
-                    "NtSuspendProcess devolveu NTSTATUS 0x{:08X} para PID {pid}",
+                    "NtSuspendProcess returned NTSTATUS 0x{:08X} for PID {pid}",
                     status as u32
                 ))
             }
@@ -155,7 +155,7 @@ mod nt_native {
         let api = get_nt_api()?;
         unsafe {
             let handle = OpenProcess(PROCESS_SUSPEND_RESUME, false, pid)
-                .map_err(|e| format!("OpenProcess falhou para PID {pid}: {e}"))?;
+                .map_err(|e| format!("OpenProcess failed for PID {pid}: {e}"))?;
 
             let status = (api.nt_resume)(handle);
             let _ = CloseHandle(handle);
@@ -164,7 +164,7 @@ mod nt_native {
                 Ok(())
             } else {
                 Err(format!(
-                    "NtResumeProcess devolveu NTSTATUS 0x{:08X} para PID {pid}",
+                    "NtResumeProcess returned NTSTATUS 0x{:08X} for PID {pid}",
                     status as u32
                 ))
             }
@@ -175,11 +175,11 @@ mod nt_native {
 #[cfg(not(windows))]
 mod nt_native {
     pub fn suspend_pid(_pid: u32) -> Result<(), String> {
-        Err("NtSuspendProcess apenas disponível no Windows.".to_string())
+        Err("NtSuspendProcess is only available on Windows.".to_string())
     }
 
     pub fn resume_pid(_pid: u32) -> Result<(), String> {
-        Err("NtResumeProcess apenas disponível no Windows.".to_string())
+        Err("NtResumeProcess is only available on Windows.".to_string())
     }
 }
 
@@ -315,6 +315,16 @@ impl FocusModeManager {
                 loaded
                     .into_iter()
                     .filter(|t| !is_protected_process(&t.exe_name, None))
+                    .map(|mut t| {
+                        match t.category.as_str() {
+                            "Comunicação" => t.category = "Communication".into(),
+                            "Multimédia" => t.category = "Media".into(),
+                            "Sync / Atualizador" => t.category = "Sync / Updater".into(),
+                            "Personalizado" => t.category = "Custom".into(),
+                            _ => {}
+                        }
+                        t
+                    })
                     .collect::<Vec<_>>()
             })
             .filter(|list| !list.is_empty())
@@ -403,7 +413,7 @@ impl FocusModeManager {
             self.persist_targets();
             Ok(self.status())
         } else {
-            Err(format!("Alvo '{exe_name}' não encontrado na lista."))
+            Err(format!("Target '{exe_name}' not found."))
         }
     }
 
@@ -422,7 +432,7 @@ impl FocusModeManager {
             self.persist_targets();
             Ok(self.status())
         } else {
-            Err(format!("Alvo '{exe_name}' não encontrado na lista."))
+            Err(format!("Target '{exe_name}' not found."))
         }
     }
 
@@ -435,7 +445,7 @@ impl FocusModeManager {
     ) -> Result<FocusModeStatus, String> {
         let normalized = normalize_process_name(exe_name);
         if normalized.is_empty() {
-            return Err("Nome do processo inválido.".to_string());
+            return Err("Invalid process name.".to_string());
         }
 
         let canonical = if normalized.ends_with(".exe") {
@@ -446,7 +456,7 @@ impl FocusModeManager {
 
         if let Some(reason) = protection_reason(&canonical, None) {
             return Err(format!(
-                "Safety Lock: '{canonical}' está protegido ({reason}) e não pode ser alterado."
+                "Safety Lock: '{canonical}' is protected ({reason}) and cannot be modified."
             ));
         }
 
@@ -471,7 +481,7 @@ impl FocusModeManager {
         let clean_category = category
             .map(|c| c.trim().to_string())
             .filter(|c| !c.is_empty())
-            .unwrap_or_else(|| "Personalizado".to_string());
+            .unwrap_or_else(|| "Custom".to_string());
 
         self.targets.push(FocusTarget {
             exe_name: canonical,
@@ -492,7 +502,7 @@ impl FocusModeManager {
             .retain(|t| normalize_process_name(&t.exe_name) != normalized);
 
         if self.targets.len() == prev_len {
-            return Err(format!("Alvo '{exe_name}' não encontrado."));
+            return Err(format!("Target '{exe_name}' not found."));
         }
 
         self.persist_targets();

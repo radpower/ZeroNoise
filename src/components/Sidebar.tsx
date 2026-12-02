@@ -7,6 +7,7 @@ import {
   Loader2,
   Power,
   Shield,
+  Wrench,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
 import type { NavTab, UserProfile } from "../types/system";
@@ -34,14 +35,14 @@ const NAV_ITEMS: {
   {
     id: "dashboard",
     label: "Dashboard",
-    subtitle: "CPU, RAM & Telemetry",
+    subtitle: "CPU, RAM, GPU & Health",
     shortcut: "Ctrl+1",
     icon: Activity,
   },
   {
     id: "games",
     label: "Game Library",
-    subtitle: "Covers & 1-Click Launch",
+    subtitle: "Top 100+ Covers & Launch",
     shortcut: "Ctrl+2",
     icon: Library,
   },
@@ -60,10 +61,17 @@ const NAV_ITEMS: {
     icon: Shield,
   },
   {
+    id: "tools",
+    label: "System Tools",
+    subtitle: "Speedtest, Cleaner & Boot",
+    shortcut: "Ctrl+5",
+    icon: Wrench,
+  },
+  {
     id: "profiles",
     label: "Profiles & Settings",
     subtitle: "Identity, Presets & App",
-    shortcut: "Ctrl+5",
+    shortcut: "Ctrl+6",
     icon: Layers,
   },
 ];

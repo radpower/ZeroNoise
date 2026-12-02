@@ -439,7 +439,7 @@ mod win_impl {
                 if !dup.status.success() {
                     let stderr = String::from_utf8_lossy(&dup.stderr);
                     return Err(format!(
-                        "Não foi possível criar o plano Ultimate Performance: {}",
+                        "Could not create Ultimate Performance power plan: {}",
                         stderr.trim()
                     ));
                 }
@@ -447,7 +447,7 @@ mod win_impl {
                 extract_guid_from_line(&stdout)
                     .or_else(find_existing_ultimate_guid)
                     .ok_or_else(|| {
-                        "Plano Ultimate Performance criado mas GUID não detetado.".to_string()
+                        "Ultimate Performance plan created, but GUID was not detected.".to_string()
                     })?
             };
 
@@ -455,7 +455,7 @@ mod win_impl {
             if !set_out.status.success() {
                 let stderr = String::from_utf8_lossy(&set_out.stderr);
                 return Err(format!(
-                    "Falha ao ativar plano Ultimate Performance: {}",
+                    "Failed to activate Ultimate Performance plan: {}",
                     stderr.trim()
                 ));
             }
@@ -464,7 +464,7 @@ mod win_impl {
             if !set_out.status.success() {
                 let stderr = String::from_utf8_lossy(&set_out.stderr);
                 return Err(format!(
-                    "Falha ao restaurar plano Equilibrado: {}",
+                    "Failed to restore Balanced power plan: {}",
                     stderr.trim()
                 ));
             }
@@ -1092,7 +1092,7 @@ mod win_impl {
 
     pub fn remove_safe_appx_packages(package_names: Vec<String>) -> Result<AppxRemovalResult, String> {
         if package_names.is_empty() {
-            return Err("Seleciona pelo menos uma aplicação para remover.".to_string());
+            return Err("Select at least one app to remove.".to_string());
         }
 
         let allowlist: HashSet<&'static str> = SAFE_APPX_ALLOWLIST
@@ -1171,11 +1171,11 @@ mod win_impl {
     }
 
     pub fn set_tweak(_tweak_id: &str, _enable: bool) -> Result<Vec<DebloatTweakStatus>, String> {
-        Err("Módulo de Debloat disponível apenas no Windows.".to_string())
+        Err("Debloat module is only available on Windows.".to_string())
     }
 
     pub fn create_restore_point(_description: Option<String>) -> Result<RestorePointResult, String> {
-        Err("Pontos de Restauro disponíveis apenas no Windows.".to_string())
+        Err("Restore Points are only available on Windows.".to_string())
     }
 
     pub fn list_safe_appx_packages() -> Result<Vec<AppxPackageInfo>, String> {
@@ -1193,7 +1193,7 @@ mod win_impl {
     pub fn remove_safe_appx_packages(
         _package_names: Vec<String>,
     ) -> Result<AppxRemovalResult, String> {
-        Err("Remoção de Appx disponível apenas no Windows.".to_string())
+        Err("Appx removal is only available on Windows.".to_string())
     }
 }
 

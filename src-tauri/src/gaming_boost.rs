@@ -129,7 +129,7 @@ impl GamingBoostManager {
         if self.config.pause_noisy_services && self.paused_services.is_empty() {
             let stopped = win_boost::stop_noisy_services();
             if !stopped.is_empty() {
-                applied_notes.push(format!("Serviços ({})", stopped.join(", ")));
+                applied_notes.push(format!("Services ({})", stopped.join(", ")));
                 self.paused_services = stopped;
             }
         }
@@ -205,10 +205,10 @@ mod win_boost {
     fn get_timer_api() -> Result<&'static NtTimerApi, String> {
         let res = NT_TIMER_API.get_or_init(|| unsafe {
             let library = libloading::Library::new("ntdll.dll")
-                .map_err(|e| format!("Falha ao carregar ntdll.dll: {e}"))?;
+                .map_err(|e| format!("Failed to load ntdll.dll: {e}"))?;
             let set_timer_res = *library
                 .get::<NtSetTimerResolutionFn>(b"NtSetTimerResolution\0")
-                .map_err(|e| format!("NtSetTimerResolution indisponível: {e}"))?;
+                .map_err(|e| format!("NtSetTimerResolution unavailable: {e}"))?;
             Ok(NtTimerApi {
                 _library: library,
                 set_timer_res,
@@ -228,7 +228,7 @@ mod win_boost {
         if status >= 0 {
             Ok(())
         } else {
-            Err(format!("NtSetTimerResolution falhou: 0x{:08X}", status as u32))
+            Err(format!("NtSetTimerResolution failed: 0x{:08X}", status as u32))
         }
     }
 
@@ -237,7 +237,7 @@ mod win_boost {
     pub fn set_process_eco_qos(pid: u32, enable: bool) -> Result<(), String> {
         unsafe {
             let handle = OpenProcess(PROCESS_SET_INFORMATION, false, pid)
-                .map_err(|e| format!("OpenProcess(EcoQoS) falhou para PID {pid}: {e}"))?;
+                .map_err(|e| format!("OpenProcess(EcoQoS) failed for PID {pid}: {e}"))?;
 
             let throttle = PROCESS_POWER_THROTTLING_STATE {
                 Version: 1,
@@ -264,7 +264,7 @@ mod win_boost {
             let res = SetPriorityClass(handle, prio);
             let _ = CloseHandle(handle);
 
-            res.map_err(|e| format!("SetPriorityClass falhou para PID {pid}: {e}"))
+            res.map_err(|e| format!("SetPriorityClass failed for PID {pid}: {e}"))
         }
     }
 
@@ -273,7 +273,7 @@ mod win_boost {
             .args(args)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
-            .map_err(|e| format!("Falha ao executar {program}: {e}"))
+            .map_err(|e| format!("Failed to run {program}: {e}"))
     }
 
     fn extract_guid(text: &str) -> Option<String> {
@@ -303,11 +303,11 @@ mod win_boost {
         let active_out = run_hidden("powercfg", &["/getactivescheme"])?;
         let active_str = String::from_utf8_lossy(&active_out.stdout);
         let prev_guid = extract_guid(&active_str)
-            .ok_or_else(|| "Não foi possível ler o plano de energia atual.".to_string())?;
+            .ok_or_else(|| "Could not read current power plan.".to_string())?;
 
         if is_ultimate_line(&active_str) {
             // Already active; nothing to switch or revert
-            return Err("Já está em Ultimate Performance".to_string());
+            return Err("Already on Ultimate Performance".to_string());
         }
 
         let list_out = run_hidden("powercfg", &["/list"])?;

@@ -1,24 +1,35 @@
 mod auto_trigger;
+mod cleaner;
 mod debloat;
+mod famous_games;
 mod games;
 mod gaming_boost;
+mod gpu;
+mod hotkeys;
 mod monitor;
+mod network;
 mod process_control;
 mod profiles;
 mod safety;
+mod startup;
 
 use auto_trigger::{
     start_auto_trigger_watcher, AutoTriggerController, AutoTriggerStatus, PickedExecutable,
 };
+use cleaner::{CleanCategoryInfo, CleanExecutionResult};
 use debloat::{AppxPackageInfo, AppxRemovalResult, DebloatTweakStatus, RestorePointResult};
+use famous_games::FamousGameCatalogItem;
 use games::{GameEntry, GameLibraryManager, PickedGameExecutable, ScanGamesResult};
 use gaming_boost::{GamingBoostConfig, GamingBoostManager, GamingBoostStatus};
+use hotkeys::{start_global_hotkeys, HOTKEY_TOGGLE_FOCUS, HOTKEY_TOGGLE_OVERLAY};
 use monitor::{MetricsDelta, RamTrimResult, SystemMonitor, SystemSnapshot};
+use network::{DnsBenchmarkItem, SpeedtestResult};
 use process_control::{
     FocusModeManager, FocusModeStatus, FocusToggleResult, RunningProcessGroup, TargetActionMode,
 };
 use profiles::{AppPreferences, ProfileManager, ProfilesStateSnapshot, UserProfile};
 use serde::Serialize;
+use startup::StartupAppEntry;
 use std::collections::HashSet;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -53,12 +64,39 @@ pub struct LaunchGameResult {
     pub boost_status: GamingBoostStatus,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GamingHealthCheckItem {
+    pub id: String,
+    pub label: String,
+    pub passed: bool,
+    pub action_tab: String,
+    pub tweak_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GamingHealthSummary {
+    pub score: u32,
+    pub cpu_brand: String,
+    pub gpu_name: String,
+    pub total_ram_gb: f64,
+    pub checks: Vec<GamingHealthCheckItem>,
+}
+
 struct PollingInner {
-    active: bool,
+    main_visible: bool,
+    overlay_visible: bool,
     shutdown: bool,
     tick_count: u64,
     interval_ms: u64,
     needs_full_sync: bool,
+}
+
+impl PollingInner {
+    fn is_active(&self) -> bool {
+        self.main_visible || self.overlay_visible
+    }
 }
 
 pub struct PollingController {
@@ -67,10 +105,11 @@ pub struct PollingController {
 }
 
 impl PollingController {
-    pub fn new(initially_active: bool, interval_ms: u64) -> Self {
+    pub fn new(main_initially_visible: bool, interval_ms: u64) -> Self {
         Self {
             inner: Mutex::new(PollingInner {
-                active: initially_active,
+                main_visible: main_initially_visible,
+                overlay_visible: false,
                 shutdown: false,
                 tick_count: 0,
                 interval_ms: interval_ms.clamp(1000, 5000),
@@ -86,7 +125,7 @@ impl PollingController {
             guard.interval_ms = interval_ms.clamp(1000, 5000);
             self.wakeup.notify_all();
             PollingStatusPayload {
-                active: guard.active,
+                active: guard.is_active(),
                 interval_ms: guard.interval_ms,
                 tick_count: guard.tick_count,
             }
@@ -94,38 +133,58 @@ impl PollingController {
         let _ = app.emit("polling-status", payload);
     }
 
-    pub fn set_active(&self, app: &AppHandle, active: bool) {
+    pub fn set_main_visible(&self, app: &AppHandle, visible: bool) {
         let payload = {
             let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.active == active {
+            if guard.main_visible == visible {
                 return;
             }
-            guard.active = active;
-            if active {
+            guard.main_visible = visible;
+            if visible {
                 guard.needs_full_sync = true;
             }
             self.wakeup.notify_all();
             PollingStatusPayload {
-                active: guard.active,
+                active: guard.is_active(),
                 interval_ms: guard.interval_ms,
                 tick_count: guard.tick_count,
             }
         };
+        let _ = app.emit("polling-status", payload);
+    }
 
+    pub fn set_overlay_visible(&self, app: &AppHandle, visible: bool) {
+        let payload = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.overlay_visible == visible {
+                return;
+            }
+            guard.overlay_visible = visible;
+            if visible {
+                guard.needs_full_sync = true;
+            }
+            self.wakeup.notify_all();
+            PollingStatusPayload {
+                active: guard.is_active(),
+                interval_ms: guard.interval_ms,
+                tick_count: guard.tick_count,
+            }
+        };
         let _ = app.emit("polling-status", payload);
     }
 
     pub fn shutdown(&self) {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.shutdown = true;
-        guard.active = false;
+        guard.main_visible = false;
+        guard.overlay_visible = false;
         self.wakeup.notify_all();
     }
 
     pub fn snapshot(&self) -> PollingStatusPayload {
         let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         PollingStatusPayload {
-            active: guard.active,
+            active: guard.is_active(),
             interval_ms: guard.interval_ms,
             tick_count: guard.tick_count,
         }
@@ -175,17 +234,94 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.set_focus();
     }
     if let Some(controller) = app.try_state::<Arc<PollingController>>() {
-        controller.set_active(app, true);
+        controller.set_main_visible(app, true);
     }
 }
 
 fn hide_main_window_to_tray(app: &AppHandle) {
     if let Some(controller) = app.try_state::<Arc<PollingController>>() {
-        controller.set_active(app, false);
+        controller.set_main_visible(app, false);
     }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
     }
+}
+
+fn toggle_overlay_window(app: &AppHandle) {
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+
+    let currently_visible = overlay.is_visible().unwrap_or(false);
+    if currently_visible {
+        let _ = overlay.hide();
+        if let Some(controller) = app.try_state::<Arc<PollingController>>() {
+            controller.set_overlay_visible(app, false);
+        }
+    } else {
+        let _ = overlay.show();
+        let _ = overlay.set_focus();
+        if let Some(controller) = app.try_state::<Arc<PollingController>>() {
+            controller.set_overlay_visible(app, true);
+        }
+    }
+}
+
+fn hide_overlay_window(app: &AppHandle) {
+    if let Some(overlay) = app.get_webview_window("overlay") {
+        let _ = overlay.hide();
+    }
+    if let Some(controller) = app.try_state::<Arc<PollingController>>() {
+        controller.set_overlay_visible(app, false);
+    }
+}
+
+fn toggle_focus_from_background(app: &AppHandle) {
+    let app_handle = app.clone();
+    std::thread::spawn(move || {
+        let Some(focus_state) = app_handle.try_state::<Arc<Mutex<FocusModeManager>>>() else {
+            return;
+        };
+        let mut exclude_exes = app_handle
+            .try_state::<Arc<AutoTriggerController>>()
+            .map(|t| t.all_trigger_exe_names())
+            .unwrap_or_default();
+        if let Some(games_state) = app_handle.try_state::<Arc<Mutex<GameLibraryManager>>>() {
+            let lib = games_state.lock().unwrap_or_else(|e| e.into_inner());
+            exclude_exes.extend(lib.all_game_process_names());
+        }
+
+        let (deactivated, status) = {
+            let mut manager = focus_state.lock().unwrap_or_else(|e| e.into_inner());
+            if manager.is_active() {
+                (true, Some(manager.deactivate().status))
+            } else {
+                (false, manager.activate(&exclude_exes).ok().map(|r| r.status))
+            }
+        };
+
+        if let Some(boost_state) = app_handle.try_state::<Arc<Mutex<GamingBoostManager>>>() {
+            let boost_status = {
+                let mut bm = boost_state.lock().unwrap_or_else(|e| e.into_inner());
+                if deactivated {
+                    bm.revert_boost();
+                } else {
+                    bm.apply_boost(&exclude_exes);
+                }
+                bm.status()
+            };
+            let _ = app_handle.emit("gaming-boost-status", boost_status);
+        }
+
+        if deactivated {
+            if let Some(trig) = app_handle.try_state::<Arc<AutoTriggerController>>() {
+                let _ = app_handle.emit("auto-trigger-status", trig.clear_active_trigger());
+            }
+        }
+        if let Some(st) = status {
+            let _ = app_handle.emit("focus-status-changed", st);
+        }
+    });
 }
 
 fn graceful_shutdown(app: &AppHandle) {
@@ -236,7 +372,7 @@ fn apply_profile_to_runtime(
 }
 
 // ---------------------------------------------------------------------------
-// Tauri IPC Commands — Environment & Monitoring
+// Tauri IPC Commands — Environment, Monitoring & Gaming Health Score
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
@@ -259,6 +395,101 @@ fn get_polling_status(controller: State<'_, Arc<PollingController>>) -> PollingS
 fn get_system_snapshot(monitor: State<'_, Arc<Mutex<SystemMonitor>>>) -> SystemSnapshot {
     let mut mon = monitor.lock().unwrap_or_else(|e| e.into_inner());
     mon.snapshot_now()
+}
+
+#[tauri::command]
+async fn get_gaming_health_summary(
+    monitor: State<'_, Arc<Mutex<SystemMonitor>>>,
+    boost: State<'_, Arc<Mutex<GamingBoostManager>>>,
+) -> Result<GamingHealthSummary, String> {
+    let mon_arc = monitor.inner().clone();
+    let boost_arc = boost.inner().clone();
+
+    tauri::async_runtime::spawn_blocking(move || {
+        let (cpu_brand, total_ram_gb, gpu_name) = {
+            let mut mon = mon_arc.lock().unwrap_or_else(|e| e.into_inner());
+            let snap = mon.snapshot_now();
+            let gname = snap
+                .gpu
+                .as_ref()
+                .map(|g| g.name.clone())
+                .unwrap_or_else(|| "Windows Display Adapter".to_string());
+            (mon.cpu_brand(), snap.ram_total_gb, gname)
+        };
+
+        let tweaks = debloat::get_all_tweaks();
+        let is_on = |id: &str| tweaks.iter().any(|t| t.id == id && t.enabled);
+
+        let boost_cfg = {
+            let bm = boost_arc.lock().unwrap_or_else(|e| e.into_inner());
+            bm.status().config
+        };
+
+        let checks = vec![
+            GamingHealthCheckItem {
+                id: "game_dvr".into(),
+                label: "Xbox Game DVR Disabled".into(),
+                passed: is_on("disable_game_dvr"),
+                action_tab: "debloat".into(),
+                tweak_id: Some("disable_game_dvr".into()),
+            },
+            GamingHealthCheckItem {
+                id: "mmcss".into(),
+                label: "MMCSS High Priority & No Net Throttling".into(),
+                passed: is_on("mmcss_gaming_priority"),
+                action_tab: "debloat".into(),
+                tweak_id: Some("mmcss_gaming_priority".into()),
+            },
+            GamingHealthCheckItem {
+                id: "mouse_raw".into(),
+                label: "1:1 Raw Mouse (No Acceleration)".into(),
+                passed: is_on("disable_mouse_acceleration"),
+                action_tab: "debloat".into(),
+                tweak_id: Some("disable_mouse_acceleration".into()),
+            },
+            GamingHealthCheckItem {
+                id: "game_mode_hags".into(),
+                label: "Windows Game Mode & HAGS Active".into(),
+                passed: is_on("enable_game_mode_hags"),
+                action_tab: "debloat".into(),
+                tweak_id: Some("enable_game_mode_hags".into()),
+            },
+            GamingHealthCheckItem {
+                id: "p2p_off".into(),
+                label: "Windows Update P2P Upload Off".into(),
+                passed: is_on("disable_delivery_opt_p2p"),
+                action_tab: "debloat".into(),
+                tweak_id: Some("disable_delivery_opt_p2p".into()),
+            },
+            GamingHealthCheckItem {
+                id: "telemetry_off".into(),
+                label: "Windows Telemetry Minimized".into(),
+                passed: is_on("disable_telemetry"),
+                action_tab: "debloat".into(),
+                tweak_id: Some("disable_telemetry".into()),
+            },
+            GamingHealthCheckItem {
+                id: "dynamic_boost".into(),
+                label: "Dynamic Boosts Armed (0.5ms / Auto Power)".into(),
+                passed: boost_cfg.timer_resolution_05ms && boost_cfg.auto_power_plan,
+                action_tab: "focus".into(),
+                tweak_id: None,
+            },
+        ];
+
+        let passed_count = checks.iter().filter(|c| c.passed).count();
+        let score = ((passed_count as f64 / checks.len() as f64) * 100.0).round() as u32;
+
+        GamingHealthSummary {
+            score,
+            cpu_brand,
+            gpu_name,
+            total_ram_gb,
+            checks,
+        }
+    })
+    .await
+    .map_err(|e| format!("Failed to compute Gaming Health score: {e}"))
 }
 
 #[tauri::command]
@@ -355,7 +586,7 @@ async fn toggle_focus_mode(
         Ok(result)
     })
     .await
-    .map_err(|e| format!("Falha interna ao alternar Focus Mode: {e}"))?
+    .map_err(|e| format!("Internal error while toggling Focus Mode: {e}"))?
 }
 
 #[tauri::command]
@@ -444,7 +675,7 @@ fn list_running_processes(
 }
 
 // ---------------------------------------------------------------------------
-// Tauri IPC Commands — Local Profiles & App Preferences
+// Tauri IPC Commands — Local Profiles, Identity & App Preferences
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
@@ -598,13 +829,27 @@ fn update_app_preferences(
 }
 
 // ---------------------------------------------------------------------------
-// Tauri IPC Commands — Game Library & Anti-Cheat Safe Launcher
+// Tauri IPC Commands — Game Library & Top 100 Famous Games Catalog
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
 fn list_games(games: State<'_, Arc<Mutex<GameLibraryManager>>>) -> Vec<GameEntry> {
     let lib = games.lock().unwrap_or_else(|e| e.into_inner());
     lib.list()
+}
+
+#[tauri::command]
+fn get_famous_games_catalog() -> Vec<FamousGameCatalogItem> {
+    games::get_famous_games_catalog()
+}
+
+#[tauri::command]
+fn toggle_game_favorite(
+    games: State<'_, Arc<Mutex<GameLibraryManager>>>,
+    game_id: String,
+) -> Result<Vec<GameEntry>, String> {
+    let mut lib = games.lock().unwrap_or_else(|e| e.into_inner());
+    lib.toggle_favorite(&game_id)
 }
 
 #[tauri::command]
@@ -617,7 +862,7 @@ async fn scan_installed_games(
         lib.scan_and_merge()
     })
     .await
-    .map_err(|e| format!("Falha ao detetar jogos instalados: {e}"))
+    .map_err(|e| format!("Failed to scan installed games: {e}"))
 }
 
 #[tauri::command]
@@ -658,7 +903,7 @@ fn remove_game_entry(
 async fn pick_game_executable() -> Result<Option<PickedGameExecutable>, String> {
     tauri::async_runtime::spawn_blocking(games::pick_game_executable)
         .await
-        .map_err(|e| format!("Falha ao abrir seletor de jogo: {e}"))?
+        .map_err(|e| format!("Failed to open game file picker: {e}"))?
 }
 
 #[tauri::command]
@@ -682,10 +927,9 @@ async fn launch_game_with_zeronoise(
         let game = {
             let lib = games_arc.lock().unwrap_or_else(|e| e.into_inner());
             lib.get(&game_id)
-                .ok_or_else(|| format!("Jogo '{game_id}' não encontrado na biblioteca."))?
+                .ok_or_else(|| format!("Game '{game_id}' not found in your library."))?
         };
 
-        // 1. Switch to game's assigned ZeroNoise profile if configured
         let mut applied_profile_name: Option<String> = None;
         if let Some(pid) = &game.profile_id {
             let switched = {
@@ -699,7 +943,6 @@ async fn launch_game_with_zeronoise(
             }
         }
 
-        // 2. Activate Focus Mode + Gaming Boosts (never opening handles to the game executable)
         let mut exclude_exes = collect_all_excluded_game_exes(&triggers_arc, &games_arc);
         if !game.process_name.is_empty() {
             exclude_exes.insert(safety::normalize_process_name(&game.process_name));
@@ -720,13 +963,11 @@ async fn launch_game_with_zeronoise(
             bm.status()
         };
 
-        // 3. Arm auto-restore watcher on game exit if executable name is known
         if !game.process_name.is_empty() {
             let trig_status = triggers_arc.arm_launched_game(&game.process_name);
             let _ = app_clone.emit("auto-trigger-status", trig_status);
         }
 
-        // 4. Launch game de-elevated via explorer.exe (100% Anti-Cheat / Steam / Epic compatible)
         games::launch_target_as_user(&game.launch_target)?;
 
         let updated_game = {
@@ -742,7 +983,10 @@ async fn launch_game_with_zeronoise(
                 "Launching {} with '{}' profile & gaming boosts active!",
                 updated_game.name, pname
             ),
-            None => format!("Launching {} with Focus Mode & boosts active!", updated_game.name),
+            None => format!(
+                "Launching {} with Focus Mode & boosts active!",
+                updated_game.name
+            ),
         };
 
         Ok(LaunchGameResult {
@@ -754,7 +998,73 @@ async fn launch_game_with_zeronoise(
         })
     })
     .await
-    .map_err(|e| format!("Falha ao lançar jogo: {e}"))?
+    .map_err(|e| format!("Failed to launch game: {e}"))?
+}
+
+// ---------------------------------------------------------------------------
+// Tauri IPC Commands — Tools (Startup Manager, Network/Speedtest, Junk Cleaner)
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn list_startup_apps() -> Result<Vec<StartupAppEntry>, String> {
+    tauri::async_runtime::spawn_blocking(startup::list_startup_apps)
+        .await
+        .map_err(|e| format!("Failed to list startup apps: {e}"))
+}
+
+#[tauri::command]
+async fn set_startup_app_enabled(
+    scope: String,
+    name: String,
+    enable: bool,
+) -> Result<Vec<StartupAppEntry>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        startup::set_startup_app_enabled(&scope, &name, enable)
+    })
+    .await
+    .map_err(|e| format!("Failed to update startup app: {e}"))?
+}
+
+#[tauri::command]
+async fn benchmark_dns_servers() -> Result<Vec<DnsBenchmarkItem>, String> {
+    tauri::async_runtime::spawn_blocking(network::benchmark_dns_servers)
+        .await
+        .map_err(|e| format!("Failed to benchmark DNS servers: {e}"))
+}
+
+#[tauri::command]
+async fn apply_dns_provider(provider_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || network::apply_dns_provider(&provider_id))
+        .await
+        .map_err(|e| format!("Failed to apply DNS provider: {e}"))?
+}
+
+#[tauri::command]
+async fn flush_dns_cache() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(network::flush_dns_cache)
+        .await
+        .map_err(|e| format!("Failed to flush DNS cache: {e}"))?
+}
+
+#[tauri::command]
+async fn run_speedtest() -> Result<SpeedtestResult, String> {
+    tauri::async_runtime::spawn_blocking(network::run_speedtest)
+        .await
+        .map_err(|e| format!("Speedtest interrupted: {e}"))?
+}
+
+#[tauri::command]
+async fn scan_cleanable_junk() -> Result<Vec<CleanCategoryInfo>, String> {
+    tauri::async_runtime::spawn_blocking(cleaner::scan_cleanable_junk)
+        .await
+        .map_err(|e| format!("Failed to scan temp & shader caches: {e}"))
+}
+
+#[tauri::command]
+async fn run_safe_cleanup(category_ids: Vec<String>) -> Result<CleanExecutionResult, String> {
+    tauri::async_runtime::spawn_blocking(move || cleaner::run_safe_cleanup(category_ids))
+        .await
+        .map_err(|e| format!("Cleanup failed: {e}"))?
 }
 
 // ---------------------------------------------------------------------------
@@ -765,7 +1075,7 @@ async fn launch_game_with_zeronoise(
 async fn get_debloat_tweaks() -> Result<Vec<DebloatTweakStatus>, String> {
     tauri::async_runtime::spawn_blocking(debloat::get_all_tweaks)
         .await
-        .map_err(|e| format!("Falha interna ao ler o Registo: {e}"))
+        .map_err(|e| format!("Failed to read Registry state: {e}"))
 }
 
 #[tauri::command]
@@ -775,21 +1085,21 @@ async fn set_debloat_tweak(
 ) -> Result<Vec<DebloatTweakStatus>, String> {
     tauri::async_runtime::spawn_blocking(move || debloat::set_tweak(&tweak_id, enable))
         .await
-        .map_err(|e| format!("Falha interna ao aplicar tweak: {e}"))?
+        .map_err(|e| format!("Failed to apply tweak: {e}"))?
 }
 
 #[tauri::command]
 async fn create_restore_point(description: Option<String>) -> Result<RestorePointResult, String> {
     tauri::async_runtime::spawn_blocking(move || debloat::create_restore_point(description))
         .await
-        .map_err(|e| format!("Falha interna ao criar Ponto de Restauro: {e}"))?
+        .map_err(|e| format!("Failed to create Restore Point: {e}"))?
 }
 
 #[tauri::command]
 async fn list_safe_appx_packages() -> Result<Vec<AppxPackageInfo>, String> {
     tauri::async_runtime::spawn_blocking(debloat::list_safe_appx_packages)
         .await
-        .map_err(|e| format!("Falha interna ao listar aplicações Appx: {e}"))?
+        .map_err(|e| format!("Failed to list Appx packages: {e}"))?
 }
 
 #[tauri::command]
@@ -798,11 +1108,11 @@ async fn remove_safe_appx_packages(
 ) -> Result<AppxRemovalResult, String> {
     tauri::async_runtime::spawn_blocking(move || debloat::remove_safe_appx_packages(package_names))
         .await
-        .map_err(|e| format!("Falha interna ao remover aplicações Appx: {e}"))?
+        .map_err(|e| format!("Failed to remove Appx packages: {e}"))?
 }
 
 // ---------------------------------------------------------------------------
-// Tauri IPC Commands — Auto-Trigger & Window/Tray
+// Tauri IPC Commands — Auto-Trigger, Mini Overlay & Window/Tray
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
@@ -862,7 +1172,22 @@ fn remove_auto_trigger(
 async fn pick_exe_file() -> Result<Option<PickedExecutable>, String> {
     tauri::async_runtime::spawn_blocking(auto_trigger::pick_exe_file)
         .await
-        .map_err(|e| format!("Falha ao abrir o seletor de executáveis: {e}"))?
+        .map_err(|e| format!("Failed to open executable picker: {e}"))?
+}
+
+#[tauri::command]
+fn toggle_mini_overlay(app: AppHandle) {
+    toggle_overlay_window(&app);
+}
+
+#[tauri::command]
+fn hide_mini_overlay(app: AppHandle) {
+    hide_overlay_window(&app);
+}
+
+#[tauri::command]
+fn open_main_window(app: AppHandle) {
+    show_main_window(&app);
 }
 
 #[tauri::command]
@@ -890,7 +1215,7 @@ fn start_polling_loop(
             let (tick_count, interval_ms, needs_full_sync) = {
                 let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
 
-                while !guard.active && !guard.shutdown {
+                while !guard.is_active() && !guard.shutdown {
                     guard = controller
                         .wakeup
                         .wait(guard)
@@ -929,7 +1254,7 @@ fn start_polling_loop(
             );
 
             let guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.active && !guard.shutdown {
+            if guard.is_active() && !guard.shutdown {
                 let sleep_ms = guard.interval_ms;
                 let _ = controller
                     .wakeup
@@ -941,10 +1266,17 @@ fn start_polling_loop(
 
 fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "Open ZeroNoise", true, None::<&str>)?;
+    let overlay_item = MenuItem::with_id(
+        app,
+        "toggle_overlay",
+        "Toggle Mini Game Bar (Ctrl+Alt+G)",
+        true,
+        None::<&str>,
+    )?;
     let toggle_focus_item = MenuItem::with_id(
         app,
         "toggle_focus",
-        "Toggle Game / Focus Mode",
+        "Toggle Game / Focus Mode (Ctrl+Alt+F)",
         true,
         None::<&str>,
     )?;
@@ -962,6 +1294,7 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
         app,
         &[
             &open_item,
+            &overlay_item,
             &toggle_focus_item,
             &status_item,
             &separator,
@@ -975,59 +1308,8 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
-            "toggle_focus" => {
-                let app_handle = app.clone();
-                std::thread::spawn(move || {
-                    let Some(focus_state) = app_handle.try_state::<Arc<Mutex<FocusModeManager>>>()
-                    else {
-                        return;
-                    };
-                    let mut exclude_exes = app_handle
-                        .try_state::<Arc<AutoTriggerController>>()
-                        .map(|t| t.all_trigger_exe_names())
-                        .unwrap_or_default();
-                    if let Some(games_state) =
-                        app_handle.try_state::<Arc<Mutex<GameLibraryManager>>>()
-                    {
-                        let lib = games_state.lock().unwrap_or_else(|e| e.into_inner());
-                        exclude_exes.extend(lib.all_game_process_names());
-                    }
-
-                    let (deactivated, status) = {
-                        let mut manager = focus_state.lock().unwrap_or_else(|e| e.into_inner());
-                        if manager.is_active() {
-                            (true, Some(manager.deactivate().status))
-                        } else {
-                            (false, manager.activate(&exclude_exes).ok().map(|r| r.status))
-                        }
-                    };
-
-                    if let Some(boost_state) =
-                        app_handle.try_state::<Arc<Mutex<GamingBoostManager>>>()
-                    {
-                        let boost_status = {
-                            let mut bm = boost_state.lock().unwrap_or_else(|e| e.into_inner());
-                            if deactivated {
-                                bm.revert_boost();
-                            } else {
-                                bm.apply_boost(&exclude_exes);
-                            }
-                            bm.status()
-                        };
-                        let _ = app_handle.emit("gaming-boost-status", boost_status);
-                    }
-
-                    if deactivated {
-                        if let Some(trig) = app_handle.try_state::<Arc<AutoTriggerController>>() {
-                            let _ = app_handle
-                                .emit("auto-trigger-status", trig.clear_active_trigger());
-                        }
-                    }
-                    if let Some(st) = status {
-                        let _ = app_handle.emit("focus-status-changed", st);
-                    }
-                });
-            }
+            "toggle_overlay" => toggle_overlay_window(app),
+            "toggle_focus" => toggle_focus_from_background(app),
             "quit" => graceful_shutdown(app),
             _ => {}
         })
@@ -1066,11 +1348,13 @@ pub fn run() {
             let prefs = profile_manager.preferences();
             let active_profile = profile_manager.active_profile().cloned();
 
-            let launched_minimized = std::env::args().any(|a| a == "--minimized")
-                || prefs.start_minimized;
+            let launched_minimized =
+                std::env::args().any(|a| a == "--minimized") || prefs.start_minimized;
 
-            let polling_controller =
-                Arc::new(PollingController::new(!launched_minimized, prefs.polling_interval_ms));
+            let polling_controller = Arc::new(PollingController::new(
+                !launched_minimized,
+                prefs.polling_interval_ms,
+            ));
 
             let mut focus_mgr = FocusModeManager::new(config_dir.clone());
             let mut boost_mgr = GamingBoostManager::new(config_dir.clone());
@@ -1111,21 +1395,30 @@ pub fn run() {
                 focus_manager,
                 boost_manager,
             );
+            start_global_hotkeys(app.handle().clone(), |handle, hotkey_id| {
+                if hotkey_id == HOTKEY_TOGGLE_OVERLAY {
+                    toggle_overlay_window(handle);
+                } else if hotkey_id == HOTKEY_TOGGLE_FOCUS {
+                    toggle_focus_from_background(handle);
+                }
+            });
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() != "main" {
-                return;
-            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                hide_main_window_to_tray(window.app_handle());
+                if window.label() == "main" {
+                    hide_main_window_to_tray(window.app_handle());
+                } else if window.label() == "overlay" {
+                    hide_overlay_window(window.app_handle());
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
             get_app_environment,
             get_polling_status,
             get_system_snapshot,
+            get_gaming_health_summary,
             trim_standby_ram,
             get_focus_status,
             get_gaming_boost_status,
@@ -1146,12 +1439,22 @@ pub fn run() {
             update_user_identity,
             update_app_preferences,
             list_games,
+            get_famous_games_catalog,
+            toggle_game_favorite,
             scan_installed_games,
             add_custom_game,
             update_game_entry,
             remove_game_entry,
             pick_game_executable,
             launch_game_with_zeronoise,
+            list_startup_apps,
+            set_startup_app_enabled,
+            benchmark_dns_servers,
+            apply_dns_provider,
+            flush_dns_cache,
+            run_speedtest,
+            scan_cleanable_junk,
+            run_safe_cleanup,
             get_debloat_tweaks,
             set_debloat_tweak,
             create_restore_point,
@@ -1163,6 +1466,9 @@ pub fn run() {
             set_auto_trigger_item_enabled,
             remove_auto_trigger,
             pick_exe_file,
+            toggle_mini_overlay,
+            hide_mini_overlay,
+            open_main_window,
             hide_to_tray,
             quit_app,
         ])

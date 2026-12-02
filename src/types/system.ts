@@ -1,4 +1,10 @@
-export type NavTab = "dashboard" | "games" | "focus" | "debloat" | "profiles";
+export type NavTab =
+  | "dashboard"
+  | "games"
+  | "focus"
+  | "debloat"
+  | "tools"
+  | "profiles";
 
 export type TargetActionMode = "suspend" | "ecoQos";
 
@@ -15,6 +21,14 @@ export interface AppEnvironmentInfo {
   pollingIntervalMs: number;
 }
 
+export interface GpuSnapshot {
+  name: string;
+  usagePercent: number | null;
+  tempCelsius: number | null;
+  vramUsedGb: number | null;
+  vramTotalGb: number | null;
+}
+
 export interface SystemSnapshot {
   cpuPercent: number;
   ramUsedGb: number;
@@ -23,6 +37,7 @@ export interface SystemSnapshot {
   ramPercent: number;
   processCount: number;
   cpuCores: number;
+  gpu: GpuSnapshot | null;
 }
 
 export interface MetricsDelta {
@@ -34,6 +49,23 @@ export interface MetricsDelta {
   ramPercent?: number;
   processCount?: number;
   cpuCores?: number;
+  gpu?: GpuSnapshot | null;
+}
+
+export interface GamingHealthCheckItem {
+  id: string;
+  label: string;
+  passed: boolean;
+  actionTab: NavTab | string;
+  tweakId: string | null;
+}
+
+export interface GamingHealthSummary {
+  score: number;
+  cpuBrand: string;
+  gpuName: string;
+  totalRamGb: number;
+  checks: GamingHealthCheckItem[];
 }
 
 export interface RamTrimResult {
@@ -187,13 +219,21 @@ export interface ProfilesStateSnapshot {
 export interface GameEntry {
   id: string;
   name: string;
-  source: "steam" | "epic" | "custom" | string;
+  source: "steam" | "epic" | "riot" | "custom" | string;
   launchTarget: string;
   processName: string;
   profileId: string | null;
   coverUrl: string | null;
+  favorite: boolean;
   launchCount: number;
   lastPlayedAt: string | null;
+}
+
+export interface FamousGameCatalogItem {
+  name: string;
+  exeName: string;
+  coverUrl: string | null;
+  recommendedProfile: string;
 }
 
 export interface PickedGameExecutable {
@@ -214,4 +254,47 @@ export interface LaunchGameResult {
   message: string;
   focusStatus: FocusModeStatus;
   boostStatus: GamingBoostStatus;
+}
+
+export interface StartupAppEntry {
+  id: string;
+  name: string;
+  command: string;
+  scope: "user" | "machine" | string;
+  enabled: boolean;
+  isProtected: boolean;
+}
+
+export interface DnsBenchmarkItem {
+  id: string;
+  name: string;
+  primary: string;
+  secondary: string;
+  avgMs: number | null;
+  reachable: boolean;
+}
+
+export interface SpeedtestResult {
+  pingMs: number;
+  jitterMs: number;
+  downloadMbps: number;
+  uploadMbps: number;
+  server: string;
+}
+
+export interface CleanCategoryInfo {
+  id: string;
+  title: string;
+  description: string;
+  sizeMb: number;
+  fileCount: number;
+  available: boolean;
+}
+
+export interface CleanExecutionResult {
+  freedMb: number;
+  deletedFiles: number;
+  skippedFiles: number;
+  categories: CleanCategoryInfo[];
+  message: string;
 }

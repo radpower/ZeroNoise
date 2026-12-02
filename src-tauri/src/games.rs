@@ -1,11 +1,13 @@
 //! Game Library & Anti-Cheat Safe Game Launcher for ZeroNoise.
 //!
-//! - Auto-detects installed Steam (`libraryfolders.vdf` + `appmanifest_*.acf`)
-//!   with official Steam header artwork URLs, and Epic Games manifests.
-//! - Supports adding custom `.exe` games & custom cover images.
-//! - Launches games de-elevated via `explorer.exe` / official store URIs
-//!   for 100% compatibility with all anti-cheats.
+//! - Auto-detects Steam, Epic Games, and Riot Games (VALORANT, League of Legends).
+//! - Deduplicates overlapping library paths and enriches games with the Top 100+
+//!   Famous Games catalog (exact executables + official artwork).
+//! - Supports Favorites (pinned to top) & custom covers.
 
+use crate::famous_games::{
+    catalog_items, lookup_by_name_or_exe, lookup_by_steam_appid, steam_cover, FamousGameCatalogItem,
+};
 use crate::safety::normalize_process_name;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
@@ -23,6 +25,8 @@ pub struct GameEntry {
     pub profile_id: Option<String>,
     #[serde(default)]
     pub cover_url: Option<String>,
+    #[serde(default)]
+    pub favorite: bool,
     pub launch_count: u32,
     pub last_played_at: Option<String>,
 }
@@ -48,32 +52,54 @@ pub struct GameLibraryManager {
     config_path: Option<PathBuf>,
 }
 
-fn steam_header_url(appid: &str) -> String {
-    format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/header.jpg")
-}
-
 impl GameLibraryManager {
     pub fn new(config_dir: Option<PathBuf>) -> Self {
         let config_path = config_dir.map(|d| d.join("games_library.json"));
-        let mut games = config_path
+        let loaded = config_path
             .as_ref()
             .and_then(|p| fs::read_to_string(p).ok())
             .and_then(|raw| serde_json::from_str::<Vec<GameEntry>>(&raw).ok())
             .unwrap_or_default();
 
-        // Auto-populate official Steam cover URLs for any previously saved Steam entries
-        let mut migrated = false;
-        for g in &mut games {
-            if g.cover_url.is_none() {
-                if let Some(appid) = g.id.strip_prefix("steam-") {
-                    g.cover_url = Some(steam_header_url(appid));
-                    migrated = true;
+        // Deduplicate by ID (fixes Steam forward/backslash duplicate bug) + enrich from Famous Games catalog
+        let mut seen_ids = HashSet::new();
+        let mut games = Vec::new();
+        let mut changed = false;
+
+        for mut g in loaded {
+            let norm_id = g.id.to_ascii_lowercase();
+            if !seen_ids.insert(norm_id) {
+                changed = true;
+                continue;
+            }
+
+            if let Some(appid) = g.id.strip_prefix("steam-") {
+                if g.cover_url.is_none() {
+                    g.cover_url = Some(steam_cover(appid));
+                    changed = true;
+                }
+                if let Some(famous) = lookup_by_steam_appid(appid) {
+                    if !g.process_name.eq_ignore_ascii_case(famous.exe_name) {
+                        g.process_name = famous.exe_name.to_string();
+                        changed = true;
+                    }
+                }
+            } else if let Some(famous) = lookup_by_name_or_exe(&g.name, &g.process_name) {
+                if g.cover_url.is_none() {
+                    g.cover_url = famous.cover_url();
+                    changed = true;
+                }
+                if g.process_name.is_empty() {
+                    g.process_name = famous.exe_name.to_string();
+                    changed = true;
                 }
             }
+
+            games.push(g);
         }
 
         let mgr = Self { games, config_path };
-        if migrated {
+        if changed {
             mgr.persist();
         }
         mgr
@@ -93,8 +119,9 @@ impl GameLibraryManager {
     pub fn list(&self) -> Vec<GameEntry> {
         let mut sorted = self.games.clone();
         sorted.sort_by(|a, b| {
-            b.launch_count
-                .cmp(&a.launch_count)
+            b.favorite
+                .cmp(&a.favorite)
+                .then_with(|| b.launch_count.cmp(&a.launch_count))
                 .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
         });
         sorted
@@ -112,6 +139,17 @@ impl GameLibraryManager {
         self.games.iter().find(|g| g.id == id).cloned()
     }
 
+    pub fn toggle_favorite(&mut self, id: &str) -> Result<Vec<GameEntry>, String> {
+        let game = self
+            .games
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or_else(|| format!("Game '{id}' not found."))?;
+        game.favorite = !game.favorite;
+        self.persist();
+        Ok(self.list())
+    }
+
     pub fn add_custom_game(
         &mut self,
         name: String,
@@ -126,7 +164,7 @@ impl GameLibraryManager {
             return Err("Please provide both the game name and executable/URI.".to_string());
         }
 
-        let proc_name = process_name
+        let mut proc_name = process_name
             .map(|p| normalize_process_name(&p))
             .filter(|p| !p.is_empty())
             .unwrap_or_else(|| {
@@ -136,6 +174,21 @@ impl GameLibraryManager {
                     .map(normalize_process_name)
                     .unwrap_or_default()
             });
+
+        // Auto-match official cover & exact exe from Top 100 Famous Games catalog
+        let mut resolved_cover = cover_url.filter(|u| !u.trim().is_empty());
+        let mut resolved_profile = profile_id.filter(|p| !p.trim().is_empty());
+        if let Some(famous) = lookup_by_name_or_exe(&clean_name, &proc_name) {
+            if resolved_cover.is_none() {
+                resolved_cover = famous.cover_url();
+            }
+            if proc_name.is_empty() {
+                proc_name = famous.exe_name.to_string();
+            }
+            if resolved_profile.is_none() {
+                resolved_profile = Some(famous.recommended_profile.to_string());
+            }
+        }
 
         let id = format!(
             "custom-{}",
@@ -158,8 +211,9 @@ impl GameLibraryManager {
             source: "custom".into(),
             launch_target: clean_target,
             process_name: proc_name,
-            profile_id,
-            cover_url: cover_url.filter(|u| !u.trim().is_empty()),
+            profile_id: resolved_profile,
+            cover_url: resolved_cover,
+            favorite: false,
             launch_count: 0,
             last_played_at: None,
         });
@@ -218,11 +272,16 @@ impl GameLibraryManager {
 
     pub fn scan_and_merge(&mut self) -> ScanGamesResult {
         let detected = win_games::scan_installed_games();
-        let existing_ids: HashSet<String> = self.games.iter().map(|g| g.id.clone()).collect();
+        let mut existing_ids: HashSet<String> = self
+            .games
+            .iter()
+            .map(|g| g.id.to_ascii_lowercase())
+            .collect();
         let mut added_count = 0usize;
 
         for game in detected {
-            if !existing_ids.contains(&game.id) {
+            let key = game.id.to_ascii_lowercase();
+            if existing_ids.insert(key) {
                 self.games.push(game);
                 added_count += 1;
             }
@@ -239,6 +298,10 @@ impl GameLibraryManager {
             games: list,
         }
     }
+}
+
+pub fn get_famous_games_catalog() -> Vec<FamousGameCatalogItem> {
+    catalog_items()
 }
 
 fn now_epoch_string() -> String {
@@ -259,7 +322,7 @@ pub fn pick_game_executable() -> Result<Option<PickedGameExecutable>, String> {
 }
 
 // ---------------------------------------------------------------------------
-// Windows Implementation
+// Windows Implementation (Steam + Epic + Riot Games)
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
@@ -271,6 +334,13 @@ mod win_games {
     use winreg::RegKey;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fn canonical_path_key(p: &Path) -> String {
+        p.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    }
 
     fn extract_vdf_value(content: &str, key: &str) -> Option<String> {
         let needle = format!("\"{}\"", key.to_ascii_lowercase());
@@ -306,6 +376,8 @@ mod win_games {
             "webhelper",
             "report",
             "ueprereq",
+            "vconsole",
+            "steamservice",
         ];
         bad_tokens.iter().any(|tok| lower_name.contains(tok))
     }
@@ -360,6 +432,8 @@ mod win_games {
 
     fn scan_steam_games() -> Vec<GameEntry> {
         let mut games = Vec::new();
+        let mut seen_appids = HashSet::new();
+
         let hkcu = RegKey::predef(HKEY_CURRENT_USER);
         let steam_root = hkcu
             .open_subkey(r"SOFTWARE\Valve\Steam")
@@ -368,7 +442,13 @@ mod win_games {
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)\Steam"));
 
-        let mut library_paths: Vec<PathBuf> = vec![steam_root.clone()];
+        // Deduplicate library paths case-insensitively with normalized slashes
+        let mut seen_libs = HashSet::new();
+        let mut library_paths: Vec<PathBuf> = Vec::new();
+        let root_key = canonical_path_key(&steam_root);
+        if seen_libs.insert(root_key) {
+            library_paths.push(steam_root.clone());
+        }
 
         let vdf_path = steam_root.join("steamapps").join("libraryfolders.vdf");
         if let Ok(vdf) = fs::read_to_string(&vdf_path) {
@@ -378,7 +458,8 @@ mod win_games {
                     let parts: Vec<&str> = trimmed.split('"').collect();
                     if parts.len() >= 4 {
                         let p = PathBuf::from(parts[3].replace("\\\\", "\\"));
-                        if !library_paths.contains(&p) {
+                        let key = canonical_path_key(&p);
+                        if seen_libs.insert(key) {
                             library_paths.push(p);
                         }
                     }
@@ -409,7 +490,7 @@ mod win_games {
                 let Some(appid) = extract_vdf_value(&content, "appid") else {
                     continue;
                 };
-                if ignored_appids.contains(appid.as_str()) {
+                if ignored_appids.contains(appid.as_str()) || !seen_appids.insert(appid.clone()) {
                     continue;
                 }
                 let Some(name) = extract_vdf_value(&content, "name") else {
@@ -424,8 +505,12 @@ mod win_games {
                     continue;
                 }
 
+                let famous = lookup_by_steam_appid(&appid);
                 let install_dir_name = extract_vdf_value(&content, "installdir").unwrap_or_default();
-                let process_name = if !install_dir_name.is_empty() {
+
+                let process_name = if let Some(f) = famous {
+                    f.exe_name.to_string()
+                } else if !install_dir_name.is_empty() {
                     let game_dir = steamapps.join("common").join(install_dir_name);
                     guess_main_exe(&game_dir)
                 } else {
@@ -438,8 +523,9 @@ mod win_games {
                     source: "steam".into(),
                     launch_target: format!("steam://rungameid/{appid}"),
                     process_name,
-                    profile_id: None,
-                    cover_url: Some(steam_header_url(&appid)),
+                    profile_id: famous.map(|f| f.recommended_profile.to_string()),
+                    cover_url: Some(steam_cover(&appid)),
+                    favorite: false,
                     launch_count: 0,
                     last_played_at: None,
                 });
@@ -496,13 +582,15 @@ mod win_games {
                 continue;
             };
 
-            let process_name = m
+            let raw_exe = m
                 .launch_executable
                 .as_deref()
                 .and_then(|p| Path::new(p).file_name())
                 .and_then(|n| n.to_str())
                 .map(normalize_process_name)
                 .unwrap_or_default();
+
+            let famous = lookup_by_name_or_exe(&name, &raw_exe);
 
             games.push(GameEntry {
                 id: format!("epic-{app_name}"),
@@ -511,9 +599,83 @@ mod win_games {
                 launch_target: format!(
                     "com.epicgames.launcher://apps/{ns}%3A{item_id}%3A{app_name}?action=launch&silent=true"
                 ),
-                process_name,
-                profile_id: None,
-                cover_url: None,
+                process_name: if !raw_exe.is_empty() {
+                    raw_exe
+                } else {
+                    famous.map(|f| f.exe_name.to_string()).unwrap_or_default()
+                },
+                profile_id: famous.map(|f| f.recommended_profile.to_string()),
+                cover_url: famous.and_then(|f| f.cover_url()),
+                favorite: false,
+                launch_count: 0,
+                last_played_at: None,
+            });
+        }
+
+        games
+    }
+
+    fn scan_riot_games() -> Vec<GameEntry> {
+        let mut games = Vec::new();
+        let installs_file = PathBuf::from(r"C:\ProgramData\Riot Games\RiotClientInstalls.json");
+        let riot_client_exe = fs::read_to_string(&installs_file)
+            .ok()
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|v| {
+                v.get("rc_live")
+                    .or_else(|| v.get("rc_default"))
+                    .and_then(|s| s.as_str())
+                    .map(|s| s.to_string())
+            })
+            .filter(|p| Path::new(p).exists());
+
+        let Some(client_path) = riot_client_exe else {
+            return games;
+        };
+
+        // Detect VALORANT
+        let valorant_exists = [
+            r"C:\Riot Games\VALORANT\live\VALORANT.exe",
+            r"D:\Riot Games\VALORANT\live\VALORANT.exe",
+        ]
+        .iter()
+        .any(|p| Path::new(p).exists());
+
+        if valorant_exists {
+            let famous = lookup_by_name_or_exe("VALORANT", "valorant-win64-shipping.exe");
+            games.push(GameEntry {
+                id: "riot-valorant".into(),
+                name: "VALORANT".into(),
+                source: "riot".into(),
+                launch_target: client_path.clone(),
+                process_name: "valorant-win64-shipping.exe".into(),
+                profile_id: Some("competitive-fps".into()),
+                cover_url: famous.and_then(|f| f.cover_url()),
+                favorite: false,
+                launch_count: 0,
+                last_played_at: None,
+            });
+        }
+
+        // Detect League of Legends
+        let lol_exists = [
+            r"C:\Riot Games\League of Legends\LeagueClient.exe",
+            r"D:\Riot Games\League of Legends\LeagueClient.exe",
+        ]
+        .iter()
+        .any(|p| Path::new(p).exists());
+
+        if lol_exists {
+            let famous = lookup_by_name_or_exe("League of Legends", "league of legends.exe");
+            games.push(GameEntry {
+                id: "riot-lol".into(),
+                name: "League of Legends".into(),
+                source: "riot".into(),
+                launch_target: client_path,
+                process_name: "league of legends.exe".into(),
+                profile_id: Some("competitive-fps".into()),
+                cover_url: famous.and_then(|f| f.cover_url()),
+                favorite: false,
                 launch_count: 0,
                 last_played_at: None,
             });
@@ -525,6 +687,7 @@ mod win_games {
     pub fn scan_installed_games() -> Vec<GameEntry> {
         let mut all = scan_steam_games();
         all.extend(scan_epic_games());
+        all.extend(scan_riot_games());
         all
     }
 

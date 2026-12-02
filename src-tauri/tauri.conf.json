@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ZeroNoise",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "identifier": "com.radpower.zeronoise",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -14,15 +14,31 @@
       {
         "label": "main",
         "title": "ZeroNoise",
-        "width": 1080,
-        "height": 700,
-        "minWidth": 900,
-        "minHeight": 600,
+        "width": 1100,
+        "height": 720,
+        "minWidth": 920,
+        "minHeight": 620,
         "center": true,
         "resizable": true,
         "decorations": false,
         "backgroundColor": "#09090B",
         "visible": true
+      },
+      {
+        "label": "overlay",
+        "title": "ZeroNoise Mini Bar",
+        "url": "index.html?mode=overlay",
+        "width": 620,
+        "height": 76,
+        "x": 280,
+        "y": 24,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "shadow": false,
+        "visible": false
       }
     ],
     "security": {

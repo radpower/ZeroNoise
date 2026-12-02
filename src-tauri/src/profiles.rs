@@ -198,6 +198,35 @@ impl ProfileManager {
                 for prof in &mut data.profiles {
                     prof.targets
                         .retain(|t| !is_protected_process(&t.exe_name, None));
+
+                    // Auto-migrate legacy Portuguese preset names/descriptions/categories to English
+                    match prof.name.as_str() {
+                        "Gaming Equilibrado" => {
+                            prof.name = "Balanced Gaming".into();
+                            prof.description = "Suspends heavy browsers & launchers while keeping Discord/Spotify on EcoQoS (E-Cores) with 0.5ms timer & Auto Power Plan.".into();
+                        }
+                        "Competitivo FPS" => {
+                            prof.name = "Competitive FPS".into();
+                            prof.description = "Maximum 1% low consistency: freezes background apps (Discord on EcoQoS), 0.5ms timer, Ultimate Performance, RAM trim & pauses WSearch/SysMain.".into();
+                        }
+                        "Trabalho & Foco" => {
+                            prof.name = "Work & Quiet Focus".into();
+                            prof.description = "Suspends game launchers and media apps without changing your Windows power plan or system timer.".into();
+                        }
+                        _ => {}
+                    }
+                    if prof.description == "Perfil local personalizado." {
+                        prof.description = "Custom local profile.".into();
+                    }
+                    for t in &mut prof.targets {
+                        match t.category.as_str() {
+                            "Comunicação" => t.category = "Communication".into(),
+                            "Multimédia" => t.category = "Media".into(),
+                            "Sync / Atualizador" => t.category = "Sync / Updater".into(),
+                            "Personalizado" => t.category = "Custom".into(),
+                            _ => {}
+                        }
+                    }
                 }
                 let active = if data
                     .profiles

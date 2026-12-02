@@ -124,10 +124,9 @@ fn default_triggers() -> Vec<AutoTriggerEntry> {
 fn canonicalize_exe_name(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
-        return Err("Indica um nome de executável válido (ex: jogo.exe).".to_string());
+        return Err("Please enter a valid executable name (e.g. game.exe).".to_string());
     }
 
-    // If the user pasted a full path, extract just the file name
     let base = Path::new(trimmed)
         .file_name()
         .and_then(|f| f.to_str())
@@ -135,7 +134,7 @@ fn canonicalize_exe_name(raw: &str) -> Result<String, String> {
 
     let norm = normalize_process_name(base);
     if norm.is_empty() {
-        return Err("Nome do executável inválido.".to_string());
+        return Err("Invalid executable name.".to_string());
     }
 
     let canonical = if norm.ends_with(".exe") {
@@ -145,7 +144,7 @@ fn canonicalize_exe_name(raw: &str) -> Result<String, String> {
     };
 
     if canonical == "zeronoise.exe" {
-        return Err("Não é possível usar o próprio zeronoise.exe como Auto-Trigger.".to_string());
+        return Err("Cannot use zeronoise.exe itself as an Auto-Trigger.".to_string());
     }
 
     Ok(canonical)
@@ -285,7 +284,7 @@ impl AutoTriggerController {
             self.wakeup.notify_all();
             Ok(guard.status())
         } else {
-            Err(format!("Auto-Trigger '{exe_name}' não encontrado."))
+            Err(format!("Auto-Trigger '{exe_name}' not found."))
         }
     }
 
@@ -298,7 +297,7 @@ impl AutoTriggerController {
             .retain(|t| normalize_process_name(&t.exe_name) != norm);
 
         if guard.triggers.len() == before {
-            return Err(format!("Auto-Trigger '{exe_name}' não encontrado."));
+            return Err(format!("Auto-Trigger '{exe_name}' not found."));
         }
 
         if guard.active_trigger.as_deref() == Some(norm.as_str()) {
@@ -526,8 +525,8 @@ pub fn pick_exe_file() -> Result<Option<PickedExecutable>, String> {
     let script = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.OpenFileDialog
-$dlg.Title = 'ZeroNoise — Escolher executável (.exe) para Auto-Trigger'
-$dlg.Filter = 'Executáveis (*.exe)|*.exe'
+$dlg.Title = 'ZeroNoise — Select Executable (.exe) for Auto-Trigger'
+$dlg.Filter = 'Executables (*.exe)|*.exe'
 $dlg.CheckFileExists = $true
 $dlg.Multiselect = $false
 if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
@@ -546,10 +545,10 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         ])
         .creation_flags(CREATE_NO_WINDOW)
         .output()
-        .map_err(|e| format!("Não foi possível abrir o seletor de ficheiros: {e}"))?;
+        .map_err(|e| format!("Could not open file picker: {e}"))?;
 
     if !out.status.success() {
-        return Err("O seletor de ficheiros foi interrompido.".to_string());
+        return Err("File picker was interrupted.".to_string());
     }
 
     let selected = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -561,7 +560,7 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
     let exe_name = path
         .file_name()
         .and_then(|n| n.to_str())
-        .ok_or_else(|| "Ficheiro selecionado inválido.".to_string())?
+        .ok_or_else(|| "Invalid executable selected.".to_string())?
         .to_ascii_lowercase();
 
     let label = path

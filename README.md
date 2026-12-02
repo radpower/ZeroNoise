@@ -54,12 +54,23 @@
 
 ## Features
 
-### 1. Ultra-Light Telemetry & Zero-CPU System Tray
+### 1. Ultra-Light Telemetry, GPU Metrics & Gaming Health Score
 - **~0% CPU in Standby:** Closing the frameless Dark OLED window hides ZeroNoise to the Windows System Tray and blocks the Rust telemetry thread on a `Condvar` (**0 wakeups/sec**).
-- **Delta-Only Polling:** While visible, updates CPU %, RAM (used/available GB), and process count every `1.5s–3.0s`, sending only changed values over IPC.
+- **Delta-Only CPU, RAM & GPU Polling:** Live CPU %, RAM (used/available GB), **NVIDIA NVML GPU Usage %, Temperature °C, and VRAM GB** (with automatic Registry fallback for AMD/Intel GPUs), sending only changed values over IPC.
+- **Gaming Health Score (0–100) & Rig Specs:** Live readiness gauge inspecting your core gaming settings with 1-click Fix actions.
 - **One-Click Standby RAM Trim:** Safely invokes Win32 `EmptyWorkingSet` across eligible background processes (strictly skipping games, system processes, and anti-cheats).
 
-### 2. Game / Focus Mode & Dynamic Boosts
+### 2. Floating Mini Game Bar Overlay & Global Hotkeys
+- **Zero-Injection Game Bar (`Ctrl+Alt+G`):** Native transparent, always-on-top Tauri window showing live CPU %, RAM GB, and GPU %/°C with 1-click Focus Mode and RAM Trim controls — zero DirectX hooks or DLL injection.
+- **Instant Focus Toggle (`Ctrl+Alt+F`):** Toggle Game / Focus Mode from anywhere using zero-CPU Win32 `RegisterHotKey`.
+
+### 3. System Tools (Speedtester, DNS Benchmark, Cleaner & Startup Manager)
+- **Built-in Internet Speedtester:** Measures live Ping (ms), Jitter (ms), Download (Mbps), and Upload (Mbps) directly against Cloudflare Edge servers.
+- **Gaming DNS Benchmark & Switcher:** Benchmarks Cloudflare (`1.1.1.1`), Google (`8.8.8.8`), Quad9 (`9.9.9.9`), and OpenDNS with 1-click apply, Flush DNS, and instant ISP DHCP restore.
+- **Safe Temp & GPU Shader Cache Cleaner:** Scans and cleans `%TEMP%`, `C:\Windows\Temp`, DirectX Shader Cache, NVIDIA `DXCache`/`GLCache`, AMD `DxCache`/`GLCache`, and Delivery Optimization Cache while skipping locked files.
+- **Windows Startup Apps Manager:** Reversible toggle switches using official `StartupApproved\Run` flags with Safety Lock protection.
+
+### 4. Game / Focus Mode & Dynamic Boosts
 - **Per-App Control (`Freeze` vs `EcoQoS`):**
   - **Freeze (`NtSuspendProcess` / `NtResumeProcess`):** Suspends heavy background browsers, launchers, and updaters at 0% CPU and resumes them seamlessly right where they were.
   - **EcoQoS / Efficiency Mode (`ProcessPowerThrottling` + `BELOW_NORMAL_PRIORITY_CLASS`):** Pushes apps like Discord and Spotify onto **E-Cores** without cutting voice comms or audio.
@@ -70,26 +81,23 @@
   - **Optional Pause of Noisy Disk Services** (`WSearch` and `SysMain`, automatically restarted on exit).
 - **Auto-Trigger by `.exe`:** Lightweight Win32 `CreateToolhelp32Snapshot` watcher (~0.15ms scan) automatically enables Focus Mode when a configured game starts and restores everything when it closes.
 
-### 3. Game Library & 1-Click Launcher
-- **Auto-Detection:** Scans all **Steam** (`libraryfolders.vdf` + official Steam header covers) and **Epic Games** installations, or add any custom `.exe` and custom cover image.
-- **Per-Game Profiles:** Link each title to a dedicated local ZeroNoise profile (e.g., *Competitive FPS* vs *Balanced Gaming*).
-- **De-Elevated Launch:** Launches games under your standard desktop user token via `explorer.exe` / official store URIs for seamless anti-cheat and overlay compatibility.
+### 5. Game Library Pro (Top 100+ Famous Games DB)
+- **Steam, Epic & Riot Auto-Detection:** Scans all **Steam**, **Epic Games**, and **Riot Games** (VALORANT, League of Legends) installs with canonical deduplication, plus any custom `.exe`.
+- **Top 100+ PC Games Catalog:** Built-in database mapping the 100+ most played PC games to their exact executables (e.g. `cs2.exe`, `valorant-win64-shipping.exe`, `r5apex.exe`) and official artwork.
+- **Favorites & Per-Game Profiles:** Pin favorite titles to the top and link each game to its own local ZeroNoise boost profile.
+- **De-Elevated Launch:** Launches games under your standard desktop user token via `explorer.exe` / official store launchers for seamless anti-cheat compatibility.
 
-### 4. Local User Identity & Profiles
+### 6. Local User Identity, Profiles & Signed Auto-Updater
 - **Customizable Identity:** Set your own username and custom avatar photo directly in the title bar popover, stored 100% locally.
 - **Unlimited Local Profiles:** Switch presets in one click, create custom profiles, and export/import profile JSONs.
-- **App Preferences:** Launch on Windows startup, start minimized to tray, and configurable polling interval.
+- **Signed In-App Auto-Updater:** Custom Dark OLED NSIS installer (`ZeroNoise_*_x64-setup.exe`) with Minisign-verified GitHub Releases updates right inside the app.
 
-### 5. Surgical & 100% Reversible Gaming & Debloat Tweaks
+### 7. Surgical & 100% Reversible Gaming & Debloat Tweaks
 - **Mandatory Safety Backup:** One-click **Windows Restore Point** (`Checkpoint-Computer`) directly at the top of the panel.
 - **16 Live-Inspected Registry Tweaks** (`winreg`, every toggle reads real Registry state and reverts cleanly):
   - **Gaming:** Disable Xbox Game DVR, MMCSS Gaming Priority & Disable Network Throttling, Disable Mouse Acceleration (1:1 Raw Feel), Enable Windows Game Mode & HAGS, Disable Nagle's Algorithm (`TCPNoDelay`), Disable Windows Update P2P Upload, Disable Sticky Keys (Shift 5x), Disable Audio Ducking, Optimize Fullscreen Behavior & Hide Game Bar Tips.
   - **Privacy & System:** Disable Windows Telemetry, Disable Bing Search & Start Menu Ads, Disable Taskbar Widgets & Copilot (official Win11 24H2+ policy), Disable Background UWP Apps, Disable Transparency Effects (Acrylic/Mica), Disable Window & Taskbar Animations, Permanent Ultimate Performance Power Plan.
 - **Curated Appx Bloatware Cleanup:** Strict backend allowlist (`Clipchamp`, `BingNews`, `BingWeather`, `Solitaire`, `Cortana`, `BingSearch`, `Tips`, `Feedback Hub`, `Microsoft 365 Promo Hub`).
-
-### 6. Signed In-App Auto-Updater
-- Installs cleanly via a custom Dark OLED NSIS installer (`ZeroNoise_*_x64-setup.exe`).
-- Cryptographically verifies and installs future GitHub Releases directly inside the app via `tauri-plugin-updater`.
 
 ---
 

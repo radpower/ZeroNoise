@@ -1,6 +1,7 @@
 //! Lightweight system telemetry monitor (`sysinfo`) with delta-only emission
 //! and safe standby working-set memory trimming (`EmptyWorkingSet`).
 
+use crate::gpu::{sample_gpu, GpuSnapshot};
 use serde::Serialize;
 use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System,
@@ -19,6 +20,7 @@ pub struct SystemSnapshot {
     pub ram_percent: f32,
     pub process_count: usize,
     pub cpu_cores: usize,
+    pub gpu: Option<GpuSnapshot>,
 }
 
 /// Delta payload emitted on each polling cycle — only fields that changed
@@ -41,6 +43,8 @@ pub struct MetricsDelta {
     pub process_count: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_cores: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub gpu: Option<GpuSnapshot>,
 }
 
 impl MetricsDelta {
@@ -52,6 +56,7 @@ impl MetricsDelta {
             || self.ram_percent.is_some()
             || self.process_count.is_some()
             || self.cpu_cores.is_some()
+            || self.gpu.is_some()
     }
 }
 
@@ -129,6 +134,7 @@ impl SystemMonitor {
         let cpu_percent = round1(self.system.global_cpu_usage().clamp(0.0, 100.0));
         let process_count = self.system.processes().len();
         let cpu_cores = self.system.cpus().len();
+        let gpu = sample_gpu();
 
         SystemSnapshot {
             cpu_percent,
@@ -138,6 +144,7 @@ impl SystemMonitor {
             ram_percent,
             process_count,
             cpu_cores,
+            gpu,
         }
     }
 
@@ -155,6 +162,7 @@ impl SystemMonitor {
                 ram_percent: Some(current.ram_percent),
                 process_count: Some(current.process_count),
                 cpu_cores: Some(current.cpu_cores),
+                gpu: current.gpu.clone(),
             },
             Some(prev) => MetricsDelta {
                 tick_count,
@@ -171,11 +179,25 @@ impl SystemMonitor {
                 process_count: (current.process_count != prev.process_count)
                     .then_some(current.process_count),
                 cpu_cores: (current.cpu_cores != prev.cpu_cores).then_some(current.cpu_cores),
+                gpu: if current.gpu != prev.gpu {
+                    current.gpu.clone()
+                } else {
+                    None
+                },
             },
         };
 
         self.last_snapshot = Some(current);
         delta
+    }
+
+    pub fn cpu_brand(&self) -> String {
+        self.system
+            .cpus()
+            .first()
+            .map(|c| c.brand().trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "Windows Processor".to_string())
     }
 
     /// Forces the next polling cycle to emit a full delta (e.g., when waking from tray).

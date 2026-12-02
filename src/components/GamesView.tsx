@@ -9,10 +9,14 @@ import {
   Radar,
   Search,
   ShieldCheck,
+  Sparkles,
+  Star,
   Trash2,
+  X,
 } from "lucide-react";
 import { resizeImageFileToDataUrl } from "../utils/imageResize";
 import type {
+  FamousGameCatalogItem,
   FocusModeStatus,
   GameEntry,
   GamingBoostStatus,
@@ -50,7 +54,14 @@ export function GamesView({
   const [addingCustom, setAddingCustom] = useState(false);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({});
+
+  // Top 100+ Famous Games Catalog drawer
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [catalog, setCatalog] = useState<FamousGameCatalogItem[]>([]);
+  const [catalogQuery, setCatalogQuery] = useState("");
+
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const coverTargetGameIdRef = useRef<string | null>(null);
 
@@ -71,6 +82,19 @@ export function GamesView({
     loadGames();
   }, [loadGames]);
 
+  const handleOpenCatalog = async () => {
+    setCatalogOpen(true);
+    if (catalog.length > 0 || !isTauriRuntime()) return;
+    try {
+      const list = await invoke<FamousGameCatalogItem[]>(
+        "get_famous_games_catalog"
+      );
+      setCatalog(list);
+    } catch {
+      // ignore
+    }
+  };
+
   const handleScanGames = async () => {
     if (!isTauriRuntime() || scanning) return;
     setScanning(true);
@@ -80,15 +104,13 @@ export function GamesView({
       onNotify(
         "success",
         res.addedCount > 0
-          ? `Detected ${res.addedCount} new Steam / Epic game(s)!`
-          : `Library up to date (${res.totalGames} games total).`
+          ? `Detected ${res.addedCount} new Steam / Epic / Riot game(s)!`
+          : `Library synced (${res.totalGames} games total, duplicates cleaned).`
       );
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string"
-          ? err
-          : "Could not scan installed games."
+        typeof err === "string" ? err : "Could not scan installed games."
       );
     } finally {
       setScanning(false);
@@ -119,6 +141,26 @@ export function GamesView({
       );
     } finally {
       setAddingCustom(false);
+    }
+  };
+
+  const handleToggleFavorite = async (gameId: string) => {
+    if (!isTauriRuntime()) {
+      setGames((prev) =>
+        prev.map((g) => (g.id === gameId ? { ...g, favorite: !g.favorite } : g))
+      );
+      return;
+    }
+    try {
+      const updated = await invoke<GameEntry[]>("toggle_game_favorite", {
+        gameId,
+      });
+      setGames(updated);
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Failed to toggle favorite."
+      );
     }
   };
 
@@ -206,15 +248,33 @@ export function GamesView({
     }
   };
 
+  const favoriteCount = useMemo(
+    () => games.filter((g) => g.favorite).length,
+    [games]
+  );
+
   const filteredGames = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return games;
-    return games.filter(
-      (g) =>
-        g.name.toLowerCase().includes(q) ||
-        g.processName.toLowerCase().includes(q)
+    return games
+      .filter((g) => (!onlyFavorites || g.favorite))
+      .filter(
+        (g) =>
+          !q ||
+          g.name.toLowerCase().includes(q) ||
+          g.processName.toLowerCase().includes(q) ||
+          g.source.toLowerCase().includes(q)
+      )
+      .sort((a, b) => Number(b.favorite) - Number(a.favorite));
+  }, [games, query, onlyFavorites]);
+
+  const filteredCatalog = useMemo(() => {
+    const q = catalogQuery.trim().toLowerCase();
+    if (!q) return catalog;
+    return catalog.filter(
+      (c) =>
+        c.name.toLowerCase().includes(q) || c.exeName.toLowerCase().includes(q)
     );
-  }, [games, query]);
+  }, [catalog, catalogQuery]);
 
   const sourceBadge = (source: string) => {
     if (source === "steam") {
@@ -223,13 +283,16 @@ export function GamesView({
     if (source === "epic") {
       return "bg-violet-500/20 text-violet-200 border-violet-400/30";
     }
+    if (source === "riot") {
+      return "bg-rose-500/20 text-rose-200 border-rose-400/30";
+    }
     return "bg-black/60 text-zinc-200 border-white/15";
   };
 
   return (
     <section
       key="games"
-      className="animate-view-enter max-w-4xl mx-auto space-y-5 pb-4"
+      className="animate-view-enter max-w-5xl mx-auto space-y-5 pb-4"
     >
       <input
         ref={coverInputRef}
@@ -246,12 +309,12 @@ export function GamesView({
             Game Library &amp; Launcher
           </h1>
           <p className="text-[13px] text-zinc-400 mt-1">
-            Launch titles directly through ZeroNoise: applies your chosen
-            profile, enables gaming boosts, and restores everything on exit.
+            Launch titles directly through ZeroNoise with Top 100+ official
+            covers, exact executable detection, and 1-click boost profiles.
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleScanGames}
@@ -263,7 +326,9 @@ export function GamesView({
             ) : (
               <Radar className="w-3.5 h-3.5" />
             )}
-            <span>{scanning ? "Scanning..." : "Scan Steam / Epic"}</span>
+            <span>
+              {scanning ? "Scanning..." : "Scan Steam / Epic / Riot"}
+            </span>
           </button>
 
           <button
@@ -279,20 +344,57 @@ export function GamesView({
             )}
             <span>Add .exe</span>
           </button>
+
+          <button
+            type="button"
+            onClick={handleOpenCatalog}
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium bg-white/[0.03] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.07] transition-all cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-400" />
+            <span>Top 100+ DB</span>
+          </button>
         </div>
       </div>
 
-      {/* Search Bar */}
+      {/* Search + Filter Bar */}
       {games.length > 0 && (
-        <div className="relative">
-          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Search across ${games.length} game(s)...`}
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50 transition-colors"
-          />
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="relative flex-1 min-w-[220px]">
+            <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder={`Search across ${games.length} game(s)...`}
+              className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50 transition-colors"
+            />
+          </div>
+
+          <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+            <button
+              type="button"
+              onClick={() => setOnlyFavorites(false)}
+              className={`px-3 py-1 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer ${
+                !onlyFavorites
+                  ? "bg-white/[0.08] text-zinc-100"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              All ({games.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setOnlyFavorites(true)}
+              className={`inline-flex items-center gap-1 px-3 py-1 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer ${
+                onlyFavorites
+                  ? "bg-amber-500/15 text-amber-300"
+                  : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              <Star className="w-3 h-3 fill-current" />
+              <span>Favorites ({favoriteCount})</span>
+            </button>
+          </div>
         </div>
       )}
 
@@ -310,11 +412,14 @@ export function GamesView({
             <h2 className="text-[15px] font-semibold text-zinc-100">
               {games.length === 0
                 ? "Your Game Library is empty"
+                : onlyFavorites
+                ? "No favorite games pinned yet"
                 : "No games match your search"}
             </h2>
             <p className="text-[12.5px] text-zinc-400 mt-1 max-w-md mx-auto">
-              Click <strong>Scan Steam / Epic</strong> to import installed games
-              with their official artwork, or add any local <code>.exe</code>.
+              Click <strong>Scan Steam / Epic / Riot</strong> to import
+              installed games with official Top 100+ covers, or add any local{" "}
+              <code>.exe</code>.
             </p>
           </div>
         </div>
@@ -330,7 +435,7 @@ export function GamesView({
             return (
               <div
                 key={game.id}
-                className={`group relative rounded-2xl overflow-hidden glass-panel glass-panel-hover flex flex-col justify-between min-h-[212px] ${
+                className={`group relative rounded-2xl overflow-hidden glass-panel glass-panel-hover flex flex-col justify-between min-h-[214px] ${
                   isRunning
                     ? "border-emerald-500/45 shadow-[0_0_28px_rgba(16,185,129,0.12)]"
                     : ""
@@ -367,7 +472,7 @@ export function GamesView({
                   <div className="absolute inset-0 bg-gradient-to-r from-[#09090B]/70 via-transparent to-transparent" />
                 </div>
 
-                {/* Top Overlay Bar: Source Badge + Quick Actions */}
+                {/* Top Overlay Bar: Source Badge + Favorite & Actions */}
                 <div className="relative z-10 flex items-center justify-between px-4 pt-3.5">
                   <div className="flex items-center gap-2">
                     <span
@@ -385,20 +490,42 @@ export function GamesView({
                     )}
                   </div>
 
-                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => handleToggleFavorite(game.id)}
+                      title={
+                        game.favorite
+                          ? "Remove from favorites"
+                          : "Pin to favorites"
+                      }
+                      className={`p-1.5 rounded-lg backdrop-blur-md border transition-all cursor-pointer ${
+                        game.favorite
+                          ? "bg-amber-500/20 text-amber-300 border-amber-400/35 opacity-100"
+                          : "bg-black/60 text-zinc-400 hover:text-amber-300 border-white/10 opacity-0 group-hover:opacity-100"
+                      }`}
+                    >
+                      <Star
+                        className={`w-3.5 h-3.5 ${
+                          game.favorite ? "fill-current" : ""
+                        }`}
+                      />
+                    </button>
+
                     <button
                       type="button"
                       onClick={() => handleTriggerCoverUpload(game.id)}
                       title="Set custom cover image"
-                      className="p-1.5 rounded-lg bg-black/60 backdrop-blur-md text-zinc-300 hover:text-emerald-300 border border-white/10 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-lg bg-black/60 backdrop-blur-md text-zinc-300 hover:text-emerald-300 border border-white/10 opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
                     >
                       <ImagePlus className="w-3.5 h-3.5" />
                     </button>
+
                     <button
                       type="button"
                       onClick={() => handleRemoveGame(game.id)}
                       title="Remove from library"
-                      className="p-1.5 rounded-lg bg-black/60 backdrop-blur-md text-zinc-300 hover:text-rose-300 border border-white/10 transition-colors cursor-pointer"
+                      className="p-1.5 rounded-lg bg-black/60 backdrop-blur-md text-zinc-300 hover:text-rose-300 border border-white/10 opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -464,10 +591,79 @@ export function GamesView({
             100% Anti-Cheat Safe Launch:
           </strong>{" "}
           Games launch under your standard desktop user token (via{" "}
-          <code>explorer.exe</code> / official Steam or Epic URIs) with zero
-          injection and zero handles opened against the game process.
+          <code>explorer.exe</code> / official Steam, Epic, or Riot launchers)
+          with zero injection and zero handles opened against the game process.
         </p>
       </div>
+
+      {/* Top 100+ Famous Games Catalog Modal */}
+      {catalogOpen && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-view-enter">
+          <div className="w-full max-w-2xl max-h-[80vh] rounded-2xl bg-[#0D0D11] border border-white/[0.1] shadow-2xl flex flex-col overflow-hidden">
+            <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-[15px] font-semibold text-zinc-100">
+                  Built-in Top {catalog.length || "100+"} PC Games Database
+                </h2>
+                <p className="text-[11.5px] text-zinc-400 mt-0.5">
+                  Automatically matches exact game executables &amp; official
+                  artwork when scanning or adding any <code>.exe</code>.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCatalogOpen(false)}
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.06] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-4 border-b border-white/[0.06]">
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={catalogQuery}
+                  onChange={(e) => setCatalogQuery(e.target.value)}
+                  placeholder="Filter supported titles (e.g. CS2, VALORANT, Fortnite, GTA V...)"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.08] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4 grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {filteredCatalog.map((item) => (
+                <div
+                  key={`${item.name}-${item.exeName}`}
+                  className="rounded-xl bg-white/[0.025] border border-white/[0.06] p-2.5 flex items-center gap-3"
+                >
+                  {item.coverUrl ? (
+                    <img
+                      src={item.coverUrl}
+                      alt={item.name}
+                      loading="lazy"
+                      className="w-16 h-9 rounded-md object-cover shrink-0 bg-zinc-900"
+                    />
+                  ) : (
+                    <div className="w-16 h-9 rounded-md bg-white/[0.04] flex items-center justify-center text-[10px] font-mono text-zinc-500 shrink-0">
+                      EXE
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <p className="text-[12px] font-medium text-zinc-100 truncate">
+                      {item.name}
+                    </p>
+                    <p className="text-[10.5px] font-mono text-zinc-500 truncate">
+                      {item.exeName}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
     </section>
   );
 }
