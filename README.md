@@ -52,7 +52,7 @@ O **ZeroNoise** é um utilitário nativo para Windows desenvolvido em **Rust + T
 
 - [x] **Fase 1:** Scaffolding Tauri v2 + React + Tailwind, configuração `Cargo.toml` + UAC manifest, janela *frameless* Dark OLED e System Tray com pausa total de polling.
 - [x] **Fase 2:** Monitorização leve (`sysinfo` com delta), limpeza de RAM (`EmptyWorkingSet`) e Game/Focus Mode (`NtSuspendProcess` / `NtResumeProcess`) com safety lock.
-- [ ] **Fase 3:** Módulo de Debloat Seguro (Ponto de Restauro + Registo via `winreg` + remoção segura de Appx).
+- [x] **Fase 3:** Módulo de Debloat Seguro (Ponto de Restauro + Registo via `winreg` + remoção segura de Appx).
 - [ ] **Fase 4:** Polimento UI/UX, Auto-Trigger por `.exe` e build final otimizado (`--release` com LTO).
 
 ---

@@ -1,7 +1,9 @@
+mod debloat;
 mod monitor;
 mod process_control;
 mod safety;
 
+use debloat::{AppxPackageInfo, AppxRemovalResult, DebloatTweakStatus, RestorePointResult};
 use monitor::{MetricsDelta, RamTrimResult, SystemMonitor, SystemSnapshot};
 use process_control::{FocusModeManager, FocusModeStatus, FocusToggleResult, RunningProcessGroup};
 use serde::Serialize;
@@ -262,6 +264,46 @@ fn list_running_processes(
 }
 
 #[tauri::command]
+async fn get_debloat_tweaks() -> Result<Vec<DebloatTweakStatus>, String> {
+    tauri::async_runtime::spawn_blocking(debloat::get_all_tweaks)
+        .await
+        .map_err(|e| format!("Falha interna ao ler o Registo: {e}"))
+}
+
+#[tauri::command]
+async fn set_debloat_tweak(
+    tweak_id: String,
+    enable: bool,
+) -> Result<Vec<DebloatTweakStatus>, String> {
+    tauri::async_runtime::spawn_blocking(move || debloat::set_tweak(&tweak_id, enable))
+        .await
+        .map_err(|e| format!("Falha interna ao aplicar tweak: {e}"))?
+}
+
+#[tauri::command]
+async fn create_restore_point(description: Option<String>) -> Result<RestorePointResult, String> {
+    tauri::async_runtime::spawn_blocking(move || debloat::create_restore_point(description))
+        .await
+        .map_err(|e| format!("Falha interna ao criar Ponto de Restauro: {e}"))?
+}
+
+#[tauri::command]
+async fn list_safe_appx_packages() -> Result<Vec<AppxPackageInfo>, String> {
+    tauri::async_runtime::spawn_blocking(debloat::list_safe_appx_packages)
+        .await
+        .map_err(|e| format!("Falha interna ao listar aplicações Appx: {e}"))?
+}
+
+#[tauri::command]
+async fn remove_safe_appx_packages(
+    package_names: Vec<String>,
+) -> Result<AppxRemovalResult, String> {
+    tauri::async_runtime::spawn_blocking(move || debloat::remove_safe_appx_packages(package_names))
+        .await
+        .map_err(|e| format!("Falha interna ao remover aplicações Appx: {e}"))?
+}
+
+#[tauri::command]
 fn hide_to_tray(app: AppHandle) {
     hide_main_window_to_tray(&app);
 }
@@ -453,6 +495,11 @@ pub fn run() {
             add_focus_target,
             remove_focus_target,
             list_running_processes,
+            get_debloat_tweaks,
+            set_debloat_tweak,
+            create_restore_point,
+            list_safe_appx_packages,
+            remove_safe_appx_packages,
             hide_to_tray,
             quit_app,
         ])

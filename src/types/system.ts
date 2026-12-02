@@ -82,3 +82,32 @@ export interface RunningProcessGroup {
   inTargets: boolean;
   targetEnabled: boolean;
 }
+
+export interface DebloatTweakStatus {
+  id: string;
+  title: string;
+  description: string;
+  registryHint: string;
+  enabled: boolean;
+  requiresAdmin: boolean;
+}
+
+export interface RestorePointResult {
+  success: boolean;
+  description: string;
+  message: string;
+}
+
+export interface AppxPackageInfo {
+  packageName: string;
+  displayName: string;
+  description: string;
+  installed: boolean;
+}
+
+export interface AppxRemovalResult {
+  removed: string[];
+  failed: string[];
+  skipped: string[];
+  message: string;
+}

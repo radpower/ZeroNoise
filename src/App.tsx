@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { RotateCcw, Shield } from "lucide-react";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { DashboardView } from "./components/DashboardView";
 import { FocusModeView } from "./components/FocusModeView";
+import { DebloatView } from "./components/DebloatView";
 import type {
   AppEnvironmentInfo,
   FocusModeStatus,
@@ -187,63 +187,7 @@ export default function App() {
           )}
 
           {activeTab === "debloat" && (
-            <section
-              key="debloat"
-              className="animate-view-enter max-w-4xl mx-auto space-y-6"
-            >
-              <div>
-                <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-                  Debloat Seguro e Reversível
-                </h1>
-                <p className="text-[13px] text-zinc-400 mt-1">
-                  Controlo cirúrgico sobre o Registo do Windows e pacotes Appx,
-                  com leitura do estado real e proteção por Ponto de Restauro.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="glass-panel rounded-2xl p-5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-emerald-400">
-                      <RotateCcw className="w-4 h-4" />
-                      <h2 className="text-[14px] font-semibold text-zinc-100">
-                        Ponto de Restauro + Registo
-                      </h2>
-                    </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.05] text-zinc-400">
-                      Fase 3
-                    </span>
-                  </div>
-                  <p className="text-[12.5px] text-zinc-400 leading-relaxed">
-                    Criação de Ponto de Restauro (
-                    <code>Checkpoint-Computer</code>) e toggles reversíveis via{" "}
-                    <code>winreg</code> para Telemetria, Bing/Anúncios no Menu
-                    Iniciar, Widgets/Copilot, Apps em Background e plano{" "}
-                    <em>Ultimate Performance</em>.
-                  </p>
-                </div>
-
-                <div className="glass-panel rounded-2xl p-5 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 text-cyan-400">
-                      <Shield className="w-4 h-4" />
-                      <h2 className="text-[14px] font-semibold text-zinc-100">
-                        Limpeza Seletiva de Appx
-                      </h2>
-                    </div>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.05] text-zinc-400">
-                      Fase 3
-                    </span>
-                  </div>
-                  <p className="text-[12.5px] text-zinc-400 leading-relaxed">
-                    Remoção segura apenas de bloatware opcional (Clipchamp,
-                    BingNews, BingWeather, Solitaire, Cortana). Nunca toca no
-                    Windows Defender, Windows Update, WebView2 ou serviços
-                    Microsoft Store/Xbox.
-                  </p>
-                </div>
-              </div>
-            </section>
+            <DebloatView isElevated={envInfo.isElevated} />
           )}
         </main>
       </div>
