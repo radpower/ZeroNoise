@@ -423,59 +423,58 @@ export function ToolsView({
   return (
     <section
       key="tools"
-      className="animate-view-enter max-w-4xl mx-auto space-y-5 pb-4"
+      className="animate-view-enter max-w-4xl mx-auto space-y-6 pb-8"
     >
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">
-            System Tools
+          <h1 className="text-[22px] font-semibold tracking-tight text-zinc-100">
+            Tools
           </h1>
-          <p className="text-[13px] text-zinc-400 mt-1">
-            Built-in Internet Speedtester, DNS ping optimizer, safe Temp &amp;
-            GPU shader cleaner, and Startup Apps manager.
+          <p className="text-[13px] text-zinc-400 mt-0.5">
+            Speedtester, gaming DNS benchmark, safe cleaner, and startup manager.
           </p>
         </div>
 
         {/* Sub-tab Segmented Control */}
-        <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.03] border border-white/[0.07]">
+        <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
           <button
             type="button"
             onClick={() => setSubTab("network")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
               subTab === "network"
-                ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
-                : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+                ? "bg-white/[0.09] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <Wifi className="w-3.5 h-3.5" />
-            <span>Network &amp; Speedtest</span>
+            <span>Network</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab("cleaner")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
               subTab === "cleaner"
-                ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
-                : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+                ? "bg-white/[0.09] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <Trash2 className="w-3.5 h-3.5" />
-            <span>Temp &amp; Shaders</span>
+            <span>Cleaner</span>
           </button>
 
           <button
             type="button"
             onClick={() => setSubTab("startup")}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-all cursor-pointer ${
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
               subTab === "startup"
-                ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
-                : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+                ? "bg-white/[0.09] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
             <Power className="w-3.5 h-3.5" />
-            <span>Startup Apps</span>
+            <span>Startup</span>
           </button>
         </div>
       </div>

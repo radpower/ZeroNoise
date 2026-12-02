@@ -2,77 +2,51 @@ import {
   Activity,
   DownloadCloud,
   Gamepad2,
-  Layers,
   Library,
   Loader2,
   Power,
+  Settings,
   Shield,
   Wrench,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import type { NavTab, UserProfile } from "../types/system";
+import type { NavTab } from "../types/system";
 
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   focusActive: boolean;
-  activeTrigger: string | null;
-  profiles: UserProfile[];
-  activeProfileId: string;
-  onQuickSwitchProfile: (profileId: string) => void;
   checkingUpdate: boolean;
   availableUpdateVersion: string | null;
   onCheckUpdates: () => void;
 }
 
-const NAV_ITEMS: {
-  id: NavTab;
-  label: string;
-  subtitle: string;
-  shortcut: string;
-  icon: typeof Activity;
-}[] = [
+interface NavGroup {
+  title: string;
+  items: {
+    id: NavTab;
+    label: string;
+    shortcut: string;
+    icon: typeof Activity;
+  }[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
   {
-    id: "dashboard",
-    label: "Dashboard",
-    subtitle: "CPU, RAM, GPU & Health",
-    shortcut: "Ctrl+1",
-    icon: Activity,
+    title: "Gaming",
+    items: [
+      { id: "dashboard", label: "Overview", shortcut: "Ctrl+1", icon: Activity },
+      { id: "games", label: "Game Library", shortcut: "Ctrl+2", icon: Library },
+      { id: "focus", label: "Focus Mode", shortcut: "Ctrl+3", icon: Gamepad2 },
+    ],
   },
   {
-    id: "games",
-    label: "Game Library",
-    subtitle: "Top 100+ Covers & Launch",
-    shortcut: "Ctrl+2",
-    icon: Library,
-  },
-  {
-    id: "focus",
-    label: "Game / Focus Mode",
-    subtitle: "Boost, EcoQoS & Triggers",
-    shortcut: "Ctrl+3",
-    icon: Gamepad2,
-  },
-  {
-    id: "debloat",
-    label: "Gaming & Debloat",
-    subtitle: "16 Tweaks & Safe Appx",
-    shortcut: "Ctrl+4",
-    icon: Shield,
-  },
-  {
-    id: "tools",
-    label: "System Tools",
-    subtitle: "Speedtest, Cleaner & Boot",
-    shortcut: "Ctrl+5",
-    icon: Wrench,
-  },
-  {
-    id: "profiles",
-    label: "Profiles & Settings",
-    subtitle: "Identity, Presets & App",
-    shortcut: "Ctrl+6",
-    icon: Layers,
+    title: "System",
+    items: [
+      { id: "debloat", label: "Tweaks", shortcut: "Ctrl+4", icon: Shield },
+      { id: "tools", label: "Tools", shortcut: "Ctrl+5", icon: Wrench },
+      { id: "profiles", label: "Settings", shortcut: "Ctrl+6", icon: Settings },
+    ],
   },
 ];
 
@@ -83,10 +57,6 @@ export function Sidebar({
   activeTab,
   onSelectTab,
   focusActive,
-  activeTrigger,
-  profiles,
-  activeProfileId,
-  onQuickSwitchProfile,
   checkingUpdate,
   availableUpdateVersion,
   onCheckUpdates,
@@ -97,104 +67,69 @@ export function Sidebar({
   };
 
   return (
-    <aside className="w-60 shrink-0 border-r border-white/[0.06] bg-[#09090B] flex flex-col justify-between p-3">
-      {/* Top: Quick Active Profile Switcher + Nav Links */}
-      <div className="space-y-3 min-h-0 overflow-y-auto">
-        {profiles.length > 0 && (
-          <div className="glass-panel rounded-xl p-2.5 space-y-1.5">
-            <div className="flex items-center justify-between px-0.5">
-              <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500">
-                Active Profile
-              </span>
-              <button
-                type="button"
-                onClick={() => onSelectTab("profiles")}
-                className="text-[10px] text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
-              >
-                Manage
-              </button>
-            </div>
-            <select
-              value={activeProfileId}
-              onChange={(e) => onQuickSwitchProfile(e.target.value)}
-              aria-label="Select active profile"
-              className="w-full px-2 py-1.5 rounded-lg bg-zinc-950 border border-white/[0.08] text-[12px] font-medium text-zinc-100 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
-            >
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
+    <aside className="w-52 shrink-0 border-r border-white/[0.06] bg-[#09090B] flex flex-col justify-between px-3 py-4">
+      {/* Clean Grouped Navigation */}
+      <nav className="space-y-6">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.title} className="space-y-1">
+            <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+              {group.title}
+            </p>
+            {group.items.map((item) => {
+              const Icon = item.icon;
+              const isActive = activeTab === item.id;
+              const showFocusDot = item.id === "focus" && focusActive;
 
-        <nav className="space-y-1">
-          {NAV_ITEMS.map((item) => {
-            const Icon = item.icon;
-            const isActive = activeTab === item.id;
-            const showFocusDot = item.id === "focus" && focusActive;
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onSelectTab(item.id)}
-                className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-left transition-all duration-150 cursor-pointer border ${
-                  isActive
-                    ? "bg-white/[0.06] border-white/[0.1] text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
-                    : "bg-transparent border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]"
-                }`}
-              >
-                <div
-                  className={`w-7.5 h-7.5 rounded-lg flex items-center justify-center transition-all relative shrink-0 ${
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  title={`${item.label} (${item.shortcut})`}
+                  onClick={() => onSelectTab(item.id)}
+                  className={`relative w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-all duration-150 cursor-pointer ${
                     isActive
-                      ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 shadow-[0_0_10px_rgba(16,185,129,0.15)]"
-                      : "bg-white/[0.03] text-zinc-500 border border-white/[0.04]"
+                      ? "bg-white/[0.07] text-zinc-100"
+                      : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]"
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
-                  {showFocusDot && (
-                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse" />
+                  {isActive && (
+                    <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full bg-emerald-400" />
                   )}
-                </div>
 
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-1">
-                    <span className="text-[12.5px] font-medium leading-tight truncate">
+                  <span className="flex items-center gap-2.5 min-w-0">
+                    <Icon
+                      className={`w-4 h-4 shrink-0 transition-colors ${
+                        isActive ? "text-emerald-400" : "text-zinc-500"
+                      }`}
+                    />
+                    <span className="text-[13px] font-medium truncate">
                       {item.label}
                     </span>
-                    <span className="text-[9px] font-mono text-zinc-600 shrink-0">
-                      {item.shortcut}
-                    </span>
-                  </div>
-                  <div className="text-[10.5px] text-zinc-500 leading-tight mt-0.5 truncate">
-                    {showFocusDot
-                      ? activeTrigger
-                        ? `Auto: ${activeTrigger}`
-                        : "Active now"
-                      : item.subtitle}
-                  </div>
-                </div>
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+                  </span>
 
-      {/* Bottom: Updater & Quit */}
-      <div className="space-y-2 pt-3 border-t border-white/[0.06]">
+                  {showFocusDot && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse shrink-0" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        ))}
+      </nav>
+
+      {/* Subtle Footer Actions */}
+      <div className="space-y-1.5 pt-4 border-t border-white/[0.06]">
         <button
           type="button"
           onClick={onCheckUpdates}
           disabled={checkingUpdate}
-          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer disabled:opacity-60 ${
+          className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-60 ${
             availableUpdateVersion
-              ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20"
-              : "bg-white/[0.02] hover:bg-white/[0.05] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
+              ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/20"
+              : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]"
           }`}
         >
-          <span className="flex items-center gap-2">
+          <span className="flex items-center gap-2.5">
             {checkingUpdate ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
@@ -204,22 +139,22 @@ export function Sidebar({
               {checkingUpdate
                 ? "Checking..."
                 : availableUpdateVersion
-                ? `Update to v${availableUpdateVersion}`
-                : "Check for Updates"}
+                ? `Update v${availableUpdateVersion}`
+                : "Updates"}
             </span>
           </span>
           {availableUpdateVersion && (
-            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
           )}
         </button>
 
         <button
           type="button"
           onClick={handleQuit}
-          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-[12px] font-medium text-zinc-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-colors cursor-pointer"
+          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[12px] font-medium text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
         >
           <Power className="w-3.5 h-3.5" />
-          <span>Quit Completely</span>
+          <span>Quit ZeroNoise</span>
         </button>
       </div>
     </aside>

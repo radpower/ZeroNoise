@@ -4,14 +4,11 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
-  Gamepad2,
   Loader2,
-  PackageX,
   RefreshCw,
   RotateCcw,
   Shield,
   ShieldCheck,
-  Sliders,
   Trash2,
 } from "lucide-react";
 import type {
@@ -20,6 +17,8 @@ import type {
   DebloatTweakStatus,
   RestorePointResult,
 } from "../types/system";
+
+type TweakSubTab = "gaming" | "privacy" | "appx";
 
 interface DebloatViewProps {
   isElevated: boolean;
@@ -30,6 +29,7 @@ const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
+  const [subTab, setSubTab] = useState<TweakSubTab>("gaming");
   const [tweaks, setTweaks] = useState<DebloatTweakStatus[]>(
     previewTweaks ?? []
   );
@@ -38,10 +38,6 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
 
   const [creatingRestore, setCreatingRestore] = useState(false);
   const [restoreDone, setRestoreDone] = useState(false);
-  const [restoreFeedback, setRestoreFeedback] = useState<{
-    kind: "success" | "error";
-    text: string;
-  } | null>(null);
 
   const [appxList, setAppxList] = useState<AppxPackageInfo[]>([]);
   const [loadingAppx, setLoadingAppx] = useState(false);
@@ -49,7 +45,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
   const [confirmRemoveAppx, setConfirmRemoveAppx] = useState(false);
   const [removingAppx, setRemovingAppx] = useState(false);
 
-  const [actionFeedback, setActionFeedback] = useState<{
+  const [feedback, setFeedback] = useState<{
     kind: "success" | "error";
     text: string;
   } | null>(null);
@@ -61,7 +57,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
       const list = await invoke<DebloatTweakStatus[]>("get_debloat_tweaks");
       setTweaks(list);
     } catch (err) {
-      setActionFeedback({
+      setFeedback({
         kind: "error",
         text:
           typeof err === "string"
@@ -85,7 +81,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
         )
       );
     } catch (err) {
-      setActionFeedback({
+      setFeedback({
         kind: "error",
         text:
           typeof err === "string"
@@ -105,15 +101,15 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
   const handleCreateRestorePoint = async () => {
     if (!isTauriRuntime() || creatingRestore) return;
     setCreatingRestore(true);
-    setRestoreFeedback(null);
+    setFeedback(null);
     try {
       const res = await invoke<RestorePointResult>("create_restore_point", {
         description: "ZeroNoise Backup",
       });
       setRestoreDone(true);
-      setRestoreFeedback({ kind: "success", text: res.message });
+      setFeedback({ kind: "success", text: res.message });
     } catch (err) {
-      setRestoreFeedback({
+      setFeedback({
         kind: "error",
         text:
           typeof err === "string"
@@ -128,7 +124,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
   const handleToggleTweak = async (tweak: DebloatTweakStatus) => {
     if (!isTauriRuntime() || busyTweakId) return;
     setBusyTweakId(tweak.id);
-    setActionFeedback(null);
+    setFeedback(null);
     try {
       const nextEnable = !tweak.enabled;
       const updated = await invoke<DebloatTweakStatus[]>("set_debloat_tweak", {
@@ -136,14 +132,14 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
         enable: nextEnable,
       });
       setTweaks(updated);
-      setActionFeedback({
+      setFeedback({
         kind: "success",
         text: nextEnable
-          ? `'${tweak.title}' applied successfully (100% reversible).`
+          ? `'${tweak.title}' enabled (100% reversible).`
           : `'${tweak.title}' reverted to Windows default.`,
       });
     } catch (err) {
-      setActionFeedback({
+      setFeedback({
         kind: "error",
         text:
           typeof err === "string" ? err : `Failed to update '${tweak.title}'.`,
@@ -177,7 +173,6 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
 
   const handleRemoveSelectedAppx = async () => {
     if (!isTauriRuntime() || removingAppx || selectedAppx.length === 0) return;
-
     if (!confirmRemoveAppx) {
       setConfirmRemoveAppx(true);
       return;
@@ -185,12 +180,12 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
 
     setRemovingAppx(true);
     setConfirmRemoveAppx(false);
-    setActionFeedback(null);
+    setFeedback(null);
     try {
       const res = await invoke<AppxRemovalResult>("remove_safe_appx_packages", {
         packageNames: selectedAppx,
       });
-      setActionFeedback({
+      setFeedback({
         kind:
           res.failed.length > 0 && res.removed.length === 0
             ? "error"
@@ -199,7 +194,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
       });
       await loadAppx();
     } catch (err) {
-      setActionFeedback({
+      setFeedback({
         kind: "error",
         text:
           typeof err === "string" ? err : "Failed to remove selected apps.",
@@ -216,32 +211,22 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
     return (
       <div
         key={tweak.id}
+        title={tweak.registryHint}
         className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-white/[0.02] transition-colors"
       >
-        <div className="min-w-0 space-y-1">
+        <div className="min-w-0 space-y-0.5">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-[13.5px] font-medium text-zinc-100">
               {tweak.title}
             </span>
-            {tweak.enabled && (
-              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                Applied
-              </span>
-            )}
             {adminWarn && (
-              <span
-                title="Requires running ZeroNoise as Administrator"
-                className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25"
-              >
-                Admin Required
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
+                Admin
               </span>
             )}
           </div>
           <p className="text-[12px] text-zinc-400 leading-relaxed">
             {tweak.description}
-          </p>
-          <p className="text-[10.5px] font-mono text-zinc-500">
-            {tweak.registryHint}
           </p>
         </div>
 
@@ -251,18 +236,18 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
           aria-checked={tweak.enabled}
           disabled={Boolean(busyTweakId)}
           onClick={() => handleToggleTweak(tweak)}
-          className={`w-11 h-6 rounded-full transition-colors relative shrink-0 cursor-pointer disabled:opacity-50 ${
+          className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer disabled:opacity-50 ${
             tweak.enabled
               ? "bg-emerald-500"
               : "bg-zinc-800 border border-white/[0.1]"
           }`}
         >
           {isBusy ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-white absolute top-1.25 left-3.5" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-white absolute top-1 left-3" />
           ) : (
             <span
-              className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-1 ${
-                tweak.enabled ? "translate-x-6" : "translate-x-1"
+              className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-0.75 ${
+                tweak.enabled ? "translate-x-5" : "translate-x-0.75"
               }`}
             />
           )}
@@ -274,119 +259,67 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
   return (
     <section
       key="debloat"
-      className="animate-view-enter max-w-4xl mx-auto space-y-5 pb-4"
+      className="animate-view-enter max-w-4xl mx-auto space-y-6 pb-8"
     >
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">
-          Gaming Tweaks &amp; Safe Debloat
-        </h1>
-        <p className="text-[13px] text-zinc-400 mt-1">
-          100% reversible Registry optimizations with live state detection —
-          verified safe across all anti-cheats.
-        </p>
-      </div>
-
-      {/* Mandatory Safety Top Card: Windows Restore Point */}
-      <div
-        className={`glass-panel rounded-2xl p-5 transition-colors ${
-          restoreDone
-            ? "border-emerald-500/30"
-            : "border-amber-500/25 shadow-[0_0_24px_rgba(245,158,11,0.05)]"
-        }`}
-      >
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div
-              className={`w-11 h-11 rounded-xl flex items-center justify-center border shrink-0 ${
-                restoreDone
-                  ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-400"
-                  : "bg-amber-500/15 border-amber-500/30 text-amber-300"
-              }`}
-            >
-              {restoreDone ? (
-                <ShieldCheck className="w-5 h-5" />
-              ) : (
-                <RotateCcw className="w-5 h-5" />
-              )}
-            </div>
-
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-[14.5px] font-semibold text-zinc-100">
-                  Safety First — Windows Restore Point
-                </h2>
-                {restoreDone && (
-                  <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                    Backup Created
-                  </span>
-                )}
-              </div>
-              <p className="text-[12.5px] text-zinc-400 mt-1 max-w-xl leading-relaxed">
-                Create a native Windows Restore Point (
-                <code className="text-zinc-300">Checkpoint-Computer</code>)
-                before modifying Registry keys or removing Appx packages.
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleCreateRestorePoint}
-            disabled={creatingRestore}
-            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 transition-all shadow-[0_0_18px_rgba(16,185,129,0.24)] cursor-pointer disabled:opacity-60 disabled:cursor-wait"
-          >
-            {creatingRestore ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
-            ) : (
-              <RotateCcw className="w-4 h-4" />
-            )}
-            <span>
-              {creatingRestore
-                ? "Creating Restore Point..."
-                : "Create Restore Point"}
-            </span>
-          </button>
+      {/* Clean Page Header + Compact Restore Point Action */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-tight text-zinc-100">
+            Tweaks
+          </h1>
+          <p className="text-[13px] text-zinc-400 mt-0.5">
+            Reversible Windows Registry optimizations — 100% anti-cheat safe.
+          </p>
         </div>
 
-        {restoreFeedback && (
-          <div
-            className={`mt-4 pt-3 border-t border-white/[0.06] flex items-start gap-2 text-[12px] ${
-              restoreFeedback.kind === "success"
-                ? "text-emerald-300"
-                : "text-amber-300"
-            }`}
-          >
-            {restoreFeedback.kind === "success" ? (
-              <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
-            ) : (
-              <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-400" />
-            )}
-            <span>{restoreFeedback.text}</span>
-          </div>
-        )}
+        <button
+          type="button"
+          onClick={handleCreateRestorePoint}
+          disabled={creatingRestore}
+          title="Creates a Windows Restore Point via Checkpoint-Computer before tweaking"
+          className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12.5px] font-medium border transition-all cursor-pointer disabled:opacity-60 ${
+            restoreDone
+              ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
+              : "bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.09] text-zinc-100"
+          }`}
+        >
+          {creatingRestore ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          ) : restoreDone ? (
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+          ) : (
+            <RotateCcw className="w-3.5 h-3.5 text-emerald-400" />
+          )}
+          <span>
+            {creatingRestore
+              ? "Creating Backup..."
+              : restoreDone
+              ? "Restore Point Saved"
+              : "Create Restore Point"}
+          </span>
+        </button>
       </div>
 
-      {/* Action Feedback Banner */}
-      {actionFeedback && (
+      {/* Slim Feedback Bar */}
+      {feedback && (
         <div
-          className={`glass-panel rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-[12.5px] ${
-            actionFeedback.kind === "success"
+          className={`glass-panel rounded-xl px-4 py-2.5 flex items-center justify-between gap-3 text-[12.5px] animate-view-enter ${
+            feedback.kind === "success"
               ? "border-emerald-500/25 text-emerald-200"
               : "border-rose-500/30 text-rose-200"
           }`}
         >
-          <div className="flex items-center gap-2.5">
-            {actionFeedback.kind === "success" ? (
+          <div className="flex items-center gap-2">
+            {feedback.kind === "success" ? (
               <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
             ) : (
               <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
             )}
-            <span>{actionFeedback.text}</span>
+            <span>{feedback.text}</span>
           </div>
           <button
             type="button"
-            onClick={() => setActionFeedback(null)}
+            onClick={() => setFeedback(null)}
             className="text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
           >
             Dismiss
@@ -394,106 +327,77 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
         </div>
       )}
 
-      {/* Section 1: Gaming Registry Tweaks */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Gamepad2 className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-[14.5px] font-semibold text-zinc-100">
-              Gaming Optimization (100% Anti-Cheat Safe)
-            </h2>
-          </div>
+      {/* Segmented Tabs + Right Action */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+          <button
+            type="button"
+            onClick={() => setSubTab("gaming")}
+            className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+              subTab === "gaming"
+                ? "bg-white/[0.09] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Gaming ({gamingTweaks.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("privacy")}
+            className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+              subTab === "privacy"
+                ? "bg-white/[0.09] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Privacy &amp; UI ({privacyTweaks.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("appx")}
+            className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+              subTab === "appx"
+                ? "bg-white/[0.09] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Bloatware ({installedAppx.length})
+          </button>
+        </div>
 
+        {subTab !== "appx" ? (
           <button
             type="button"
             onClick={loadTweaks}
             disabled={loadingTweaks}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors cursor-pointer"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors cursor-pointer"
           >
             <RefreshCw
-              className={`w-3 h-3 ${loadingTweaks ? "animate-spin" : ""}`}
+              className={`w-3.5 h-3.5 ${loadingTweaks ? "animate-spin" : ""}`}
             />
-            <span>Reload Registry</span>
+            <span>Reload</span>
           </button>
-        </div>
-
-        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
-          {loadingTweaks && gamingTweaks.length === 0 ? (
-            <div className="p-6 text-center text-[12.5px] text-zinc-500">
-              Reading Windows Registry keys...
-            </div>
-          ) : (
-            gamingTweaks.map(renderTweakRow)
-          )}
-        </div>
-      </div>
-
-      {/* Section 2: Privacy & System Debloat */}
-      <div className="space-y-3">
-        <div className="flex items-center gap-2">
-          <Sliders className="w-4 h-4 text-cyan-400" />
-          <h2 className="text-[14.5px] font-semibold text-zinc-100">
-            Privacy &amp; System Debloat
-          </h2>
-        </div>
-
-        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
-          {loadingTweaks && privacyTweaks.length === 0 ? (
-            <div className="p-6 text-center text-[12.5px] text-zinc-500">
-              Reading Windows Registry keys...
-            </div>
-          ) : (
-            privacyTweaks.map(renderTweakRow)
-          )}
-        </div>
-      </div>
-
-      {/* Section 3: Curated Safe Appx Bloatware Removal */}
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <PackageX className="w-4 h-4 text-cyan-400" />
-            <h2 className="text-[14.5px] font-semibold text-zinc-100">
-              Safe Bloatware Cleanup (Allowlisted Appx)
-            </h2>
-            <span className="text-[11px] font-mono text-zinc-500">
-              {installedAppx.length} installed
-            </span>
-          </div>
-
+        ) : (
           <div className="flex items-center gap-2">
             {installedAppx.length > 0 && (
               <button
                 type="button"
                 onClick={handleSelectAllInstalled}
-                className="px-2.5 py-1 rounded-lg text-[11.5px] text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors cursor-pointer"
+                className="px-3 py-1.5 rounded-xl text-[12px] text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors cursor-pointer"
               >
                 {selectedAppx.length === installedAppx.length
-                  ? "Deselect All"
-                  : "Select Installed"}
+                  ? "Clear"
+                  : "Select All"}
               </button>
             )}
-
-            <button
-              type="button"
-              onClick={loadAppx}
-              disabled={loadingAppx}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11.5px] text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors cursor-pointer"
-            >
-              <RefreshCw
-                className={`w-3 h-3 ${loadingAppx ? "animate-spin" : ""}`}
-              />
-              <span>Scan</span>
-            </button>
-
             <button
               type="button"
               onClick={handleRemoveSelectedAppx}
               disabled={selectedAppx.length === 0 || removingAppx}
-              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[12px] font-medium border transition-all cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[12px] font-medium border transition-all cursor-pointer disabled:opacity-40 ${
                 confirmRemoveAppx
                   ? "bg-rose-500/25 hover:bg-rose-500/35 text-rose-200 border-rose-500/40"
-                  : "bg-white/[0.06] hover:bg-rose-500/15 hover:text-rose-200 hover:border-rose-500/30 text-zinc-200 border-white/[0.08]"
+                  : "bg-white/[0.06] hover:bg-rose-500/15 hover:text-rose-200 text-zinc-200 border-white/[0.08]"
               }`}
             >
               {removingAppx ? (
@@ -505,32 +409,60 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
                 {removingAppx
                   ? "Removing..."
                   : confirmRemoveAppx
-                  ? `Confirm Removal (${selectedAppx.length})`
-                  : `Remove Selected (${selectedAppx.length})`}
+                  ? `Confirm (${selectedAppx.length})`
+                  : `Remove (${selectedAppx.length})`}
               </span>
             </button>
           </div>
-        </div>
+        )}
+      </div>
 
-        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
+      {/* TAB 1: Gaming Tweaks */}
+      {subTab === "gaming" && (
+        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden animate-view-enter">
+          {loadingTweaks && gamingTweaks.length === 0 ? (
+            <div className="p-8 text-center text-[12.5px] text-zinc-500">
+              Reading Windows Registry...
+            </div>
+          ) : (
+            gamingTweaks.map(renderTweakRow)
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: Privacy & UI Tweaks */}
+      {subTab === "privacy" && (
+        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden animate-view-enter">
+          {loadingTweaks && privacyTweaks.length === 0 ? (
+            <div className="p-8 text-center text-[12.5px] text-zinc-500">
+              Reading Windows Registry...
+            </div>
+          ) : (
+            privacyTweaks.map(renderTweakRow)
+          )}
+        </div>
+      )}
+
+      {/* TAB 3: Safe Allowlisted Appx Bloatware */}
+      {subTab === "appx" && (
+        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden animate-view-enter">
           {loadingAppx && appxList.length === 0 ? (
-            <div className="p-6 text-center text-[12.5px] text-zinc-500">
-              Checking installed Appx packages...
+            <div className="p-8 text-center text-[12.5px] text-zinc-500">
+              Scanning allowlisted Windows packages...
             </div>
           ) : (
             appxList.map((pkg) => {
               const checked = selectedAppx.includes(pkg.packageName);
-
               return (
                 <label
                   key={pkg.packageName}
-                  className={`flex items-center justify-between gap-4 px-4 py-3 transition-colors ${
+                  className={`flex items-center justify-between gap-4 px-4 py-3.5 transition-colors ${
                     pkg.installed
                       ? "hover:bg-white/[0.02] cursor-pointer"
-                      : "opacity-60 cursor-default"
+                      : "opacity-50 cursor-default"
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0">
+                  <div className="flex items-center gap-3.5 min-w-0">
                     <input
                       type="checkbox"
                       checked={checked}
@@ -551,25 +483,20 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
                     </div>
 
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-[13px] font-medium text-zinc-100">
-                          {pkg.displayName}
-                        </span>
-                        <span className="text-[10.5px] font-mono text-zinc-500 hidden sm:inline">
-                          {pkg.packageName}
-                        </span>
+                      <div className="text-[13.5px] font-medium text-zinc-100">
+                        {pkg.displayName}
                       </div>
-                      <p className="text-[11.5px] text-zinc-400">
+                      <p className="text-[12px] text-zinc-400">
                         {pkg.description}
                       </p>
                     </div>
                   </div>
 
                   <span
-                    className={`text-[10.5px] font-medium px-2 py-0.5 rounded-full border shrink-0 ${
+                    className={`text-[10.5px] font-medium px-2 py-0.5 rounded-full shrink-0 ${
                       pkg.installed
-                        ? "bg-white/[0.04] text-zinc-300 border-white/[0.08]"
-                        : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
+                        ? "bg-white/[0.05] text-zinc-300"
+                        : "bg-emerald-500/10 text-emerald-400"
                     }`}
                   >
                     {pkg.installed ? "Installed" : "Clean"}
@@ -579,20 +506,15 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
             })
           )}
         </div>
-      </div>
+      )}
 
-      {/* Strict Core Protection Guarantee */}
-      <div className="glass-panel rounded-2xl p-4 flex items-start gap-3 border-emerald-500/15">
-        <Shield className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-        <p className="text-[12px] text-zinc-400 leading-relaxed">
-          <strong className="text-zinc-200 font-medium">
-            Strict Core Integrity &amp; Anti-Cheat Rule:
-          </strong>{" "}
-          ZeroNoise enforces a closed backend allowlist and{" "}
-          <strong className="text-zinc-200 font-medium">never touches</strong>{" "}
-          Windows Defender, Windows Update, Edge WebView2, core Microsoft Store
-          / Xbox services, <code>bcdedit</code>, or kernel security mitigations.
-        </p>
+      {/* Subtle Core Protection Footnote */}
+      <div className="rounded-xl px-4 py-3 bg-white/[0.02] border border-white/[0.06] flex items-center gap-2.5 text-[12px] text-zinc-400">
+        <Shield className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        <span>
+          Never touches Windows Defender, Windows Update, Edge WebView2, Store /
+          Xbox core services, or <code>bcdedit</code>.
+        </span>
       </div>
     </section>
   );

@@ -17,8 +17,6 @@ import type { NavTab, UserIdentity, UserProfile } from "../types/system";
 interface TitleBarProps {
   version: string;
   isElevated: boolean;
-  pollingActive: boolean;
-  pollingIntervalMs: number;
   focusActive: boolean;
   identity: UserIdentity;
   profiles: UserProfile[];
@@ -33,8 +31,6 @@ const isTauriRuntime = () =>
 export function TitleBar({
   version,
   isElevated,
-  pollingActive,
-  pollingIntervalMs,
   focusActive,
   identity,
   profiles,
@@ -80,14 +76,14 @@ export function TitleBar({
   return (
     <header
       data-tauri-drag-region
-      className="relative z-40 h-12 shrink-0 flex items-center justify-between px-3.5 border-b border-white/[0.06] bg-[#09090B]/95 backdrop-blur-md select-none"
+      className="relative z-40 h-12 shrink-0 flex items-center justify-between px-4 border-b border-white/[0.06] bg-[#09090B]/95 backdrop-blur-md select-none"
     >
-      {/* Left: Redesigned Brand Identity */}
+      {/* Left: Brand Identity */}
       <div
         data-tauri-drag-region
         className="flex items-center gap-2.5 pointer-events-none"
       >
-        <ZeroNoiseLogo size={26} activeGlow={focusActive} />
+        <ZeroNoiseLogo size={24} activeGlow={focusActive} />
         <div className="flex items-baseline gap-2">
           <span
             className="text-[14px] font-semibold tracking-tight text-zinc-100"
@@ -101,14 +97,14 @@ export function TitleBar({
         </div>
       </div>
 
-      {/* Right: User Profile Pill + Telemetry + UAC + Window Controls */}
+      {/* Right: User Profile + Active Profile Pill, Admin Indicator & Window Controls */}
       <div className="flex items-center gap-2">
-        {/* User Profile Pill (Avatar + Username + Quick Popover) */}
+        {/* User Profile Pill (Avatar + Username + Active Profile Switcher) */}
         <div className="relative" ref={popoverRef}>
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
-            title="Account & Local Profiles"
+            title="Switch local profile or edit account"
             className={`flex items-center gap-2 pl-1 pr-2.5 py-0.5 rounded-full border transition-all duration-150 cursor-pointer ${
               menuOpen
                 ? "bg-white/[0.08] border-emerald-500/40 text-zinc-100"
@@ -130,9 +126,14 @@ export function TitleBar({
                 <User className="w-3.5 h-3.5 text-emerald-300" />
               )}
             </div>
-            <span className="text-[11.5px] font-medium max-w-[110px] truncate">
+            <span className="text-[11.5px] font-medium max-w-[100px] truncate">
               {identity.username}
             </span>
+            {activeProfile && (
+              <span className="hidden sm:inline text-[10px] text-emerald-400/90 border-l border-white/[0.1] pl-2 max-w-[110px] truncate">
+                {activeProfile.name}
+              </span>
+            )}
             <ChevronDown
               className={`w-3 h-3 text-zinc-500 transition-transform duration-150 ${
                 menuOpen ? "rotate-180 text-emerald-400" : ""
@@ -141,10 +142,9 @@ export function TitleBar({
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 mt-2 w-64 rounded-2xl glass-panel border-white/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.75)] p-3 space-y-2.5 animate-pop-in">
-              {/* Identity Header */}
+            <div className="absolute right-0 mt-2 w-64 rounded-2xl glass-panel border-white/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.8)] p-3 space-y-2.5 animate-pop-in">
               <div className="flex items-center gap-3 pb-2.5 border-b border-white/[0.07]">
-                <div className="w-10 h-10 rounded-full overflow-hidden bg-gradient-to-br from-emerald-500/30 to-cyan-500/30 border border-emerald-400/40 flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-full overflow-hidden bg-gradient-to-br from-emerald-500/30 to-cyan-500/30 border border-emerald-400/40 flex items-center justify-center shrink-0">
                   {identity.avatarDataUrl ? (
                     <img
                       src={identity.avatarDataUrl}
@@ -152,7 +152,7 @@ export function TitleBar({
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <span className="text-[13px] font-semibold text-emerald-200">
+                    <span className="text-[12px] font-semibold text-emerald-200">
                       {initials || "P"}
                     </span>
                   )}
@@ -167,11 +167,10 @@ export function TitleBar({
                 </div>
               </div>
 
-              {/* Quick Local Profile Switcher */}
               {profiles.length > 0 && (
                 <div className="space-y-1">
                   <p className="px-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500">
-                    Switch Profile
+                    Active Profile
                   </p>
                   {profiles.map((prof) => {
                     const isActive = prof.id === activeProfileId;
@@ -199,7 +198,6 @@ export function TitleBar({
                 </div>
               )}
 
-              {/* Customize Profile / Photo Action */}
               <button
                 type="button"
                 onClick={() => {
@@ -209,57 +207,34 @@ export function TitleBar({
                 className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium bg-white/[0.06] hover:bg-white/[0.11] text-zinc-100 border border-white/[0.08] transition-colors cursor-pointer"
               >
                 <Settings2 className="w-3.5 h-3.5 text-emerald-400" />
-                <span>Edit Profile &amp; Photo</span>
+                <span>Profile &amp; Settings</span>
               </button>
             </div>
           )}
         </div>
 
-        {/* Polling Status Indicator */}
+        {/* Compact UAC Shield Icon */}
         <div
-          className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.03] border border-white/[0.06] text-[11px] text-zinc-400"
-          title="Sensor polling pauses automatically (~0% CPU) when hidden in the System Tray."
-        >
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              pollingActive
-                ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)] animate-pulse"
-                : "bg-zinc-600"
-            }`}
-          />
-          <span className="font-mono text-[10.5px] tabular-nums">
-            {pollingActive
-              ? `${(pollingIntervalMs / 1000).toFixed(1)}s`
-              : "Standby"}
-          </span>
-        </div>
-
-        {/* UAC Privilege Badge */}
-        <div
-          className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium ${
+          className={`w-7 h-7 rounded-full flex items-center justify-center border ${
             isElevated
-              ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300"
-              : "bg-amber-500/10 border-amber-500/20 text-amber-300"
+              ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+              : "bg-amber-500/10 border-amber-500/20 text-amber-400"
           }`}
           title={
             isElevated
-              ? "Running with Windows Administrator (UAC) privileges."
-              : "Standard mode — Registry tweaks and Restore Points require Administrator."
+              ? "Administrator (UAC Elevated)"
+              : "Standard Mode (Some Registry tweaks require Admin)"
           }
         >
           {isElevated ? (
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <ShieldCheck className="w-3.5 h-3.5" />
           ) : (
-            <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+            <ShieldAlert className="w-3.5 h-3.5" />
           )}
-          <span className="hidden md:inline">
-            {isElevated ? "Admin" : "Standard"}
-          </span>
         </div>
 
         <div className="w-px h-4 bg-white/[0.08] mx-0.5" />
 
-        {/* Minimize */}
         <button
           type="button"
           onClick={handleMinimize}
@@ -270,7 +245,6 @@ export function TitleBar({
           <Minus className="w-3.5 h-3.5" />
         </button>
 
-        {/* Close to System Tray */}
         <button
           type="button"
           onClick={handleCloseToTray}

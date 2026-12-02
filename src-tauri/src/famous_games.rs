@@ -36,8 +36,30 @@ impl FamousGameDef {
     }
 }
 
-/// Top 100+ most played PC games (FPS, MOBA, Battle Royale, RPG, Survival, Racing, Indie)
+/// Top 130+ most played & trending PC games (2025-2026 Hype, FPS, MOBA, Battle Royale, RPG, Survival, Racing, Indie)
 pub const FAMOUS_GAMES: &[FamousGameDef] = &[
+    // --- 2025-2026 Viral Hits & Trending Hype ---
+    FamousGameDef { steam_appid: Some("4262460"), name: "ROB RUN", exe_name: "rob run.exe", recommended_profile: "competitive-fps", custom_cover: None },
+    FamousGameDef { steam_appid: Some("3241660"), name: "R.E.P.O.", exe_name: "repo.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("3164500"), name: "Schedule I", exe_name: "schedule i.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("4115450"), name: "Phantom Blade Zero", exe_name: "phantombladezero.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("2868840"), name: "Slay the Spire 2", exe_name: "slaythespire2.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("1808500"), name: "ARC Raiders", exe_name: "pioneergame.exe", recommended_profile: "competitive-fps", custom_cover: None },
+    FamousGameDef { steam_appid: Some("3527290"), name: "PEAK", exe_name: "peak.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("1903340"), name: "Clair Obscur: Expedition 33", exe_name: "sandfall-win64-shipping.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("2622380"), name: "ELDEN RING NIGHTREIGN", exe_name: "nightreign.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("1030300"), name: "Hollow Knight: Silksong", exe_name: "hollow knight silksong.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("3017860"), name: "DOOM: The Dark Ages", exe_name: "doomthedarkages.exe", recommended_profile: "competitive-fps", custom_cover: None },
+    FamousGameDef { steam_appid: Some("1172710"), name: "Dune: Awakening", exe_name: "dunesandbox-win64-shipping.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("2001120"), name: "Split Fiction", exe_name: "splitfiction.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("2507950"), name: "Delta Force", exe_name: "deltaforceclient-win64-shipping.exe", recommended_profile: "competitive-fps", custom_cover: None },
+    FamousGameDef { steam_appid: Some("3240220"), name: "Grand Theft Auto V Enhanced", exe_name: "gta5_enhanced.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("2943650"), name: "FragPunk", exe_name: "fragpunk.exe", recommended_profile: "competitive-fps", custom_cover: None },
+    FamousGameDef { steam_appid: Some("1643320"), name: "S.T.A.L.K.E.R. 2: Heart of Chornobyl", exe_name: "stalker2-win64-shipping.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("3097560"), name: "Liar's Bar", exe_name: "liar's bar.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("2780980"), name: "LOCKDOWN Protocol", exe_name: "lockdownprotocol-win64-shipping.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+    FamousGameDef { steam_appid: Some("3419430"), name: "Bongo Cat", exe_name: "bongocat.exe", recommended_profile: "balanced-gaming", custom_cover: None },
+
     // --- Competitive FPS & Shooters ---
     FamousGameDef { steam_appid: Some("730"), name: "Counter-Strike 2", exe_name: "cs2.exe", recommended_profile: "competitive-fps", custom_cover: None },
     FamousGameDef { steam_appid: None, name: "VALORANT", exe_name: "valorant-win64-shipping.exe", recommended_profile: "competitive-fps", custom_cover: Some("https://cmsassets.rgpub.io/sanity/images/dsfx7636/news_live/4c621d201c906d4df93ff9f11a91bf1f4c7bc4c0-1920x1080.jpg") },

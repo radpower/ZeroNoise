@@ -292,7 +292,7 @@ export function GamesView({
   return (
     <section
       key="games"
-      className="animate-view-enter max-w-5xl mx-auto space-y-5 pb-4"
+      className="animate-view-enter max-w-4xl mx-auto space-y-6 pb-8"
     >
       <input
         ref={coverInputRef}
@@ -305,12 +305,12 @@ export function GamesView({
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">
-            Game Library &amp; Launcher
+          <h1 className="text-[22px] font-semibold tracking-tight text-zinc-100">
+            Game Library
           </h1>
-          <p className="text-[13px] text-zinc-400 mt-1">
-            Launch titles directly through ZeroNoise with Top 100+ official
-            covers, exact executable detection, and 1-click boost profiles.
+          <p className="text-[13px] text-zinc-400 mt-0.5">
+            Launch Steam, Epic, Riot, or custom games with automatic ZeroNoise
+            profiles.
           </p>
         </div>
 
@@ -319,23 +319,21 @@ export function GamesView({
             type="button"
             onClick={handleScanGames}
             disabled={scanning}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12.5px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition-all cursor-pointer disabled:opacity-60"
           >
             {scanning ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Radar className="w-3.5 h-3.5" />
             )}
-            <span>
-              {scanning ? "Scanning..." : "Scan Steam / Epic / Riot"}
-            </span>
+            <span>{scanning ? "Scanning..." : "Scan Games"}</span>
           </button>
 
           <button
             type="button"
             onClick={handleAddCustomGame}
             disabled={addingCustom}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12.5px] font-medium bg-white/[0.06] hover:bg-white/[0.11] text-zinc-100 border border-white/[0.09] transition-all cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12.5px] font-medium bg-white/[0.05] hover:bg-white/[0.1] text-zinc-100 border border-white/[0.08] transition-all cursor-pointer disabled:opacity-60"
           >
             {addingCustom ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -351,7 +349,7 @@ export function GamesView({
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium bg-white/[0.03] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.07] transition-all cursor-pointer"
           >
             <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-            <span>Top 100+ DB</span>
+            <span>130+ DB</span>
           </button>
         </div>
       </div>

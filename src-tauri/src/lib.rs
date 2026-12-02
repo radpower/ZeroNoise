@@ -1383,6 +1383,11 @@ pub fn run() {
                 }
             }
 
+            if let Some(overlay) = app.get_webview_window("overlay") {
+                let _ = overlay.set_shadow(false);
+                let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+            }
+
             setup_system_tray(app)?;
             start_polling_loop(
                 app.handle().clone(),

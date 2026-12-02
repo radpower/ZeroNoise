@@ -204,7 +204,7 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "0.5.0",
+    version: "0.6.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -716,8 +716,6 @@ export default function App() {
       <TitleBar
         version={envInfo.version}
         isElevated={envInfo.isElevated}
-        pollingActive={polling.active}
-        pollingIntervalMs={polling.intervalMs}
         focusActive={Boolean(focusStatus?.active)}
         identity={
           profilesState?.identity ?? { username: "Player", avatarDataUrl: null }
@@ -743,16 +741,12 @@ export default function App() {
           activeTab={activeTab}
           onSelectTab={setActiveTab}
           focusActive={Boolean(focusStatus?.active)}
-          activeTrigger={triggerStatus?.activeTrigger ?? null}
-          profiles={profilesState?.profiles ?? []}
-          activeProfileId={profilesState?.activeProfileId ?? ""}
-          onQuickSwitchProfile={handleQuickSwitchProfile}
           checkingUpdate={checkingUpdate}
           availableUpdateVersion={availableUpdate?.version ?? null}
           onCheckUpdates={() => checkForAppUpdates(false)}
         />
 
-        <main className="flex-1 overflow-y-auto p-6">
+        <main className="flex-1 overflow-y-auto px-7 py-6">
           {activeTab === "dashboard" && (
             <DashboardView
               metrics={metrics}
