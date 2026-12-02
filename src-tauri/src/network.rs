@@ -682,63 +682,115 @@ pub fn run_speedtest_live(app: &AppHandle) -> Result<SpeedtestResult, String> {
     };
 
     // -----------------------------------------------------------------------
-    // PHASE 3: Real-Wire Multi-Stream Upload (HTTP 200 confirmed chunks only!)
-    // Never counts buffered OS pipe writes — measures true server-acknowledged throughput.
+    // PHASE 3: Real-Wire Multi-Stream Upload (4 persistent keep-alive streams
+    // measured via Windows hardware NIC TX counters — zero pipe buffer lies,
+    // zero tiny-chunk TLS handshake overhead!)
     // -----------------------------------------------------------------------
-    let ul_bytes = Arc::new(AtomicU64::new(0));
     let ul_stop = Arc::new(AtomicBool::new(false));
-    let ul_duration = Duration::from_millis(5000);
+    let ul_duration = Duration::from_millis(5200);
 
-    // Prepare a real 1 MB payload chunk in temp dir (auto-deleted after upload test)
-    let chunk_size: usize = if download_mbps > 120.0 {
-        1_500_000
-    } else if download_mbps > 30.0 {
-        1_000_000
+    // Adaptive non-compressible payload chunk (10 / 20 / 30 MB) so any ISP/VPN
+    // compression cannot distort results, and 1 warm TLS stream carries up to 6x chunks.
+    let chunk_size: usize = if download_mbps > 350.0 {
+        30_000_000
+    } else if download_mbps > 50.0 {
+        20_000_000
     } else {
-        500_000
+        10_000_000
     };
     let temp_chunk_path = std::env::temp_dir().join("zeronoise_ul_chunk.bin");
-    let _ = std::fs::write(&temp_chunk_path, vec![0x5Au8; chunk_size]);
+    {
+        let mut payload = vec![0u8; chunk_size];
+        let mut state: u32 = 0xA341_316C;
+        for chunk in payload.chunks_exact_mut(4) {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            chunk.copy_from_slice(&state.to_le_bytes());
+        }
+        let _ = std::fs::write(&temp_chunk_path, &payload);
+    }
     let payload_arg = format!("@{}", temp_chunk_path.display());
 
+    // Measure brief 240ms idle NIC TX baseline right before upload starts
+    let mut networks = sysinfo::Networks::new_with_refreshed_list();
+    let base_start = Instant::now();
+    std::thread::sleep(Duration::from_millis(240));
+    networks.refresh(false);
+    let base_dt = base_start.elapsed().as_secs_f64().max(0.1);
+    let base_max_bytes = networks
+        .iter()
+        .filter(|(name, _)| !name.to_ascii_lowercase().contains("loopback"))
+        .map(|(_, data)| data.transmitted())
+        .max()
+        .unwrap_or(0);
+    let baseline_tx_mbps = ((base_max_bytes as f64 * 8.0) / (base_dt * 1_000_000.0)).min(15.0);
+
+    let ul_failed_workers = Arc::new(AtomicU64::new(0));
     let ul_start = Instant::now();
     let mut ul_workers = Vec::new();
-    for _ in 0..2 {
-        let bytes_ref = ul_bytes.clone();
+    for _ in 0..4 {
         let stop_ref = ul_stop.clone();
         let arg_clone = payload_arg.clone();
+        let failed_ref = ul_failed_workers.clone();
         ul_workers.push(std::thread::spawn(move || {
+            // Chain 6 POST requests on a single warm TCP/TLS keep-alive connection per worker
+            let mut args: Vec<String> = Vec::with_capacity(72);
+            for idx in 0..6 {
+                if idx > 0 {
+                    args.push("--next".to_string());
+                }
+                args.extend([
+                    "-sS".to_string(),
+                    "-L".to_string(),
+                    "--connect-timeout".to_string(),
+                    "4".to_string(),
+                    "--max-time".to_string(),
+                    "10".to_string(),
+                    "-A".to_string(),
+                    "ZeroNoise/0.9".to_string(),
+                    "-X".to_string(),
+                    "POST".to_string(),
+                    "-H".to_string(),
+                    "Content-Type: application/octet-stream".to_string(),
+                    "-H".to_string(),
+                    "Expect:".to_string(),
+                    "--data-binary".to_string(),
+                    arg_clone.clone(),
+                    "-o".to_string(),
+                    "NUL".to_string(),
+                    "https://speed.cloudflare.com/__up".to_string(),
+                ]);
+            }
+
             while !stop_ref.load(Ordering::Relaxed) {
-                let Ok(out) = Command::new("curl.exe")
-                    .args([
-                        "-sS",
-                        "-L",
-                        "--max-time",
-                        "6",
-                        "-X",
-                        "POST",
-                        "-H",
-                        "Content-Type: application/octet-stream",
-                        "-H",
-                        "Expect:",
-                        "--data-binary",
-                        &arg_clone,
-                        "-o",
-                        "NUL",
-                        "-w",
-                        "%{http_code}",
-                        "https://speed.cloudflare.com/__up",
-                    ])
+                let Ok(mut child) = Command::new("curl.exe")
+                    .args(&args)
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null())
                     .creation_flags(CREATE_NO_WINDOW)
-                    .output()
+                    .spawn()
                 else {
+                    failed_ref.fetch_add(1, Ordering::Relaxed);
                     break;
                 };
 
-                if out.status.success() {
-                    let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
-                    if code == "200" || code == "204" {
-                        bytes_ref.fetch_add(chunk_size as u64, Ordering::Relaxed);
+                loop {
+                    if stop_ref.load(Ordering::Relaxed) {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break;
+                    }
+                    match child.try_wait() {
+                        Ok(Some(status)) => {
+                            if !status.success() && !stop_ref.load(Ordering::Relaxed) {
+                                failed_ref.fetch_add(1, Ordering::Relaxed);
+                                std::thread::sleep(Duration::from_millis(250));
+                            }
+                            break;
+                        }
+                        Ok(None) => std::thread::sleep(Duration::from_millis(40)),
+                        Err(_) => break,
                     }
                 }
             }
@@ -746,15 +798,41 @@ pub fn run_speedtest_live(app: &AppHandle) -> Result<SpeedtestResult, String> {
     }
 
     let mut ul_samples: Vec<f64> = Vec::new();
-    while ul_start.elapsed() < ul_duration {
-        std::thread::sleep(Duration::from_millis(180));
-        let total = ul_bytes.load(Ordering::Relaxed);
-        let elapsed_secs = ul_start.elapsed().as_secs_f64().max(0.2);
-        let cumulative_mbps = (total as f64 * 8.0) / (elapsed_secs * 1_000_000.0);
+    let mut ul_total_bytes: u64 = 0;
+    let mut prev_ul_time = ul_start;
 
-        if total > 0 && ul_start.elapsed() > Duration::from_millis(700) {
-            ul_samples.push(cumulative_mbps);
+    while ul_start.elapsed() < ul_duration {
+        std::thread::sleep(Duration::from_millis(160));
+        let now = Instant::now();
+        networks.refresh(false);
+        let dt = now.duration_since(prev_ul_time).as_secs_f64().max(0.05);
+        prev_ul_time = now;
+
+        // Take max() across non-loopback NICs so VPN + physical NIC never double-count
+        let delta_bytes = networks
+            .iter()
+            .filter(|(name, _)| !name.to_ascii_lowercase().contains("loopback"))
+            .map(|(_, data)| data.transmitted())
+            .max()
+            .unwrap_or(0);
+
+        ul_total_bytes = ul_total_bytes.saturating_add(delta_bytes);
+        let raw_inst_mbps = (delta_bytes as f64 * 8.0) / (dt * 1_000_000.0);
+        let inst_mbps = (raw_inst_mbps - baseline_tx_mbps).max(0.0);
+
+        // Ignore initial TCP/TLS slow-start warmup (first 750ms) for steady-state average
+        if ul_start.elapsed() > Duration::from_millis(750) && inst_mbps > 0.2 {
+            ul_samples.push(inst_mbps);
         }
+
+        let elapsed_secs = ul_start.elapsed().as_secs_f64().max(0.15);
+        let smooth_mbps = if !ul_samples.is_empty() {
+            let recent_slice = &ul_samples[ul_samples.len().saturating_sub(5)..];
+            recent_slice.iter().sum::<f64>() / recent_slice.len() as f64
+        } else {
+            (((ul_total_bytes as f64 * 8.0) / (elapsed_secs * 1_000_000.0)) - baseline_tx_mbps)
+                .max(0.0)
+        };
 
         let pct = ((ul_start.elapsed().as_secs_f64() / ul_duration.as_secs_f64()) * 100.0)
             .min(100.0) as u32;
@@ -764,11 +842,11 @@ pub fn run_speedtest_live(app: &AppHandle) -> Result<SpeedtestResult, String> {
             SpeedtestProgress {
                 phase: "upload".into(),
                 progress_percent: pct,
-                current_mbps: (cumulative_mbps * 10.0).round() / 10.0,
+                current_mbps: (smooth_mbps * 10.0).round() / 10.0,
                 ping_ms: Some(ping_ms),
                 jitter_ms: Some(jitter_ms),
                 download_mbps: Some(download_mbps),
-                upload_mbps: Some((cumulative_mbps * 10.0).round() / 10.0),
+                upload_mbps: Some((smooth_mbps * 10.0).round() / 10.0),
                 server: server.clone(),
             },
         );
@@ -780,14 +858,18 @@ pub fn run_speedtest_live(app: &AppHandle) -> Result<SpeedtestResult, String> {
     }
     let _ = std::fs::remove_file(&temp_chunk_path);
 
-    let total_ul_secs = ul_start.elapsed().as_secs_f64().max(0.5);
-    let final_total_ul = ul_bytes.load(Ordering::Relaxed);
-    let upload_mbps = if final_total_ul > 0 {
-        let exact = (final_total_ul as f64 * 8.0) / (total_ul_secs * 1_000_000.0);
-        (exact * 10.0).round() / 10.0
-    } else if !ul_samples.is_empty() {
-        let last = *ul_samples.last().unwrap_or(&0.0);
-        (last * 10.0).round() / 10.0
+    let upload_mbps = if !ul_samples.is_empty() {
+        // Same Ookla-style trimmed upper-80% mean as Download
+        ul_samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+        let skip = ul_samples.len() / 5;
+        let slice = &ul_samples[skip..];
+        let avg = slice.iter().sum::<f64>() / slice.len() as f64;
+        (avg * 10.0).round() / 10.0
+    } else if ul_failed_workers.load(Ordering::Relaxed) < 4 {
+        let raw = (((ul_total_bytes as f64 * 8.0) / (ul_duration.as_secs_f64() * 1_000_000.0))
+            - baseline_tx_mbps)
+            .max(0.0);
+        (raw * 10.0).round() / 10.0
     } else {
         0.0
     };
