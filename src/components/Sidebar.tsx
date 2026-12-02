@@ -1,0 +1,124 @@
+import {
+  Activity,
+  Gamepad2,
+  Power,
+  Shield,
+  VolumeX,
+} from "lucide-react";
+import { invoke } from "@tauri-apps/api/core";
+import type { NavTab } from "../types/system";
+
+interface SidebarProps {
+  activeTab: NavTab;
+  onSelectTab: (tab: NavTab) => void;
+}
+
+const NAV_ITEMS: {
+  id: NavTab;
+  label: string;
+  subtitle: string;
+  icon: typeof Activity;
+}[] = [
+  {
+    id: "dashboard",
+    label: "Dashboard",
+    subtitle: "CPU, RAM & Estado",
+    icon: Activity,
+  },
+  {
+    id: "focus",
+    label: "Game / Focus Mode",
+    subtitle: "Suspensão Inteligente",
+    icon: Gamepad2,
+  },
+  {
+    id: "debloat",
+    label: "Debloat Seguro",
+    subtitle: "Registo & Appx",
+    icon: Shield,
+  },
+];
+
+const isTauriRuntime = () =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
+  const handleQuit = async () => {
+    if (!isTauriRuntime()) return;
+    await invoke("quit_app");
+  };
+
+  return (
+    <aside className="w-60 shrink-0 border-r border-white/[0.06] bg-[#09090B] flex flex-col justify-between p-3">
+      {/* Navigation Links */}
+      <nav className="space-y-1.5">
+        <div className="px-2.5 pt-1 pb-2">
+          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
+            Módulos
+          </p>
+        </div>
+
+        {NAV_ITEMS.map((item) => {
+          const Icon = item.icon;
+          const isActive = activeTab === item.id;
+
+          return (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => onSelectTab(item.id)}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all duration-150 cursor-pointer border ${
+                isActive
+                  ? "bg-white/[0.06] border-white/[0.1] text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+                  : "bg-transparent border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]"
+              }`}
+            >
+              <div
+                className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                  isActive
+                    ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/25"
+                    : "bg-white/[0.03] text-zinc-500 border border-white/[0.04]"
+                }`}
+              >
+                <Icon className="w-4 h-4" />
+              </div>
+
+              <div className="min-w-0">
+                <div className="text-[13px] font-medium leading-tight truncate">
+                  {item.label}
+                </div>
+                <div className="text-[11px] text-zinc-500 leading-tight mt-0.5 truncate">
+                  {item.subtitle}
+                </div>
+              </div>
+            </button>
+          );
+        })}
+      </nav>
+
+      {/* Bottom: Zero-Footprint Status & Quit */}
+      <div className="space-y-2.5 pt-3 border-t border-white/[0.06]">
+        <div className="glass-panel rounded-xl p-3">
+          <div className="flex items-center gap-2 text-emerald-400">
+            <VolumeX className="w-3.5 h-3.5 shrink-0" />
+            <span className="text-[11.5px] font-medium">Modo Silencioso</span>
+          </div>
+          <p className="text-[11px] text-zinc-500 mt-1 leading-relaxed">
+            Fechar a janela envia o ZeroNoise para a{" "}
+            <span className="text-zinc-300">System Tray</span> e pausa o polling
+            (~0% CPU).
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleQuit}
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-[12px] font-medium text-zinc-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-colors cursor-pointer"
+        >
+          <Power className="w-3.5 h-3.5" />
+          <span>Sair completamente</span>
+        </button>
+      </div>
+    </aside>
+  );
+}
