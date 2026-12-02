@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  FolderOpen,
   Gamepad2,
   Loader2,
   Lock,
@@ -13,23 +14,37 @@ import {
   RefreshCw,
   Search,
   Trash2,
+  Zap,
 } from "lucide-react";
 import type {
+  AutoTriggerStatus,
   FocusModeStatus,
   FocusToggleResult,
+  PickedExecutable,
   RunningProcessGroup,
 } from "../types/system";
 
 interface FocusModeViewProps {
   status: FocusModeStatus | null;
+  triggerStatus: AutoTriggerStatus | null;
   onStatusChange: (status: FocusModeStatus) => void;
+  onTriggerStatusChange: (status: AutoTriggerStatus) => void;
+  onNotify: (kind: "success" | "info" | "error", text: string) => void;
 }
 
 const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
-  const [subTab, setSubTab] = useState<"targets" | "running">("targets");
+export function FocusModeView({
+  status,
+  triggerStatus,
+  onStatusChange,
+  onTriggerStatusChange,
+  onNotify,
+}: FocusModeViewProps) {
+  const [subTab, setSubTab] = useState<"targets" | "triggers" | "running">(
+    "targets"
+  );
   const [toggling, setToggling] = useState(false);
   const [feedback, setFeedback] = useState<{
     kind: "success" | "error";
@@ -38,6 +53,9 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
 
   const [customExe, setCustomExe] = useState("");
   const [addingCustom, setAddingCustom] = useState(false);
+
+  const [customTriggerExe, setCustomTriggerExe] = useState("");
+  const [pickingExe, setPickingExe] = useState(false);
 
   const [runningProcs, setRunningProcs] = useState<RunningProcessGroup[]>([]);
   const [loadingProcs, setLoadingProcs] = useState(false);
@@ -74,17 +92,17 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
       });
       onStatusChange(res.status);
       setFeedback({ kind: "success", text: res.message });
+      onNotify("success", res.message);
       if (subTab === "running") {
         await loadRunningProcesses();
       }
     } catch (err) {
-      setFeedback({
-        kind: "error",
-        text:
-          typeof err === "string"
-            ? err
-            : "Erro ao alternar o Game / Focus Mode.",
-      });
+      const text =
+        typeof err === "string"
+          ? err
+          : "Erro ao alternar o Game / Focus Mode.";
+      setFeedback({ kind: "error", text });
+      onNotify("error", text);
     } finally {
       setToggling(false);
     }
@@ -129,19 +147,15 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
       });
       onStatusChange(updated);
       setCustomExe("");
-      setFeedback({
-        kind: "success",
-        text: `'${trimmed}' adicionado à lista do Focus Mode.`,
-      });
+      onNotify("success", `'${trimmed}' adicionado à lista do Focus Mode.`);
       if (subTab === "running") {
         await loadRunningProcesses();
       }
     } catch (err) {
-      setFeedback({
-        kind: "error",
-        text:
-          typeof err === "string" ? err : "Não foi possível adicionar o alvo.",
-      });
+      const text =
+        typeof err === "string" ? err : "Não foi possível adicionar o alvo.";
+      setFeedback({ kind: "error", text });
+      onNotify("error", text);
     } finally {
       setAddingCustom(false);
     }
@@ -163,8 +177,116 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
     }
   };
 
+  // --- Auto-Trigger Handlers ---
+
+  const handleToggleAutoTriggerMaster = async () => {
+    if (!isTauriRuntime() || !triggerStatus) return;
+    try {
+      const updated = await invoke<AutoTriggerStatus>(
+        "set_auto_trigger_enabled",
+        {
+          enabled: !triggerStatus.enabled,
+        }
+      );
+      onTriggerStatusChange(updated);
+      onNotify(
+        "info",
+        updated.enabled
+          ? "Auto-Trigger ativado (monitorização leve a cada 3s)."
+          : "Auto-Trigger desativado (0% CPU em standby)."
+      );
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Erro ao alterar Auto-Trigger."
+      );
+    }
+  };
+
+  const handleAddAutoTrigger = async (exeName: string, label?: string) => {
+    if (!isTauriRuntime()) return;
+    const trimmed = exeName.trim();
+    if (!trimmed) return;
+    try {
+      const updated = await invoke<AutoTriggerStatus>("add_auto_trigger", {
+        exeName: trimmed,
+        label: label ?? null,
+      });
+      onTriggerStatusChange(updated);
+      setCustomTriggerExe("");
+      onNotify(
+        "success",
+        `Auto-Trigger configurado para '${trimmed}'.`
+      );
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Erro ao adicionar Auto-Trigger."
+      );
+    }
+  };
+
+  const handlePickExeFile = async () => {
+    if (!isTauriRuntime() || pickingExe) return;
+    setPickingExe(true);
+    try {
+      const picked = await invoke<PickedExecutable | null>("pick_exe_file");
+      if (picked) {
+        await handleAddAutoTrigger(picked.exeName, picked.label);
+      }
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string"
+          ? err
+          : "Não foi possível abrir o seletor de ficheiros."
+      );
+    } finally {
+      setPickingExe(false);
+    }
+  };
+
+  const handleToggleTriggerItem = async (
+    exeName: string,
+    nextEnabled: boolean
+  ) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const updated = await invoke<AutoTriggerStatus>(
+        "set_auto_trigger_item_enabled",
+        {
+          exeName,
+          enabled: nextEnabled,
+        }
+      );
+      onTriggerStatusChange(updated);
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Erro ao atualizar Auto-Trigger."
+      );
+    }
+  };
+
+  const handleRemoveTrigger = async (exeName: string) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const updated = await invoke<AutoTriggerStatus>("remove_auto_trigger", {
+        exeName,
+      });
+      onTriggerStatusChange(updated);
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Erro ao remover Auto-Trigger."
+      );
+    }
+  };
+
   const targets = status?.targets ?? [];
   const enabledCount = targets.filter((t) => t.enabled).length;
+  const triggers = triggerStatus?.triggers ?? [];
+  const activeTriggerCount = triggers.filter((t) => t.enabled).length;
 
   const filteredRunning = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -175,7 +297,7 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
   return (
     <section
       key="focus"
-      className="animate-view-enter max-w-4xl mx-auto space-y-5"
+      className="animate-view-enter max-w-4xl mx-auto space-y-5 pb-4"
     >
       {/* Header */}
       <div>
@@ -184,8 +306,9 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
         </h1>
         <p className="text-[13px] text-zinc-400 mt-1">
           Suspende processos pesados em background via{" "}
-          <code className="text-zinc-300">NtSuspendProcess</code> para libertar
-          CPU e evitar <em>stuttering</em>, retomando exatamente onde estavam.
+          <code className="text-zinc-300">NtSuspendProcess</code>, com ativação
+          manual em 1 clique ou automática por executável{" "}
+          <code className="text-zinc-300">.exe</code>.
         </p>
       </div>
 
@@ -210,7 +333,7 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
             </div>
 
             <div>
-              <div className="flex items-center gap-2.5">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-[15px] font-semibold text-zinc-100">
                   {status?.active
                     ? "Focus Mode Ativo"
@@ -222,12 +345,20 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
                     {status.suspendedPidCount} processo(s) suspensos
                   </span>
                 )}
+                {triggerStatus?.activeTrigger && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10.5px] font-mono bg-cyan-500/15 text-cyan-300 border border-cyan-500/25">
+                    <Zap className="w-3 h-3" />
+                    Auto: {triggerStatus.activeTrigger}
+                  </span>
+                )}
               </div>
 
               <p className="text-[12.5px] text-zinc-400 mt-1">
                 {status?.active
-                  ? "Os processos selecionados estão congelados sem consumir CPU. Clica para os retomar instantaneamente."
-                  : `${enabledCount} alvo(s) configurados prontos para suspensão segura em 1 clique.`}
+                  ? triggerStatus?.activeTrigger
+                    ? `Disparado automaticamente por ${triggerStatus.activeTrigger}. Tudo será retomado quando fechar.`
+                    : "Os processos selecionados estão congelados sem consumir CPU. Clica para os retomar instantaneamente."
+                  : `${enabledCount} alvo(s) configurados • ${activeTriggerCount} Auto-Trigger(s) ativos.`}
               </p>
             </div>
           </div>
@@ -301,34 +432,46 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
         </div>
       )}
 
-      {/* Sub-navigation: Configured Targets vs Running Processes */}
+      {/* Sub-navigation: Targets | Auto-Trigger (.exe) | Running Processes */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
           <button
             type="button"
             onClick={() => setSubTab("targets")}
-            className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
               subTab === "targets"
                 ? "bg-white/[0.08] text-zinc-100"
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            Lista de Alvos ({enabledCount}/{targets.length})
+            Alvos ({enabledCount}/{targets.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("triggers")}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+              subTab === "triggers"
+                ? "bg-white/[0.08] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            <Zap className="w-3 h-3 text-cyan-400" />
+            <span>Auto-Trigger ({activeTriggerCount})</span>
           </button>
           <button
             type="button"
             onClick={() => setSubTab("running")}
-            className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
               subTab === "running"
                 ? "bg-white/[0.08] text-zinc-100"
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            Processos em Execução
+            Em Execução
           </button>
         </div>
 
-        {subTab === "targets" ? (
+        {subTab === "targets" && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -340,8 +483,8 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
               type="text"
               value={customExe}
               onChange={(e) => setCustomExe(e.target.value)}
-              placeholder="Adicionar .exe (ex: notion.exe)"
-              className="w-56 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+              placeholder="Adicionar alvo (ex: notion.exe)"
+              className="w-52 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
             />
             <button
               type="submit"
@@ -352,7 +495,50 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
               <span>Adicionar</span>
             </button>
           </form>
-        ) : (
+        )}
+
+        {subTab === "triggers" && (
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handlePickExeFile}
+              disabled={pickingExe}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-500/30 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              {pickingExe ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FolderOpen className="w-3.5 h-3.5" />
+              )}
+              <span>Procurar .exe</span>
+            </button>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleAddAutoTrigger(customTriggerExe);
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                type="text"
+                value={customTriggerExe}
+                onChange={(e) => setCustomTriggerExe(e.target.value)}
+                placeholder="ex: eldenring.exe"
+                className="w-40 px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-cyan-500/50"
+              />
+              <button
+                type="submit"
+                disabled={!customTriggerExe.trim()}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[12px] font-medium bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-40"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            </form>
+          </div>
+        )}
+
+        {subTab === "running" && (
           <div className="flex items-center gap-2">
             <div className="relative">
               <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
@@ -379,8 +565,8 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
         )}
       </div>
 
-      {/* Tab Content */}
-      {subTab === "targets" ? (
+      {/* Tab 1: Configured Suspension Targets */}
+      {subTab === "targets" && (
         <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
           {targets.map((target) => {
             const suspendedEntry = status?.suspendedApps.find(
@@ -445,7 +631,130 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
             );
           })}
         </div>
-      ) : (
+      )}
+
+      {/* Tab 2: Auto-Trigger by .exe */}
+      {subTab === "triggers" && (
+        <div className="space-y-3">
+          {/* Master Auto-Trigger Toggle */}
+          <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Zap className="w-4 h-4 text-cyan-400" />
+                <span className="text-[13.5px] font-semibold text-zinc-100">
+                  Deteção Automática por Executável (.exe)
+                </span>
+                <span
+                  className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                    triggerStatus?.watching
+                      ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/25"
+                      : "bg-white/[0.04] text-zinc-500 border-white/[0.06]"
+                  }`}
+                >
+                  {triggerStatus?.watching
+                    ? "ToolHelp32 • 3s"
+                    : "Standby (0% CPU)"}
+                </span>
+              </div>
+              <p className="text-[12px] text-zinc-400">
+                Quando um destes jogos/apps arranca, o ZeroNoise ativa o Focus
+                Mode automaticamente e restaura tudo assim que fecha.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-checked={Boolean(triggerStatus?.enabled)}
+              onClick={handleToggleAutoTriggerMaster}
+              className={`w-11 h-6 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                triggerStatus?.enabled
+                  ? "bg-cyan-500"
+                  : "bg-zinc-800 border border-white/[0.1]"
+              }`}
+            >
+              <span
+                className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-1 ${
+                  triggerStatus?.enabled ? "translate-x-6" : "translate-x-1"
+                }`}
+              />
+            </button>
+          </div>
+
+          <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
+            {triggers.length === 0 ? (
+              <div className="p-8 text-center text-[12.5px] text-zinc-500">
+                Ainda não tens nenhum executável configurado. Usa{" "}
+                <strong className="text-zinc-300">Procurar .exe</strong> para
+                escolher um jogo ou aplicação.
+              </div>
+            ) : (
+              triggers.map((item) => {
+                const isTriggeredNow =
+                  triggerStatus?.activeTrigger?.toLowerCase() ===
+                  item.exeName.toLowerCase();
+
+                return (
+                  <div
+                    key={item.exeName}
+                    className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-white/[0.02] transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={item.enabled}
+                        onClick={() =>
+                          handleToggleTriggerItem(item.exeName, !item.enabled)
+                        }
+                        className={`w-9 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                          item.enabled
+                            ? "bg-cyan-500"
+                            : "bg-zinc-800 border border-white/[0.1]"
+                        }`}
+                      >
+                        <span
+                          className={`block w-3.5 h-3.5 rounded-full bg-white shadow transition-transform absolute top-0.5 ${
+                            item.enabled ? "translate-x-4.5" : "translate-x-0.5"
+                          }`}
+                        />
+                      </button>
+
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-[13px] font-medium text-zinc-100 truncate">
+                            {item.label}
+                          </span>
+                          {isTriggeredNow && (
+                            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/25">
+                              Em execução • Ativo
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] font-mono text-zinc-500">
+                          {item.exeName}
+                        </p>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTrigger(item.exeName)}
+                      title="Remover Auto-Trigger"
+                      className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Tab 3: Live Running Processes */}
+      {subTab === "running" && (
         <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden max-h-[380px] overflow-y-auto">
           {loadingProcs && runningProcs.length === 0 ? (
             <div className="p-8 text-center text-[12.5px] text-zinc-500">
@@ -480,29 +789,45 @@ export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
                   </p>
                 </div>
 
-                <div className="shrink-0">
+                <div className="shrink-0 flex items-center gap-1.5">
                   {proc.isProtected ? (
                     <span
-                      title={proc.protectionReason ?? "Protegido pelo Safety Lock"}
+                      title={
+                        proc.protectionReason ?? "Protegido pelo Safety Lock"
+                      }
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 border border-white/[0.06] text-[11px] text-zinc-500"
                     >
                       <Lock className="w-3 h-3 text-emerald-500/70" />
                       <span>{proc.protectionReason ?? "Protegido"}</span>
                     </span>
-                  ) : proc.inTargets ? (
-                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300">
-                      <Check className="w-3 h-3" />
-                      <span>Na lista</span>
-                    </span>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => handleAddTarget(proc.exeName)}
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-emerald-500/15 hover:text-emerald-300 hover:border-emerald-500/30 border border-white/[0.08] text-[11.5px] text-zinc-300 transition-colors cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>Adicionar</span>
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => handleAddAutoTrigger(proc.exeName)}
+                        title="Usar este processo como Auto-Trigger do Focus Mode"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.03] hover:bg-cyan-500/15 hover:text-cyan-300 hover:border-cyan-500/30 border border-white/[0.06] text-[11px] text-zinc-400 transition-colors cursor-pointer"
+                      >
+                        <Zap className="w-3 h-3" />
+                        <span>Trigger</span>
+                      </button>
+
+                      {proc.inTargets ? (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300">
+                          <Check className="w-3 h-3" />
+                          <span>Alvo</span>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleAddTarget(proc.exeName)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-emerald-500/15 hover:text-emerald-300 hover:border-emerald-500/30 border border-white/[0.08] text-[11.5px] text-zinc-300 transition-colors cursor-pointer"
+                        >
+                          <Plus className="w-3 h-3" />
+                          <span>Alvo</span>
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

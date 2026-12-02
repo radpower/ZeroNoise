@@ -111,3 +111,27 @@ export interface AppxRemovalResult {
   skipped: string[];
   message: string;
 }
+
+export interface AutoTriggerEntry {
+  exeName: string;
+  label: string;
+  enabled: boolean;
+}
+
+export interface AutoTriggerStatus {
+  enabled: boolean;
+  watching: boolean;
+  activeTrigger: string | null;
+  triggers: AutoTriggerEntry[];
+}
+
+export interface PickedExecutable {
+  exeName: string;
+  label: string;
+}
+
+export interface ToastMessage {
+  id: number;
+  kind: "success" | "info" | "error";
+  text: string;
+}

@@ -12,30 +12,35 @@ interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   focusActive: boolean;
+  activeTrigger: string | null;
 }
 
 const NAV_ITEMS: {
   id: NavTab;
   label: string;
   subtitle: string;
+  shortcut: string;
   icon: typeof Activity;
 }[] = [
   {
     id: "dashboard",
     label: "Dashboard",
     subtitle: "CPU, RAM & Estado",
+    shortcut: "Ctrl+1",
     icon: Activity,
   },
   {
     id: "focus",
     label: "Game / Focus Mode",
-    subtitle: "Suspensão Inteligente",
+    subtitle: "Suspensão & Triggers",
+    shortcut: "Ctrl+2",
     icon: Gamepad2,
   },
   {
     id: "debloat",
     label: "Debloat Seguro",
     subtitle: "Registo & Appx",
+    shortcut: "Ctrl+3",
     icon: Shield,
   },
 ];
@@ -47,6 +52,7 @@ export function Sidebar({
   activeTab,
   onSelectTab,
   focusActive,
+  activeTrigger,
 }: SidebarProps) {
   const handleQuit = async () => {
     if (!isTauriRuntime()) return;
@@ -93,11 +99,20 @@ export function Sidebar({
               </div>
 
               <div className="min-w-0 flex-1">
-                <div className="text-[13px] font-medium leading-tight truncate">
-                  {item.label}
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-[13px] font-medium leading-tight truncate">
+                    {item.label}
+                  </span>
+                  <span className="text-[9.5px] font-mono text-zinc-600 shrink-0">
+                    {item.shortcut}
+                  </span>
                 </div>
                 <div className="text-[11px] text-zinc-500 leading-tight mt-0.5 truncate">
-                  {showFocusDot ? "Ativo agora" : item.subtitle}
+                  {showFocusDot
+                    ? activeTrigger
+                      ? `Auto: ${activeTrigger}`
+                      : "Ativo agora"
+                    : item.subtitle}
                 </div>
               </div>
             </button>

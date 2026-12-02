@@ -1,8 +1,12 @@
+mod auto_trigger;
 mod debloat;
 mod monitor;
 mod process_control;
 mod safety;
 
+use auto_trigger::{
+    start_auto_trigger_watcher, AutoTriggerController, AutoTriggerStatus, PickedExecutable,
+};
 use debloat::{AppxPackageInfo, AppxRemovalResult, DebloatTweakStatus, RestorePointResult};
 use monitor::{MetricsDelta, RamTrimResult, SystemMonitor, SystemSnapshot};
 use process_control::{FocusModeManager, FocusModeStatus, FocusToggleResult, RunningProcessGroup};
@@ -154,6 +158,9 @@ fn hide_main_window_to_tray(app: &AppHandle) {
 }
 
 fn graceful_shutdown(app: &AppHandle) {
+    if let Some(trigger_ctrl) = app.try_state::<Arc<AutoTriggerController>>() {
+        trigger_ctrl.shutdown();
+    }
     // Safety: always resume any processes suspended by Focus Mode before exiting
     if let Some(focus_state) = app.try_state::<Arc<Mutex<FocusModeManager>>>() {
         let mut manager = focus_state.lock().unwrap_or_else(|e| e.into_inner());
@@ -210,6 +217,7 @@ fn get_focus_status(focus: State<'_, Arc<Mutex<FocusModeManager>>>) -> FocusMode
 fn toggle_focus_mode(
     app: AppHandle,
     focus: State<'_, Arc<Mutex<FocusModeManager>>>,
+    triggers: State<'_, Arc<AutoTriggerController>>,
     enable: bool,
 ) -> Result<FocusToggleResult, String> {
     let result = {
@@ -220,6 +228,11 @@ fn toggle_focus_mode(
             manager.deactivate()
         }
     };
+
+    if !enable {
+        let trigger_status = triggers.clear_active_trigger();
+        let _ = app.emit("auto-trigger-status", trigger_status);
+    }
 
     let _ = app.emit("focus-status-changed", &result.status);
     Ok(result)
@@ -301,6 +314,66 @@ async fn remove_safe_appx_packages(
     tauri::async_runtime::spawn_blocking(move || debloat::remove_safe_appx_packages(package_names))
         .await
         .map_err(|e| format!("Falha interna ao remover aplicações Appx: {e}"))?
+}
+
+#[tauri::command]
+fn get_auto_trigger_status(
+    triggers: State<'_, Arc<AutoTriggerController>>,
+) -> AutoTriggerStatus {
+    triggers.status()
+}
+
+#[tauri::command]
+fn set_auto_trigger_enabled(
+    app: AppHandle,
+    triggers: State<'_, Arc<AutoTriggerController>>,
+    enabled: bool,
+) -> AutoTriggerStatus {
+    let status = triggers.set_enabled(enabled);
+    let _ = app.emit("auto-trigger-status", &status);
+    status
+}
+
+#[tauri::command]
+fn add_auto_trigger(
+    app: AppHandle,
+    triggers: State<'_, Arc<AutoTriggerController>>,
+    exe_name: String,
+    label: Option<String>,
+) -> Result<AutoTriggerStatus, String> {
+    let status = triggers.add_trigger(&exe_name, label)?;
+    let _ = app.emit("auto-trigger-status", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+fn set_auto_trigger_item_enabled(
+    app: AppHandle,
+    triggers: State<'_, Arc<AutoTriggerController>>,
+    exe_name: String,
+    enabled: bool,
+) -> Result<AutoTriggerStatus, String> {
+    let status = triggers.set_item_enabled(&exe_name, enabled)?;
+    let _ = app.emit("auto-trigger-status", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+fn remove_auto_trigger(
+    app: AppHandle,
+    triggers: State<'_, Arc<AutoTriggerController>>,
+    exe_name: String,
+) -> Result<AutoTriggerStatus, String> {
+    let status = triggers.remove_trigger(&exe_name)?;
+    let _ = app.emit("auto-trigger-status", &status);
+    Ok(status)
+}
+
+#[tauri::command]
+async fn pick_exe_file() -> Result<Option<PickedExecutable>, String> {
+    tauri::async_runtime::spawn_blocking(auto_trigger::pick_exe_file)
+        .await
+        .map_err(|e| format!("Falha ao abrir o seletor de executáveis: {e}"))?
 }
 
 #[tauri::command]
@@ -417,14 +490,19 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
             "open" => show_main_window(app),
             "toggle_focus" => {
                 if let Some(focus_state) = app.try_state::<Arc<Mutex<FocusModeManager>>>() {
-                    let status = {
+                    let (deactivated, status) = {
                         let mut manager = focus_state.lock().unwrap_or_else(|e| e.into_inner());
                         if manager.is_active() {
-                            Some(manager.deactivate().status)
+                            (true, Some(manager.deactivate().status))
                         } else {
-                            manager.activate().ok().map(|r| r.status)
+                            (false, manager.activate().ok().map(|r| r.status))
                         }
                     };
+                    if deactivated {
+                        if let Some(trig) = app.try_state::<Arc<AutoTriggerController>>() {
+                            let _ = app.emit("auto-trigger-status", trig.clear_active_trigger());
+                        }
+                    }
                     if let Some(st) = status {
                         let _ = app.emit("focus-status-changed", st);
                     }
@@ -463,14 +541,22 @@ pub fn run() {
         .manage(system_monitor.clone())
         .setup(move |app| {
             let config_dir = app.path().app_data_dir().ok();
-            let focus_manager = Arc::new(Mutex::new(FocusModeManager::new(config_dir)));
-            app.manage(focus_manager);
+            let focus_manager = Arc::new(Mutex::new(FocusModeManager::new(config_dir.clone())));
+            let trigger_controller = Arc::new(AutoTriggerController::new(config_dir));
+
+            app.manage(focus_manager.clone());
+            app.manage(trigger_controller.clone());
 
             setup_system_tray(app)?;
             start_polling_loop(
                 app.handle().clone(),
                 polling_controller.clone(),
                 system_monitor.clone(),
+            );
+            start_auto_trigger_watcher(
+                app.handle().clone(),
+                trigger_controller,
+                focus_manager,
             );
             Ok(())
         })
@@ -500,6 +586,12 @@ pub fn run() {
             create_restore_point,
             list_safe_appx_packages,
             remove_safe_appx_packages,
+            get_auto_trigger_status,
+            set_auto_trigger_enabled,
+            add_auto_trigger,
+            set_auto_trigger_item_enabled,
+            remove_auto_trigger,
+            pick_exe_file,
             hide_to_tray,
             quit_app,
         ])

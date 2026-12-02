@@ -14,6 +14,7 @@ import {
 import { Sparkline } from "./Sparkline";
 import type {
   AppEnvironmentInfo,
+  AutoTriggerStatus,
   FocusModeStatus,
   NavTab,
   PollingStatusPayload,
@@ -28,6 +29,7 @@ interface DashboardViewProps {
   polling: PollingStatusPayload;
   envInfo: AppEnvironmentInfo;
   focusStatus: FocusModeStatus | null;
+  triggerStatus: AutoTriggerStatus | null;
   onRamTrimmed: (result: RamTrimResult) => void;
   onNavigate: (tab: NavTab) => void;
 }
@@ -42,6 +44,7 @@ export function DashboardView({
   polling,
   envInfo,
   focusStatus,
+  triggerStatus,
   onRamTrimmed,
   onNavigate,
 }: DashboardViewProps) {
@@ -315,11 +318,15 @@ export function DashboardView({
             </p>
           </div>
           <div>
-            <p className="text-[11px] text-zinc-500">Focus Mode</p>
-            <p className="text-[12.5px] font-medium text-zinc-200 mt-0.5">
-              {focusStatus?.active
-                ? `${focusStatus.suspendedApps.length} app(s) suspensas`
-                : "Inativo"}
+            <p className="text-[11px] text-zinc-500">Auto-Trigger</p>
+            <p className="text-[12.5px] font-medium text-zinc-200 mt-0.5 truncate">
+              {triggerStatus?.activeTrigger
+                ? `Auto: ${triggerStatus.activeTrigger}`
+                : triggerStatus?.watching
+                ? `A vigiar (${
+                    triggerStatus.triggers.filter((t) => t.enabled).length
+                  } .exe)`
+                : "Standby (0% CPU)"}
             </p>
           </div>
         </div>
