@@ -1369,8 +1369,9 @@ pub fn run() {
             let prefs = profile_manager.preferences();
             let active_profile = profile_manager.active_profile().cloned();
 
-            let launched_minimized =
-                std::env::args().any(|a| a == "--minimized") || prefs.start_minimized;
+            // Only start minimized when launched with `--minimized` (Windows boot autostart).
+            // Manual launches and post-update relaunches always open and focus the main window.
+            let launched_minimized = std::env::args().any(|a| a == "--minimized");
 
             let polling_controller = Arc::new(PollingController::new(
                 !launched_minimized,
@@ -1398,9 +1399,13 @@ pub fn run() {
             app.manage(boost_manager.clone());
             app.manage(trigger_controller.clone());
 
-            if launched_minimized {
-                if let Some(window) = app.get_webview_window("main") {
+            if let Some(window) = app.get_webview_window("main") {
+                if launched_minimized {
                     let _ = window.hide();
+                } else {
+                    let _ = window.unminimize();
+                    let _ = window.show();
+                    let _ = window.set_focus();
                 }
             }
 

@@ -385,8 +385,9 @@ export function ProfilesView({
                     Start Minimized to System Tray
                   </div>
                   <p className="text-[12px] text-zinc-400 mt-0.5">
-                    Launches silently in the tray with telemetry paused (~0%
-                    CPU).
+                    When launched on Windows startup, starts silently in the
+                    tray (~0% CPU). Manual opens &amp; updates always open the
+                    window.
                   </p>
                 </div>
                 <button
