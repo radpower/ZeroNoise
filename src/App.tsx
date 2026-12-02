@@ -55,6 +55,9 @@ const BROWSER_PREVIEW_GAMES: GameEntry[] = [
     favorite: true,
     launchCount: 42,
     lastPlayedAt: null,
+    totalPlaytimeSecs: 152400,
+    lastSessionSecs: 5400,
+    peakGpuTemp: 64,
   },
   {
     id: "riot-valorant",
@@ -68,6 +71,9 @@ const BROWSER_PREVIEW_GAMES: GameEntry[] = [
     favorite: true,
     launchCount: 31,
     lastPlayedAt: null,
+    totalPlaytimeSecs: 88200,
+    lastSessionSecs: 3600,
+    peakGpuTemp: 59,
   },
   {
     id: "steam-1091500",
@@ -81,6 +87,9 @@ const BROWSER_PREVIEW_GAMES: GameEntry[] = [
     favorite: false,
     launchCount: 18,
     lastPlayedAt: null,
+    totalPlaytimeSecs: 46800,
+    lastSessionSecs: 7200,
+    peakGpuTemp: 71,
   },
   {
     id: "steam-1172470",
@@ -94,6 +103,9 @@ const BROWSER_PREVIEW_GAMES: GameEntry[] = [
     favorite: false,
     launchCount: 27,
     lastPlayedAt: null,
+    totalPlaytimeSecs: 61200,
+    lastSessionSecs: 4200,
+    peakGpuTemp: 66,
   },
 ];
 
@@ -216,7 +228,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "0.7.2",
+    version: "0.8.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -352,6 +364,22 @@ export default function App() {
               pollingIntervalMs: 1500,
               startWithWindows: true,
               startMinimized: true,
+              overlay: {
+                showCpu: true,
+                showRam: true,
+                showGpu: true,
+                showClock: false,
+                compactMode: false,
+                opacity: 95,
+                position: "top-center",
+              },
+              guard: {
+                autoRamTrimEnabled: false,
+                autoRamTrimMinFreeGb: 2.0,
+                gpuTempAlertEnabled: true,
+                gpuTempThresholdC: 83,
+              },
+              gamingAudioDeviceId: null,
             },
             profiles: [
               {
@@ -923,6 +951,8 @@ export default function App() {
           {activeTab === "tools" && (
             <ToolsView
               isElevated={envInfo.isElevated}
+              preferences={profilesState?.preferences}
+              onProfilesStateChange={setProfilesState}
               previewMode={isBrowserPreview}
               onNotify={showToast}
             />

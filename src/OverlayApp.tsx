@@ -2,6 +2,8 @@ import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
+  AlertTriangle,
+  Clock,
   Cpu,
   ExternalLink,
   Flame,
@@ -9,13 +11,18 @@ import {
   Loader2,
   MemoryStick,
   Sparkles,
+  Volume2,
   X,
 } from "lucide-react";
 import { ZeroNoiseLogo } from "./components/ZeroNoiseLogo";
 import type {
+  AudioDeviceInfo,
   FocusModeStatus,
   FocusToggleResult,
+  GuardSettings,
   MetricsDelta,
+  OverlaySettings,
+  ProfilesStateSnapshot,
   RamTrimResult,
   SystemSnapshot,
 } from "./types/system";
@@ -23,15 +30,45 @@ import type {
 const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+const DEFAULT_OVERLAY: OverlaySettings = {
+  showCpu: true,
+  showRam: true,
+  showGpu: true,
+  showClock: false,
+  compactMode: false,
+  opacity: 95,
+  position: "top-center",
+};
+
+const DEFAULT_GUARD: GuardSettings = {
+  autoRamTrimEnabled: false,
+  autoRamTrimMinFreeGb: 2.0,
+  gpuTempAlertEnabled: true,
+  gpuTempThresholdC: 83,
+};
+
 export function OverlayApp() {
   const [metrics, setMetrics] = useState<SystemSnapshot | null>(null);
   const [focus, setFocus] = useState<FocusModeStatus | null>(null);
+  const [overlayCfg, setOverlayCfg] = useState<OverlaySettings>(DEFAULT_OVERLAY);
+  const [guardCfg, setGuardCfg] = useState<GuardSettings>(DEFAULT_GUARD);
+  const [clockText, setClockText] = useState("");
   const [togglingFocus, setTogglingFocus] = useState(false);
   const [trimming, setTrimming] = useState(false);
+  const [switchingAudio, setSwitchingAudio] = useState(false);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
 
   useEffect(() => {
     document.documentElement.classList.add("overlay-mode");
+
+    const updateClock = () => {
+      const d = new Date();
+      setClockText(
+        d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+      );
+    };
+    updateClock();
+    const clockTimer = window.setInterval(updateClock, 15000);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && isTauriRuntime()) {
@@ -64,7 +101,10 @@ export function OverlayApp() {
         ecoPidCount: 0,
         suspendedApps: [],
       });
-      return () => window.removeEventListener("keydown", onKeyDown);
+      return () => {
+        window.clearInterval(clockTimer);
+        window.removeEventListener("keydown", onKeyDown);
+      };
     }
 
     let mounted = true;
@@ -72,13 +112,16 @@ export function OverlayApp() {
 
     const init = async () => {
       try {
-        const [snap, focusStat] = await Promise.all([
+        const [snap, focusStat, profs] = await Promise.all([
           invoke<SystemSnapshot>("get_system_snapshot"),
           invoke<FocusModeStatus>("get_focus_status"),
+          invoke<ProfilesStateSnapshot>("get_profiles_state"),
         ]);
         if (mounted) {
           setMetrics(snap);
           setFocus(focusStat);
+          if (profs?.preferences?.overlay) setOverlayCfg(profs.preferences.overlay);
+          if (profs?.preferences?.guard) setGuardCfg(profs.preferences.guard);
         }
       } catch {
         // ignore
@@ -106,13 +149,27 @@ export function OverlayApp() {
         }
       );
 
-      unlisteners.push(u1, u2);
+      const u3 = await listen<ProfilesStateSnapshot>(
+        "profiles-changed",
+        (event) => {
+          if (!mounted) return;
+          if (event.payload?.preferences?.overlay) {
+            setOverlayCfg(event.payload.preferences.overlay);
+          }
+          if (event.payload?.preferences?.guard) {
+            setGuardCfg(event.payload.preferences.guard);
+          }
+        }
+      );
+
+      unlisteners.push(u1, u2, u3);
     };
 
     init();
 
     return () => {
       mounted = false;
+      window.clearInterval(clockTimer);
       window.removeEventListener("keydown", onKeyDown);
       unlisteners.forEach((fn) => fn());
     };
@@ -148,6 +205,27 @@ export function OverlayApp() {
     }
   };
 
+  const handleCycleAudio = async () => {
+    if (!isTauriRuntime() || switchingAudio) return;
+    setSwitchingAudio(true);
+    try {
+      const devices = await invoke<AudioDeviceInfo[]>("list_audio_devices");
+      if (devices.length < 2) {
+        showFlash("1 audio device");
+        return;
+      }
+      const curIdx = devices.findIndex((d) => d.isDefault);
+      const nextDev = devices[(curIdx + 1) % devices.length];
+      await invoke("set_default_audio_device", { deviceId: nextDev.id });
+      const shortName = nextDev.name.split("(")[0].trim().slice(0, 14);
+      showFlash(shortName || "Audio switched");
+    } catch {
+      showFlash("Audio err");
+    } finally {
+      setSwitchingAudio(false);
+    }
+  };
+
   const handleOpenMain = async () => {
     if (!isTauriRuntime()) return;
     await invoke("open_main_window");
@@ -159,13 +237,21 @@ export function OverlayApp() {
   };
 
   const gpu = metrics?.gpu ?? null;
+  const gpuHot =
+    guardCfg.gpuTempAlertEnabled &&
+    gpu?.tempCelsius !== null &&
+    gpu?.tempCelsius !== undefined &&
+    gpu.tempCelsius >= guardCfg.gpuTempThresholdC;
+  const alpha = Math.min(Math.max(overlayCfg.opacity, 60), 100) / 100;
 
   return (
     <div className="h-screen w-screen bg-transparent select-none overflow-hidden">
-      {/* Flush rounded pill — nothing renders outside this border */}
       <div
         data-tauri-drag-region
-        className="w-full h-full rounded-[18px] bg-[#0B0B0F]/95 border border-white/[0.15] px-3.5 flex items-center justify-between gap-2.5"
+        style={{ backgroundColor: `rgba(11, 11, 15, ${alpha})` }}
+        className={`w-full h-full rounded-[16px] border px-3 flex items-center justify-between gap-2 ${
+          gpuHot ? "border-rose-500/60" : "border-white/[0.15]"
+        }`}
       >
         {/* Brand Drag Anchor */}
         <div
@@ -173,69 +259,85 @@ export function OverlayApp() {
           className="flex items-center gap-2 shrink-0 cursor-grab active:cursor-grabbing"
           title="Drag Mini Game Bar (Ctrl+Alt+G to toggle)"
         >
-          <ZeroNoiseLogo size={22} />
-          <div data-tauri-drag-region className="leading-none">
-            <span
-              data-tauri-drag-region
-              className="text-[12px] font-bold tracking-tight text-zinc-100 block"
-              style={{ fontFamily: "var(--font-display)" }}
-            >
-              ZeroNoise
-            </span>
-            <span
-              data-tauri-drag-region
-              className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-wider"
-            >
-              {flashMsg ?? "Game Bar"}
-            </span>
-          </div>
-        </div>
-
-        {/* Live Telemetry Pill Strip */}
-        <div
-          data-tauri-drag-region
-          className="flex items-center gap-2.5 px-2.5 py-1 rounded-xl bg-white/[0.035] border border-white/[0.07] font-mono text-[11px] tabular-nums"
-        >
-          <div className="flex items-center gap-1 text-zinc-200" title="CPU Usage">
-            <Cpu className="w-3 h-3 text-emerald-400" />
-            <span>{metrics ? `${metrics.cpuPercent.toFixed(0)}%` : "—"}</span>
-          </div>
-
-          <div className="w-px h-3 bg-white/[0.09]" />
-
-          <div className="flex items-center gap-1 text-zinc-200" title="RAM Used">
-            <MemoryStick className="w-3 h-3 text-cyan-400" />
-            <span>{metrics ? `${metrics.ramUsedGb.toFixed(1)}G` : "—"}</span>
-          </div>
-
-          {gpu && (gpu.usagePercent !== null || gpu.tempCelsius !== null) && (
-            <>
-              <div className="w-px h-3 bg-white/[0.09]" />
-              <div
-                className="flex items-center gap-1 text-zinc-200"
-                title={gpu.name}
+          <ZeroNoiseLogo size={overlayCfg.compactMode ? 18 : 22} />
+          {!overlayCfg.compactMode && (
+            <div data-tauri-drag-region className="leading-none">
+              <span
+                data-tauri-drag-region
+                className="text-[12px] font-bold tracking-tight text-zinc-100 block"
+                style={{ fontFamily: "var(--font-display)" }}
               >
-                <Flame className="w-3 h-3 text-amber-400" />
-                <span>
-                  {gpu.usagePercent !== null ? `${gpu.usagePercent}%` : ""}
-                  {gpu.usagePercent !== null && gpu.tempCelsius !== null
-                    ? " · "
-                    : ""}
-                  {gpu.tempCelsius !== null ? `${gpu.tempCelsius}°C` : ""}
-                </span>
-              </div>
-            </>
+                ZeroNoise
+              </span>
+              <span
+                data-tauri-drag-region
+                className="text-[8.5px] font-mono text-zinc-500 uppercase tracking-wider"
+              >
+                {flashMsg ?? (gpuHot ? "GPU HOT!" : "Game Bar")}
+              </span>
+            </div>
           )}
         </div>
 
-        {/* Quick 1-Click Gaming Controls */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* Live Telemetry Strip */}
+        <div
+          data-tauri-drag-region
+          className="flex items-center gap-2 px-2.5 py-1 rounded-xl bg-white/[0.035] border border-white/[0.07] font-mono text-[11px] tabular-nums"
+        >
+          {overlayCfg.showCpu && (
+            <div className="flex items-center gap-1 text-zinc-200" title="CPU">
+              <Cpu className="w-3 h-3 text-emerald-400" />
+              <span>{metrics ? `${metrics.cpuPercent.toFixed(0)}%` : "—"}</span>
+            </div>
+          )}
+
+          {overlayCfg.showRam && (
+            <div className="flex items-center gap-1 text-zinc-200" title="RAM">
+              <MemoryStick className="w-3 h-3 text-cyan-400" />
+              <span>{metrics ? `${metrics.ramUsedGb.toFixed(1)}G` : "—"}</span>
+            </div>
+          )}
+
+          {overlayCfg.showGpu &&
+            gpu &&
+            (gpu.usagePercent !== null || gpu.tempCelsius !== null) && (
+              <div
+                className={`flex items-center gap-1 ${
+                  gpuHot ? "text-rose-300 font-semibold" : "text-zinc-200"
+                }`}
+                title={gpu.name}
+              >
+                {gpuHot ? (
+                  <AlertTriangle className="w-3 h-3 text-rose-400 animate-pulse" />
+                ) : (
+                  <Flame className="w-3 h-3 text-amber-400" />
+                )}
+                <span>
+                  {gpu.usagePercent !== null ? `${gpu.usagePercent}%` : ""}
+                  {gpu.usagePercent !== null && gpu.tempCelsius !== null
+                    ? "·"
+                    : ""}
+                  {gpu.tempCelsius !== null ? `${gpu.tempCelsius}°` : ""}
+                </span>
+              </div>
+            )}
+
+          {overlayCfg.showClock && (
+            <div className="flex items-center gap-1 text-zinc-400" title="Time">
+              <Clock className="w-3 h-3 text-zinc-500" />
+              <span>{clockText}</span>
+            </div>
+          )}
+        </div>
+
+        {/* Quick Controls */}
+        <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
             onClick={handleToggleFocus}
             disabled={togglingFocus}
-            title="Toggle Game / Focus Mode (Ctrl+Alt+F)"
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer disabled:opacity-60 ${
+            title="Toggle Focus Mode (Ctrl+Alt+F)"
+            className={`inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer disabled:opacity-60 ${
               focus?.active
                 ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300"
                 : "bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.09] text-zinc-200"
@@ -246,28 +348,44 @@ export function OverlayApp() {
             ) : (
               <Gamepad2 className="w-3 h-3" />
             )}
-            <span>{focus?.active ? "Focus ON" : "Focus"}</span>
+            {!overlayCfg.compactMode && (
+              <span>{focus?.active ? "ON" : "Focus"}</span>
+            )}
           </button>
 
-          <button
-            type="button"
-            onClick={handleTrimRam}
-            disabled={trimming}
-            title="Trim Standby RAM"
-            className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-300 border border-cyan-500/25 transition-all cursor-pointer disabled:opacity-60"
-          >
-            {trimming ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
-            ) : (
-              <Sparkles className="w-3 h-3" />
-            )}
-            <span>RAM</span>
-          </button>
+          {!overlayCfg.compactMode && (
+            <>
+              <button
+                type="button"
+                onClick={handleTrimRam}
+                disabled={trimming}
+                title="Trim Standby RAM"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] font-medium bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-300 border border-cyan-500/25 transition-all cursor-pointer disabled:opacity-60"
+              >
+                {trimming ? (
+                  <Loader2 className="w-3 h-3 animate-spin" />
+                ) : (
+                  <Sparkles className="w-3 h-3" />
+                )}
+                <span>RAM</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCycleAudio}
+                disabled={switchingAudio}
+                title="Switch Audio Output (Headset / Speakers)"
+                className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] text-zinc-300 border border-white/[0.07] transition-colors cursor-pointer disabled:opacity-60"
+              >
+                <Volume2 className="w-3 h-3" />
+              </button>
+            </>
+          )}
 
           <button
             type="button"
             onClick={handleOpenMain}
-            title="Open Full ZeroNoise Window"
+            title="Open Full Window"
             className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.1] text-zinc-400 hover:text-zinc-100 border border-white/[0.07] transition-colors cursor-pointer"
           >
             <ExternalLink className="w-3 h-3" />
@@ -276,7 +394,7 @@ export function OverlayApp() {
           <button
             type="button"
             onClick={handleClose}
-            title="Hide Mini Game Bar (Esc / Ctrl+Alt+G)"
+            title="Hide Game Bar (Esc / Ctrl+Alt+G)"
             className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 border border-white/[0.07] transition-colors cursor-pointer"
           >
             <X className="w-3 h-3" />

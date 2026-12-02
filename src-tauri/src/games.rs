@@ -29,6 +29,12 @@ pub struct GameEntry {
     pub favorite: bool,
     pub launch_count: u32,
     pub last_played_at: Option<String>,
+    #[serde(default)]
+    pub total_playtime_secs: u64,
+    #[serde(default)]
+    pub last_session_secs: u64,
+    #[serde(default)]
+    pub peak_gpu_temp: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -216,6 +222,9 @@ impl GameLibraryManager {
             favorite: false,
             launch_count: 0,
             last_played_at: None,
+            total_playtime_secs: 0,
+            last_session_secs: 0,
+            peak_gpu_temp: None,
         });
 
         self.persist();
@@ -268,6 +277,34 @@ impl GameLibraryManager {
         let cloned = game.clone();
         self.persist();
         Some(cloned)
+    }
+
+    pub fn record_session_end(
+        &mut self,
+        exe_name: &str,
+        duration_secs: u64,
+        peak_gpu_temp: Option<u32>,
+    ) {
+        if duration_secs < 15 {
+            return;
+        }
+        let norm = normalize_process_name(exe_name);
+        if norm.is_empty() {
+            return;
+        }
+        if let Some(game) = self
+            .games
+            .iter_mut()
+            .find(|g| normalize_process_name(&g.process_name) == norm)
+        {
+            game.total_playtime_secs = game.total_playtime_secs.saturating_add(duration_secs);
+            game.last_session_secs = duration_secs;
+            game.last_played_at = Some(now_epoch_string());
+            if let Some(t) = peak_gpu_temp {
+                game.peak_gpu_temp = Some(game.peak_gpu_temp.map(|prev| prev.max(t)).unwrap_or(t));
+            }
+            self.persist();
+        }
     }
 
     pub fn scan_and_merge(&mut self) -> ScanGamesResult {
@@ -330,7 +367,7 @@ mod win_games {
     use super::*;
     use std::os::windows::process::CommandExt;
     use std::process::Command;
-    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
     use winreg::RegKey;
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -528,6 +565,9 @@ mod win_games {
                     favorite: false,
                     launch_count: 0,
                     last_played_at: None,
+                    total_playtime_secs: 0,
+                    last_session_secs: 0,
+                    peak_gpu_temp: None,
                 });
             }
         }
@@ -609,6 +649,9 @@ mod win_games {
                 favorite: false,
                 launch_count: 0,
                 last_played_at: None,
+                total_playtime_secs: 0,
+                last_session_secs: 0,
+                peak_gpu_temp: None,
             });
         }
 
@@ -654,6 +697,9 @@ mod win_games {
                 favorite: false,
                 launch_count: 0,
                 last_played_at: None,
+                total_playtime_secs: 0,
+                last_session_secs: 0,
+                peak_gpu_temp: None,
             });
         }
 
@@ -678,9 +724,247 @@ mod win_games {
                 favorite: false,
                 launch_count: 0,
                 last_played_at: None,
+                total_playtime_secs: 0,
+                last_session_secs: 0,
+                peak_gpu_temp: None,
             });
         }
 
+        games
+    }
+
+    fn make_detected_game(
+        id: String,
+        name: String,
+        source: &str,
+        launch_target: String,
+        raw_exe: String,
+    ) -> GameEntry {
+        let famous = lookup_by_name_or_exe(&name, &raw_exe);
+        GameEntry {
+            id,
+            name,
+            source: source.to_string(),
+            launch_target,
+            process_name: if !raw_exe.is_empty() {
+                raw_exe
+            } else {
+                famous.map(|f| f.exe_name.to_string()).unwrap_or_default()
+            },
+            profile_id: famous.map(|f| f.recommended_profile.to_string()),
+            cover_url: famous.and_then(|f| f.cover_url()),
+            favorite: false,
+            launch_count: 0,
+            last_played_at: None,
+            total_playtime_secs: 0,
+            last_session_secs: 0,
+            peak_gpu_temp: None,
+        }
+    }
+
+    fn scan_ubisoft_games() -> Vec<GameEntry> {
+        let mut games = Vec::new();
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let Ok(installs) = hklm.open_subkey(r"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs")
+        else {
+            return games;
+        };
+
+        for id_res in installs.enum_keys() {
+            let Ok(ubi_id) = id_res else { continue };
+            let Ok(sub) = installs.open_subkey(&ubi_id) else {
+                continue;
+            };
+            let Ok(install_dir) = sub.get_value::<String, _>("InstallDir") else {
+                continue;
+            };
+            let dir_path = PathBuf::from(&install_dir);
+            if !dir_path.exists() {
+                continue;
+            }
+            let name = dir_path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("Ubisoft Game")
+                .to_string();
+            let exe = guess_main_exe(&dir_path);
+            games.push(make_detected_game(
+                format!("ubisoft-{ubi_id}"),
+                name,
+                "ubisoft",
+                format!("uplay://launch/{ubi_id}/0"),
+                exe,
+            ));
+        }
+        games
+    }
+
+    fn scan_gog_games() -> Vec<GameEntry> {
+        let mut games = Vec::new();
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let Ok(root) = hklm.open_subkey(r"SOFTWARE\WOW6432Node\GOG.com\Games") else {
+            return games;
+        };
+
+        for id_res in root.enum_keys() {
+            let Ok(gog_id) = id_res else { continue };
+            let Ok(sub) = root.open_subkey(&gog_id) else {
+                continue;
+            };
+            let Ok(name) = sub.get_value::<String, _>("gameName") else {
+                continue;
+            };
+            let exe_full = sub.get_value::<String, _>("exe").unwrap_or_default();
+            if exe_full.is_empty() || !Path::new(&exe_full).exists() {
+                continue;
+            }
+            let exe_name = Path::new(&exe_full)
+                .file_name()
+                .and_then(|n| n.to_str())
+                .map(normalize_process_name)
+                .unwrap_or_default();
+            games.push(make_detected_game(
+                format!("gog-{gog_id}"),
+                name,
+                "gog",
+                exe_full,
+                exe_name,
+            ));
+        }
+        games
+    }
+
+    fn scan_battlenet_and_ea_games() -> Vec<GameEntry> {
+        let mut games = Vec::new();
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let roots = [
+            r"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall",
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",
+        ];
+
+        for root_path in roots {
+            let Ok(uninstall) = hklm.open_subkey(root_path) else {
+                continue;
+            };
+            for key_res in uninstall.enum_keys() {
+                let Ok(sub_name) = key_res else { continue };
+                let Ok(sub) = uninstall.open_subkey(&sub_name) else {
+                    continue;
+                };
+                let publisher = sub
+                    .get_value::<String, _>("Publisher")
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+                let display_name = sub.get_value::<String, _>("DisplayName").unwrap_or_default();
+                let install_loc = sub
+                    .get_value::<String, _>("InstallLocation")
+                    .unwrap_or_default();
+
+                if display_name.is_empty() || install_loc.is_empty() {
+                    continue;
+                }
+                let lower_dn = display_name.to_ascii_lowercase();
+                if lower_dn.contains("battle.net")
+                    || lower_dn.contains("ea app")
+                    || lower_dn.contains("origin")
+                    || lower_dn.contains("anticheat")
+                {
+                    continue;
+                }
+
+                let source = if publisher.contains("blizzard") {
+                    "battlenet"
+                } else if publisher.contains("electronic arts") {
+                    "ea"
+                } else {
+                    continue;
+                };
+
+                let dir = PathBuf::from(&install_loc);
+                if !dir.exists() {
+                    continue;
+                }
+                let exe = guess_main_exe(&dir);
+                let launch_exe = if !exe.is_empty() {
+                    let candidate = dir.join(&exe);
+                    if candidate.exists() {
+                        candidate.to_string_lossy().to_string()
+                    } else {
+                        install_loc.clone()
+                    }
+                } else {
+                    install_loc.clone()
+                };
+
+                let slug: String = display_name
+                    .to_ascii_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect();
+
+                games.push(make_detected_game(
+                    format!("{source}-{slug}"),
+                    display_name,
+                    source,
+                    launch_exe,
+                    exe,
+                ));
+            }
+        }
+        games
+    }
+
+    fn scan_xbox_gamepass_games() -> Vec<GameEntry> {
+        let mut games = Vec::new();
+        let candidate_roots = [r"C:\XboxGames", r"D:\XboxGames", r"E:\XboxGames"];
+
+        for root in candidate_roots {
+            let Ok(entries) = fs::read_dir(root) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                let Some(folder_name) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if folder_name.starts_with('.') {
+                    continue;
+                }
+                let content_dir = path.join("Content");
+                let scan_dir = if content_dir.exists() {
+                    content_dir
+                } else {
+                    path.clone()
+                };
+                let exe = guess_main_exe(&scan_dir);
+                if exe.is_empty() {
+                    continue;
+                }
+                let launch_path = scan_dir.join(&exe);
+                let launch_target = if launch_path.exists() {
+                    launch_path.to_string_lossy().to_string()
+                } else {
+                    scan_dir.to_string_lossy().to_string()
+                };
+
+                let slug: String = folder_name
+                    .to_ascii_lowercase()
+                    .chars()
+                    .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                    .collect();
+
+                games.push(make_detected_game(
+                    format!("xbox-{slug}"),
+                    folder_name.to_string(),
+                    "xbox",
+                    launch_target,
+                    exe,
+                ));
+            }
+        }
         games
     }
 
@@ -688,6 +972,10 @@ mod win_games {
         let mut all = scan_steam_games();
         all.extend(scan_epic_games());
         all.extend(scan_riot_games());
+        all.extend(scan_xbox_gamepass_games());
+        all.extend(scan_battlenet_and_ea_games());
+        all.extend(scan_ubisoft_games());
+        all.extend(scan_gog_games());
         all
     }
 

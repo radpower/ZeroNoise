@@ -1,6 +1,6 @@
 [package]
 name = "zeronoise"
-version = "0.7.2"
+version = "0.8.0"
 description = "ZeroNoise — Lightweight Windows resource monitor, Game/Focus Mode, and safe reversible debloater"
 authors = ["radpower"]
 license = "MIT"
@@ -26,13 +26,19 @@ sysinfo = "0.33"
 winreg = "0.55"
 libloading = "0.8"
 windows = { version = "0.58", features = [
+  "Win32_Devices_FunctionDiscovery",
   "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
   "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
   "Win32_System_Diagnostics_ToolHelp",
   "Win32_System_ProcessStatus",
   "Win32_System_Threading",
   "Win32_UI_Accessibility",
   "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
 ] }
 

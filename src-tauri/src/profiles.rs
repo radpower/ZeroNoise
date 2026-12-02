@@ -32,10 +32,90 @@ impl Default for UserIdentity {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct OverlaySettings {
+    #[serde(default = "default_true")]
+    pub show_cpu: bool,
+    #[serde(default = "default_true")]
+    pub show_ram: bool,
+    #[serde(default = "default_true")]
+    pub show_gpu: bool,
+    #[serde(default)]
+    pub show_clock: bool,
+    #[serde(default)]
+    pub compact_mode: bool,
+    #[serde(default = "default_opacity")]
+    pub opacity: u8,
+    #[serde(default = "default_overlay_position")]
+    pub position: String, // "top-center" | "top-left" | "top-right" | "bottom-center"
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_opacity() -> u8 {
+    95
+}
+fn default_overlay_position() -> String {
+    "top-center".to_string()
+}
+
+impl Default for OverlaySettings {
+    fn default() -> Self {
+        Self {
+            show_cpu: true,
+            show_ram: true,
+            show_gpu: true,
+            show_clock: false,
+            compact_mode: false,
+            opacity: 95,
+            position: "top-center".to_string(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GuardSettings {
+    #[serde(default)]
+    pub auto_ram_trim_enabled: bool,
+    #[serde(default = "default_min_free_gb")]
+    pub auto_ram_trim_min_free_gb: f64,
+    #[serde(default = "default_true")]
+    pub gpu_temp_alert_enabled: bool,
+    #[serde(default = "default_gpu_temp_c")]
+    pub gpu_temp_threshold_c: u32,
+}
+
+fn default_min_free_gb() -> f64 {
+    2.0
+}
+fn default_gpu_temp_c() -> u32 {
+    83
+}
+
+impl Default for GuardSettings {
+    fn default() -> Self {
+        Self {
+            auto_ram_trim_enabled: false,
+            auto_ram_trim_min_free_gb: 2.0,
+            gpu_temp_alert_enabled: true,
+            gpu_temp_threshold_c: 83,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
     pub polling_interval_ms: u64,
     pub start_with_windows: bool,
     pub start_minimized: bool,
+    #[serde(default)]
+    pub overlay: OverlaySettings,
+    #[serde(default)]
+    pub guard: GuardSettings,
+    #[serde(default)]
+    pub gaming_audio_device_id: Option<String>,
 }
 
 impl Default for AppPreferences {
@@ -44,6 +124,9 @@ impl Default for AppPreferences {
             polling_interval_ms: 1500,
             start_with_windows: false,
             start_minimized: false,
+            overlay: OverlaySettings::default(),
+            guard: GuardSettings::default(),
+            gaming_audio_device_id: None,
         }
     }
 }

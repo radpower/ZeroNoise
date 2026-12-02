@@ -5,7 +5,9 @@
 //! When disabled or when no triggers are active, the watcher thread blocks
 //! completely on a `Condvar` (0 wakeups/sec, ~0% CPU).
 
+use crate::games::GameLibraryManager;
 use crate::gaming_boost::GamingBoostManager;
+use crate::gpu::sample_gpu;
 use crate::process_control::FocusModeManager;
 use crate::safety::normalize_process_name;
 use serde::{Deserialize, Serialize};
@@ -14,7 +16,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
+use tauri::{AppHandle, Emitter, Manager};
 
 const TRIGGER_SCAN_INTERVAL_MS: u64 = 3000;
 const LAUNCH_GRACE_SECS: u64 = 60;
@@ -378,7 +380,11 @@ pub fn start_auto_trigger_watcher(
 ) {
     std::thread::Builder::new()
         .name("zeronoise-trigger-watcher".into())
-        .spawn(move || loop {
+        .spawn(move || {
+            let mut session_started_at: Option<Instant> = None;
+            let mut session_peak_gpu_temp: Option<u32> = None;
+
+            loop {
             let (enabled_exes, all_exes, current_active_trigger) = {
                 let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -428,6 +434,8 @@ pub fn start_auto_trigger_watcher(
                         };
 
                         if let Some(focus_status) = activated_status {
+                            session_started_at = Some(Instant::now());
+                            session_peak_gpu_temp = sample_gpu().and_then(|g| g.temp_celsius);
                             let boost_status = {
                                 let mut bm = boost.lock().unwrap_or_else(|e| e.into_inner());
                                 bm.apply_boost(&all_exes);
@@ -447,6 +455,16 @@ pub fn start_auto_trigger_watcher(
                 }
                 Some(active_exe) => {
                     let is_running_now = running.contains(&active_exe);
+
+                    if is_running_now {
+                        if session_started_at.is_none() {
+                            session_started_at = Some(Instant::now());
+                        }
+                        if let Some(temp) = sample_gpu().and_then(|g| g.temp_celsius) {
+                            session_peak_gpu_temp =
+                                Some(session_peak_gpu_temp.map(|p| p.max(temp)).unwrap_or(temp));
+                        }
+                    }
 
                     let should_restore = {
                         let mut guard =
@@ -471,6 +489,20 @@ pub fn start_auto_trigger_watcher(
 
                     // If the triggered/launched game has exited, automatically restore suspended processes & boosts
                     if should_restore {
+                        if let Some(started) = session_started_at.take() {
+                            let elapsed_secs = started.elapsed().as_secs();
+                            let peak_temp = session_peak_gpu_temp.take();
+                            if let Some(games_state) =
+                                app.try_state::<Arc<Mutex<GameLibraryManager>>>()
+                            {
+                                let mut lib = games_state.lock().unwrap_or_else(|e| e.into_inner());
+                                lib.record_session_end(&active_exe, elapsed_secs, peak_temp);
+                                let _ = app.emit("games-updated", lib.list());
+                            }
+                        } else {
+                            session_peak_gpu_temp = None;
+                        }
+
                         let deactivated_status = {
                             let mut mgr = focus.lock().unwrap_or_else(|e| e.into_inner());
                             if mgr.is_active() {
@@ -510,7 +542,7 @@ pub fn start_auto_trigger_watcher(
                     .wakeup
                     .wait_timeout(guard, Duration::from_millis(TRIGGER_SCAN_INTERVAL_MS));
             }
-        })
+        }})
         .expect("failed to spawn zeronoise-trigger-watcher thread");
 }
 

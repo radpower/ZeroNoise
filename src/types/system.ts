@@ -190,10 +190,30 @@ export interface ToastMessage {
   text: string;
 }
 
+export interface OverlaySettings {
+  showCpu: boolean;
+  showRam: boolean;
+  showGpu: boolean;
+  showClock: boolean;
+  compactMode: boolean;
+  opacity: number;
+  position: "top-center" | "top-left" | "top-right" | "bottom-center" | string;
+}
+
+export interface GuardSettings {
+  autoRamTrimEnabled: boolean;
+  autoRamTrimMinFreeGb: number;
+  gpuTempAlertEnabled: boolean;
+  gpuTempThresholdC: number;
+}
+
 export interface AppPreferences {
   pollingIntervalMs: number;
   startWithWindows: boolean;
   startMinimized: boolean;
+  overlay: OverlaySettings;
+  guard: GuardSettings;
+  gamingAudioDeviceId: string | null;
 }
 
 export interface UserProfile {
@@ -220,7 +240,17 @@ export interface ProfilesStateSnapshot {
 export interface GameEntry {
   id: string;
   name: string;
-  source: "steam" | "epic" | "riot" | "custom" | string;
+  source:
+    | "steam"
+    | "epic"
+    | "riot"
+    | "xbox"
+    | "battlenet"
+    | "ea"
+    | "ubisoft"
+    | "gog"
+    | "custom"
+    | string;
   launchTarget: string;
   processName: string;
   profileId: string | null;
@@ -228,6 +258,9 @@ export interface GameEntry {
   favorite: boolean;
   launchCount: number;
   lastPlayedAt: string | null;
+  totalPlaytimeSecs: number;
+  lastSessionSecs: number;
+  peakGpuTemp: number | null;
 }
 
 export interface FamousGameCatalogItem {
@@ -301,6 +334,49 @@ export interface SpeedtestResult {
   downloadMbps: number;
   uploadMbps: number;
   server: string;
+}
+
+export interface PingMonitorTick {
+  targetName: string;
+  host: string;
+  seq: number;
+  pingMs: number | null;
+  packetLossPercent: number;
+  avgMs: number;
+  minMs: number;
+  maxMs: number;
+  jitterMs: number;
+  active: boolean;
+}
+
+export interface DisplayMonitorInfo {
+  deviceName: string;
+  friendlyName: string;
+  isPrimary: boolean;
+  width: number;
+  height: number;
+  currentHz: number;
+  maxHz: number;
+  availableHz: number[];
+  suboptimalHz: boolean;
+}
+
+export interface AudioDeviceInfo {
+  id: string;
+  name: string;
+  isDefault: boolean;
+}
+
+export interface DiskDriveInfo {
+  mountPoint: string;
+  name: string;
+  fileSystem: string;
+  kind: string;
+  totalGb: number;
+  usedGb: number;
+  freeGb: number;
+  usedPercent: number;
+  lowSpaceWarning: boolean;
 }
 
 export interface CleanCategoryInfo {

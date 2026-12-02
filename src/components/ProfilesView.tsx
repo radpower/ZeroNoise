@@ -16,7 +16,7 @@ import type {
   ProfilesStateSnapshot,
 } from "../types/system";
 
-type SettingsSubTab = "general" | "profiles";
+type SettingsSubTab = "general" | "overlay" | "profiles";
 
 interface ProfilesViewProps {
   profilesState: ProfilesStateSnapshot | null;
@@ -245,6 +245,17 @@ export function ProfilesView({
           </button>
           <button
             type="button"
+            onClick={() => setSubTab("overlay")}
+            className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+              subTab === "overlay"
+                ? "bg-white/[0.09] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Game Bar &amp; Guards
+          </button>
+          <button
+            type="button"
             onClick={() => setSubTab("profiles")}
             className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
               subTab === "profiles"
@@ -448,7 +459,245 @@ export function ProfilesView({
         </div>
       )}
 
-      {/* TAB 2: Boost Profiles */}
+      {/* TAB 2: Mini Game Bar Customization + Auto-RAM & Thermal Guards */}
+      {subTab === "overlay" && prefs && (
+        <div className="space-y-5 animate-view-enter">
+          {/* Mini Game Bar Customization */}
+          <div className="glass-panel rounded-2xl p-5 space-y-4">
+            <div>
+              <h2 className="text-[14.5px] font-semibold text-zinc-100">
+                Mini Game Bar Customization (Ctrl+Alt+G)
+              </h2>
+              <p className="text-[12px] text-zinc-400 mt-0.5">
+                Choose visible metrics, snap position, opacity, and compact pill
+                mode.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+              {(
+                [
+                  { key: "showCpu" as const, label: "Show CPU %" },
+                  { key: "showRam" as const, label: "Show RAM GB" },
+                  { key: "showGpu" as const, label: "Show GPU % & °C" },
+                  { key: "showClock" as const, label: "Show Live Clock" },
+                  { key: "compactMode" as const, label: "Compact Pill Mode" },
+                ] as const
+              ).map((item) => {
+                const active = prefs.overlay[item.key];
+                return (
+                  <button
+                    key={item.key}
+                    type="button"
+                    onClick={() =>
+                      handleUpdatePrefs({
+                        overlay: { ...prefs.overlay, [item.key]: !active },
+                      })
+                    }
+                    className={`px-3.5 py-2.5 rounded-xl border text-[12px] font-medium flex items-center justify-between transition-colors cursor-pointer ${
+                      active
+                        ? "bg-emerald-500/12 border-emerald-500/30 text-emerald-200"
+                        : "bg-white/[0.02] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
+                    }`}
+                  >
+                    <span>{item.label}</span>
+                    <span
+                      className={`w-2 h-2 rounded-full ${
+                        active ? "bg-emerald-400" : "bg-zinc-600"
+                      }`}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-white/[0.06]">
+              <div className="space-y-1.5">
+                <span className="text-[12px] text-zinc-300 font-medium block">
+                  Snap Position
+                </span>
+                <div className="grid grid-cols-2 gap-1.5">
+                  {(
+                    [
+                      { id: "top-center", label: "Top Center" },
+                      { id: "top-left", label: "Top Left" },
+                      { id: "top-right", label: "Top Right" },
+                      { id: "bottom-center", label: "Bottom Center" },
+                    ] as const
+                  ).map((pos) => (
+                    <button
+                      key={pos.id}
+                      type="button"
+                      onClick={() =>
+                        handleUpdatePrefs({
+                          overlay: { ...prefs.overlay, position: pos.id },
+                        })
+                      }
+                      className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer ${
+                        prefs.overlay.position === pos.id
+                          ? "bg-white/[0.1] border-emerald-500/40 text-zinc-100"
+                          : "bg-white/[0.02] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {pos.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="text-zinc-300 font-medium">
+                    Background Opacity
+                  </span>
+                  <span className="font-mono text-zinc-400">
+                    {prefs.overlay.opacity}%
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={65}
+                  max={100}
+                  step={5}
+                  value={prefs.overlay.opacity}
+                  onChange={(e) =>
+                    handleUpdatePrefs({
+                      overlay: {
+                        ...prefs.overlay,
+                        opacity: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="w-full accent-emerald-500 cursor-pointer"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Auto-RAM Guard & GPU Thermal Alert */}
+          <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+              <div>
+                <div className="text-[13.5px] font-medium text-zinc-100">
+                  Auto-RAM Guard (Automatic Standby Trim)
+                </div>
+                <p className="text-[12px] text-zinc-400 mt-0.5">
+                  Automatically trims standby RAM when free memory drops below
+                  your threshold (60s cooldown).
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <select
+                  value={prefs.guard.autoRamTrimMinFreeGb}
+                  onChange={(e) =>
+                    handleUpdatePrefs({
+                      guard: {
+                        ...prefs.guard,
+                        autoRamTrimMinFreeGb: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-zinc-950 border border-white/[0.09] text-[12px] font-mono text-zinc-200 cursor-pointer"
+                >
+                  {[1.5, 2.0, 3.0, 4.0].map((gb) => (
+                    <option key={gb} value={gb}>
+                      &lt; {gb.toFixed(1)} GB
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.guard.autoRamTrimEnabled}
+                  onClick={() =>
+                    handleUpdatePrefs({
+                      guard: {
+                        ...prefs.guard,
+                        autoRamTrimEnabled: !prefs.guard.autoRamTrimEnabled,
+                      },
+                    })
+                  }
+                  className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                    prefs.guard.autoRamTrimEnabled
+                      ? "bg-emerald-500"
+                      : "bg-zinc-800 border border-white/[0.1]"
+                  }`}
+                >
+                  <span
+                    className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-0.75 ${
+                      prefs.guard.autoRamTrimEnabled
+                        ? "translate-x-5"
+                        : "translate-x-0.75"
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+              <div>
+                <div className="text-[13.5px] font-medium text-zinc-100">
+                  GPU Thermal Warning Alert
+                </div>
+                <p className="text-[12px] text-zinc-400 mt-0.5">
+                  Highlights GPU temperature in rose on the Mini Game Bar when
+                  it reaches your limit.
+                </p>
+              </div>
+              <div className="flex items-center gap-3">
+                <select
+                  value={prefs.guard.gpuTempThresholdC}
+                  onChange={(e) =>
+                    handleUpdatePrefs({
+                      guard: {
+                        ...prefs.guard,
+                        gpuTempThresholdC: Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="px-2.5 py-1 rounded-lg bg-zinc-950 border border-white/[0.09] text-[12px] font-mono text-zinc-200 cursor-pointer"
+                >
+                  {[75, 80, 83, 85, 90].map((c) => (
+                    <option key={c} value={c}>
+                      ≥ {c}°C
+                    </option>
+                  ))}
+                </select>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={prefs.guard.gpuTempAlertEnabled}
+                  onClick={() =>
+                    handleUpdatePrefs({
+                      guard: {
+                        ...prefs.guard,
+                        gpuTempAlertEnabled: !prefs.guard.gpuTempAlertEnabled,
+                      },
+                    })
+                  }
+                  className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                    prefs.guard.gpuTempAlertEnabled
+                      ? "bg-emerald-500"
+                      : "bg-zinc-800 border border-white/[0.1]"
+                  }`}
+                >
+                  <span
+                    className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-0.75 ${
+                      prefs.guard.gpuTempAlertEnabled
+                        ? "translate-x-5"
+                        : "translate-x-0.75"
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: Boost Profiles */}
       {subTab === "profiles" && (
         <div className="space-y-4 animate-view-enter">
           <div className="flex items-center justify-end gap-2">

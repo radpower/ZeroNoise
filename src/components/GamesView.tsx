@@ -104,8 +104,8 @@ export function GamesView({
       onNotify(
         "success",
         res.addedCount > 0
-          ? `Detected ${res.addedCount} new Steam / Epic / Riot game(s)!`
-          : `Library synced (${res.totalGames} games total, duplicates cleaned).`
+          ? `Detected ${res.addedCount} new game(s) across installed PC launchers!`
+          : `Library synced (${res.totalGames} games total across Steam, Epic, Riot, Xbox, Battle.net, EA, Ubisoft & GOG).`
       );
     } catch (err) {
       onNotify(
@@ -277,16 +277,22 @@ export function GamesView({
   }, [catalog, catalogQuery]);
 
   const sourceBadge = (source: string) => {
-    if (source === "steam") {
-      return "bg-sky-500/20 text-sky-200 border-sky-400/30";
-    }
-    if (source === "epic") {
-      return "bg-violet-500/20 text-violet-200 border-violet-400/30";
-    }
-    if (source === "riot") {
-      return "bg-rose-500/20 text-rose-200 border-rose-400/30";
-    }
+    if (source === "steam") return "bg-sky-500/20 text-sky-200 border-sky-400/30";
+    if (source === "epic") return "bg-violet-500/20 text-violet-200 border-violet-400/30";
+    if (source === "riot") return "bg-rose-500/20 text-rose-200 border-rose-400/30";
+    if (source === "xbox") return "bg-emerald-500/20 text-emerald-200 border-emerald-400/30";
+    if (source === "battlenet") return "bg-blue-500/20 text-blue-200 border-blue-400/30";
+    if (source === "ea") return "bg-orange-500/20 text-orange-200 border-orange-400/30";
+    if (source === "ubisoft") return "bg-indigo-500/20 text-indigo-200 border-indigo-400/30";
+    if (source === "gog") return "bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/30";
     return "bg-black/60 text-zinc-200 border-white/15";
+  };
+
+  const formatPlaytime = (secs: number) => {
+    if (!secs || secs < 60) return null;
+    const mins = Math.round(secs / 60);
+    if (mins < 60) return `${mins}m played`;
+    return `${(mins / 60).toFixed(1)}h played`;
   };
 
   return (
@@ -538,8 +544,11 @@ export function GamesView({
                     </h3>
                     <p className="text-[11px] font-mono text-zinc-400 mt-0.5 truncate">
                       {game.processName || "Executable not detected"}
+                      {formatPlaytime(game.totalPlaytimeSecs) &&
+                        ` • ${formatPlaytime(game.totalPlaytimeSecs)}`}
                       {game.launchCount > 0 &&
-                        ` • ${game.launchCount} session(s)`}
+                        ` • ${game.launchCount} launch${game.launchCount === 1 ? "" : "es"}`}
+                      {game.peakGpuTemp ? ` • Peak ${game.peakGpuTemp}°C` : ""}
                     </p>
                   </div>
 

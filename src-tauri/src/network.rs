@@ -54,6 +54,114 @@ pub struct SpeedtestResult {
     pub server: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PingMonitorTick {
+    pub target_name: String,
+    pub host: String,
+    pub seq: u32,
+    pub ping_ms: Option<f64>,
+    pub packet_loss_percent: f64,
+    pub avg_ms: f64,
+    pub min_ms: f64,
+    pub max_ms: f64,
+    pub jitter_ms: f64,
+    pub active: bool,
+}
+
+static PING_MONITOR_STOP: AtomicBool = AtomicBool::new(true);
+
+pub fn stop_ping_monitor() {
+    PING_MONITOR_STOP.store(true, Ordering::SeqCst);
+}
+
+pub fn start_ping_monitor(app: AppHandle, target_id: String, duration_secs: u32) {
+    // Stop any previous monitor run first
+    PING_MONITOR_STOP.store(true, Ordering::SeqCst);
+    std::thread::sleep(Duration::from_millis(60));
+    PING_MONITOR_STOP.store(false, Ordering::SeqCst);
+
+    let target = GAME_SERVERS
+        .iter()
+        .find(|s| s.id == target_id)
+        .unwrap_or(&GAME_SERVERS[5]); // default Cloudflare 1.1.1.1
+
+    let target_name = target.name.to_string();
+    let host = target.host.to_string();
+    let port = target.port;
+    let total_ticks = (duration_secs.clamp(10, 120)) * 2; // 2 pings/sec (500ms)
+
+    std::thread::spawn(move || {
+        let addr_opt = (host.as_str(), port).to_socket_addrs().ok().and_then(|mut a| a.next());
+        let mut sent = 0u32;
+        let mut lost = 0u32;
+        let mut samples: Vec<f64> = Vec::new();
+
+        for seq in 1..=total_ticks {
+            if PING_MONITOR_STOP.load(Ordering::SeqCst) {
+                break;
+            }
+            sent += 1;
+            let ping_ms = if let Some(addr) = addr_opt {
+                let start = Instant::now();
+                if TcpStream::connect_timeout(&addr, Duration::from_millis(850)).is_ok() {
+                    let ms = (start.elapsed().as_secs_f64() * 1000.0 * 10.0).round() / 10.0;
+                    samples.push(ms);
+                    Some(ms)
+                } else {
+                    lost += 1;
+                    None
+                }
+            } else {
+                lost += 1;
+                None
+            };
+
+            let loss_pct = ((lost as f64 / sent as f64) * 1000.0).round() / 10.0;
+            let avg_ms = if !samples.is_empty() {
+                (samples.iter().sum::<f64>() / samples.len() as f64 * 10.0).round() / 10.0
+            } else {
+                0.0
+            };
+            let min_ms = samples.iter().copied().fold(f64::INFINITY, f64::min);
+            let max_ms = samples.iter().copied().fold(0.0_f64, f64::max);
+            let jitter_ms = if samples.len() >= 2 {
+                let mut diffs = 0.0;
+                for pair in samples.windows(2) {
+                    diffs += (pair[1] - pair[0]).abs();
+                }
+                ((diffs / (samples.len() - 1) as f64) * 10.0).round() / 10.0
+            } else {
+                0.0
+            };
+
+            let is_last = seq == total_ticks || PING_MONITOR_STOP.load(Ordering::SeqCst);
+            let _ = app.emit(
+                "ping-monitor-tick",
+                PingMonitorTick {
+                    target_name: target_name.clone(),
+                    host: host.clone(),
+                    seq,
+                    ping_ms,
+                    packet_loss_percent: loss_pct,
+                    avg_ms,
+                    min_ms: if min_ms.is_finite() { min_ms } else { 0.0 },
+                    max_ms,
+                    jitter_ms,
+                    active: !is_last,
+                },
+            );
+
+            if is_last {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+
+        PING_MONITOR_STOP.store(true, Ordering::SeqCst);
+    });
+}
+
 struct DnsProvider {
     id: &'static str,
     name: &'static str,
@@ -402,7 +510,7 @@ fn detect_cloudflare_edge_server() -> String {
 /// emitting `speedtest-progress` events every ~120ms for live animated gauge & graph.
 #[cfg(windows)]
 pub fn run_speedtest_live(app: &AppHandle) -> Result<SpeedtestResult, String> {
-    use std::io::{Read, Write};
+    use std::io::Read;
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -574,26 +682,39 @@ pub fn run_speedtest_live(app: &AppHandle) -> Result<SpeedtestResult, String> {
     };
 
     // -----------------------------------------------------------------------
-    // PHASE 3: Multi-Stream Upload (3 parallel POST streams for 4.5 seconds)
+    // PHASE 3: Real-Wire Multi-Stream Upload (HTTP 200 confirmed chunks only!)
+    // Never counts buffered OS pipe writes — measures true server-acknowledged throughput.
     // -----------------------------------------------------------------------
     let ul_bytes = Arc::new(AtomicU64::new(0));
     let ul_stop = Arc::new(AtomicBool::new(false));
-    let ul_duration = Duration::from_millis(4500);
-    let ul_start = Instant::now();
+    let ul_duration = Duration::from_millis(5000);
 
+    // Prepare a real 1 MB payload chunk in temp dir (auto-deleted after upload test)
+    let chunk_size: usize = if download_mbps > 120.0 {
+        1_500_000
+    } else if download_mbps > 30.0 {
+        1_000_000
+    } else {
+        500_000
+    };
+    let temp_chunk_path = std::env::temp_dir().join("zeronoise_ul_chunk.bin");
+    let _ = std::fs::write(&temp_chunk_path, vec![0x5Au8; chunk_size]);
+    let payload_arg = format!("@{}", temp_chunk_path.display());
+
+    let ul_start = Instant::now();
     let mut ul_workers = Vec::new();
-    for _ in 0..3 {
+    for _ in 0..2 {
         let bytes_ref = ul_bytes.clone();
         let stop_ref = ul_stop.clone();
+        let arg_clone = payload_arg.clone();
         ul_workers.push(std::thread::spawn(move || {
-            let chunk = vec![0x5Au8; 65_536];
             while !stop_ref.load(Ordering::Relaxed) {
-                let Ok(mut child) = Command::new("curl.exe")
+                let Ok(out) = Command::new("curl.exe")
                     .args([
                         "-sS",
                         "-L",
                         "--max-time",
-                        "7",
+                        "6",
                         "-X",
                         "POST",
                         "-H",
@@ -601,64 +722,39 @@ pub fn run_speedtest_live(app: &AppHandle) -> Result<SpeedtestResult, String> {
                         "-H",
                         "Expect:",
                         "--data-binary",
-                        "@-",
+                        &arg_clone,
                         "-o",
                         "NUL",
+                        "-w",
+                        "%{http_code}",
                         "https://speed.cloudflare.com/__up",
                     ])
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
                     .creation_flags(CREATE_NO_WINDOW)
-                    .spawn()
+                    .output()
                 else {
                     break;
                 };
 
-                if let Some(mut stdin) = child.stdin.take() {
-                    let mut sent_this_req = 0usize;
-                    while !stop_ref.load(Ordering::Relaxed) && sent_this_req < 8_000_000 {
-                        match stdin.write_all(&chunk) {
-                            Ok(()) => {
-                                sent_this_req += chunk.len();
-                                bytes_ref.fetch_add(chunk.len() as u64, Ordering::Relaxed);
-                            }
-                            Err(_) => break,
-                        }
+                if out.status.success() {
+                    let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                    if code == "200" || code == "204" {
+                        bytes_ref.fetch_add(chunk_size as u64, Ordering::Relaxed);
                     }
-                    drop(stdin);
                 }
-                let _ = child.kill();
-                let _ = child.wait();
             }
         }));
     }
 
     let mut ul_samples: Vec<f64> = Vec::new();
-    let mut prev_ul_bytes = 0u64;
-    let mut prev_ul_time = ul_start;
-
     while ul_start.elapsed() < ul_duration {
-        std::thread::sleep(Duration::from_millis(120));
-        let now = Instant::now();
+        std::thread::sleep(Duration::from_millis(180));
         let total = ul_bytes.load(Ordering::Relaxed);
-        let dt = now.duration_since(prev_ul_time).as_secs_f64().max(0.05);
-        let delta_bytes = total.saturating_sub(prev_ul_bytes);
-        let inst_mbps = (delta_bytes as f64 * 8.0) / (dt * 1_000_000.0);
-        prev_ul_bytes = total;
-        prev_ul_time = now;
+        let elapsed_secs = ul_start.elapsed().as_secs_f64().max(0.2);
+        let cumulative_mbps = (total as f64 * 8.0) / (elapsed_secs * 1_000_000.0);
 
-        if ul_start.elapsed() > Duration::from_millis(550) && inst_mbps > 0.1 {
-            ul_samples.push(inst_mbps);
+        if total > 0 && ul_start.elapsed() > Duration::from_millis(700) {
+            ul_samples.push(cumulative_mbps);
         }
-
-        let elapsed_secs = ul_start.elapsed().as_secs_f64().max(0.1);
-        let smooth_mbps = if !ul_samples.is_empty() {
-            let recent_slice = &ul_samples[ul_samples.len().saturating_sub(5)..];
-            recent_slice.iter().sum::<f64>() / recent_slice.len() as f64
-        } else {
-            (total as f64 * 8.0) / (elapsed_secs * 1_000_000.0)
-        };
 
         let pct = ((ul_start.elapsed().as_secs_f64() / ul_duration.as_secs_f64()) * 100.0)
             .min(100.0) as u32;
@@ -668,11 +764,11 @@ pub fn run_speedtest_live(app: &AppHandle) -> Result<SpeedtestResult, String> {
             SpeedtestProgress {
                 phase: "upload".into(),
                 progress_percent: pct,
-                current_mbps: (smooth_mbps * 10.0).round() / 10.0,
+                current_mbps: (cumulative_mbps * 10.0).round() / 10.0,
                 ping_ms: Some(ping_ms),
                 jitter_ms: Some(jitter_ms),
                 download_mbps: Some(download_mbps),
-                upload_mbps: Some((smooth_mbps * 10.0).round() / 10.0),
+                upload_mbps: Some((cumulative_mbps * 10.0).round() / 10.0),
                 server: server.clone(),
             },
         );
@@ -682,17 +778,18 @@ pub fn run_speedtest_live(app: &AppHandle) -> Result<SpeedtestResult, String> {
     for h in ul_workers {
         let _ = h.join();
     }
+    let _ = std::fs::remove_file(&temp_chunk_path);
 
-    let upload_mbps = if !ul_samples.is_empty() {
-        ul_samples.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-        let skip = ul_samples.len() / 5;
-        let slice = &ul_samples[skip..];
-        let avg = slice.iter().sum::<f64>() / slice.len() as f64;
-        (avg * 10.0).round() / 10.0
+    let total_ul_secs = ul_start.elapsed().as_secs_f64().max(0.5);
+    let final_total_ul = ul_bytes.load(Ordering::Relaxed);
+    let upload_mbps = if final_total_ul > 0 {
+        let exact = (final_total_ul as f64 * 8.0) / (total_ul_secs * 1_000_000.0);
+        (exact * 10.0).round() / 10.0
+    } else if !ul_samples.is_empty() {
+        let last = *ul_samples.last().unwrap_or(&0.0);
+        (last * 10.0).round() / 10.0
     } else {
-        let total = ul_bytes.load(Ordering::Relaxed);
-        let raw = (total as f64 * 8.0) / (ul_duration.as_secs_f64() * 1_000_000.0);
-        (raw * 10.0).round() / 10.0
+        0.0
     };
 
     let _ = app.emit(

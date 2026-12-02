@@ -1,6 +1,8 @@
+mod audio;
 mod auto_trigger;
 mod cleaner;
 mod debloat;
+mod display;
 mod famous_games;
 mod games;
 mod gaming_boost;
@@ -12,12 +14,15 @@ mod process_control;
 mod profiles;
 mod safety;
 mod startup;
+mod storage;
 
+use audio::AudioDeviceInfo;
 use auto_trigger::{
     start_auto_trigger_watcher, AutoTriggerController, AutoTriggerStatus, PickedExecutable,
 };
 use cleaner::{CleanCategoryInfo, CleanExecutionResult};
 use debloat::{AppxPackageInfo, AppxRemovalResult, DebloatTweakStatus, RestorePointResult};
+use display::DisplayMonitorInfo;
 use famous_games::FamousGameCatalogItem;
 use games::{GameEntry, GameLibraryManager, PickedGameExecutable, ScanGamesResult};
 use gaming_boost::{GamingBoostConfig, GamingBoostManager, GamingBoostStatus};
@@ -27,9 +32,10 @@ use network::{DnsBenchmarkItem, GameServerPingItem, SpeedtestResult};
 use process_control::{
     FocusModeManager, FocusModeStatus, FocusToggleResult, RunningProcessGroup, TargetActionMode,
 };
-use profiles::{AppPreferences, ProfileManager, ProfilesStateSnapshot, UserProfile};
+use profiles::{AppPreferences, OverlaySettings, ProfileManager, ProfilesStateSnapshot, UserProfile};
 use serde::Serialize;
 use startup::StartupAppEntry;
+use storage::DiskDriveInfo;
 use std::collections::HashSet;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -244,6 +250,74 @@ fn hide_main_window_to_tray(app: &AppHandle) {
     }
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.hide();
+    }
+}
+
+fn apply_overlay_layout(app: &AppHandle, settings: &OverlaySettings) {
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+
+    let width: f64 = if settings.compact_mode { 390.0 } else { 584.0 };
+    let height: f64 = if settings.compact_mode { 46.0 } else { 54.0 };
+    let _ = overlay.set_size(tauri::LogicalSize::new(width, height));
+
+    if let Ok(Some(monitor)) = overlay
+        .current_monitor()
+        .or_else(|_| overlay.primary_monitor())
+    {
+        let scale = monitor.scale_factor();
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let mon_w = mon_size.width as f64 / scale;
+        let mon_h = mon_size.height as f64 / scale;
+        let base_x = mon_pos.x as f64 / scale;
+        let base_y = mon_pos.y as f64 / scale;
+
+        let (x, y) = match settings.position.as_str() {
+            "top-left" => (base_x + 20.0, base_y + 20.0),
+            "top-right" => (base_x + mon_w - width - 20.0, base_y + 20.0),
+            "bottom-center" => (base_x + (mon_w - width) / 2.0, base_y + mon_h - height - 64.0),
+            _ => (base_x + (mon_w - width) / 2.0, base_y + 20.0), // top-center
+        };
+        let _ = overlay.set_position(tauri::LogicalPosition::new(x, y));
+    }
+}
+
+fn switch_audio_for_focus(app: &AppHandle, enable: bool) {
+    let Some(profiles_state) = app.try_state::<Arc<Mutex<ProfileManager>>>() else {
+        return;
+    };
+    let gaming_audio_id = {
+        let pm = profiles_state.lock().unwrap_or_else(|e| e.into_inner());
+        pm.preferences().gaming_audio_device_id
+    };
+    let Some(target_id) = gaming_audio_id else {
+        return;
+    };
+    let Some(prev_audio_state) = app.try_state::<Arc<Mutex<Option<String>>>>() else {
+        return;
+    };
+
+    if enable {
+        if let Ok(devices) = audio::list_audio_devices() {
+            let current_default = devices.into_iter().find(|d| d.is_default).map(|d| d.id);
+            if current_default.as_deref() != Some(target_id.as_str()) {
+                {
+                    let mut guard = prev_audio_state.lock().unwrap_or_else(|e| e.into_inner());
+                    *guard = current_default;
+                }
+                let _ = audio::set_default_audio_device(&target_id);
+            }
+        }
+    } else {
+        let prev = {
+            let mut guard = prev_audio_state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.take()
+        };
+        if let Some(prev_id) = prev {
+            let _ = audio::set_default_audio_device(&prev_id);
+        }
     }
 }
 
@@ -475,6 +549,13 @@ async fn get_gaming_health_summary(
                 action_tab: "focus".into(),
                 tweak_id: None,
             },
+            GamingHealthCheckItem {
+                id: "monitor_hz".into(),
+                label: "Monitor at Max Hz".into(),
+                passed: !display::list_displays().iter().any(|d| d.suboptimal_hz),
+                action_tab: "tools".into(),
+                tweak_id: None,
+            },
         ];
 
         let passed_count = checks.iter().filter(|c| c.passed).count();
@@ -580,6 +661,8 @@ async fn toggle_focus_mode(
             let trigger_status = triggers_arc.clear_active_trigger();
             let _ = app_clone.emit("auto-trigger-status", trigger_status);
         }
+
+        switch_audio_for_focus(&app_clone, enable);
 
         let _ = app_clone.emit("gaming-boost-status", boost_status);
         let _ = app_clone.emit("focus-status-changed", &result.status);
@@ -824,6 +907,7 @@ fn update_app_preferences(
         (prefs, pm.snapshot())
     };
     polling.set_interval_ms(&app, updated_prefs.polling_interval_ms);
+    apply_overlay_layout(&app, &updated_prefs.overlay);
     let _ = app.emit("profiles-changed", &snapshot);
     Ok(snapshot)
 }
@@ -1054,6 +1138,56 @@ async fn ping_game_servers() -> Result<Vec<GameServerPingItem>, String> {
 }
 
 #[tauri::command]
+fn start_ping_monitor(app: AppHandle, target_id: String, duration_secs: Option<u32>) {
+    network::start_ping_monitor(app, target_id, duration_secs.unwrap_or(30));
+}
+
+#[tauri::command]
+fn stop_ping_monitor() {
+    network::stop_ping_monitor();
+}
+
+#[tauri::command]
+async fn list_displays() -> Result<Vec<DisplayMonitorInfo>, String> {
+    tauri::async_runtime::spawn_blocking(display::list_displays)
+        .await
+        .map_err(|e| format!("Failed to enumerate monitors: {e}"))
+}
+
+#[tauri::command]
+async fn set_display_refresh_rate(
+    device_name: String,
+    target_hz: u32,
+) -> Result<Vec<DisplayMonitorInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        display::set_display_refresh_rate(&device_name, target_hz)
+    })
+    .await
+    .map_err(|e| format!("Failed to change monitor refresh rate: {e}"))?
+}
+
+#[tauri::command]
+async fn list_audio_devices() -> Result<Vec<AudioDeviceInfo>, String> {
+    tauri::async_runtime::spawn_blocking(audio::list_audio_devices)
+        .await
+        .map_err(|e| format!("Failed to enumerate audio outputs: {e}"))?
+}
+
+#[tauri::command]
+async fn set_default_audio_device(device_id: String) -> Result<Vec<AudioDeviceInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || audio::set_default_audio_device(&device_id))
+        .await
+        .map_err(|e| format!("Failed to switch audio output: {e}"))?
+}
+
+#[tauri::command]
+async fn list_storage_drives() -> Result<Vec<DiskDriveInfo>, String> {
+    tauri::async_runtime::spawn_blocking(storage::list_storage_drives)
+        .await
+        .map_err(|e| format!("Failed to read disk drives: {e}"))
+}
+
+#[tauri::command]
 async fn run_speedtest(app: AppHandle) -> Result<SpeedtestResult, String> {
     tauri::async_runtime::spawn_blocking(move || network::run_speedtest_live(&app))
         .await
@@ -1232,7 +1366,12 @@ fn start_polling_loop(
 ) {
     std::thread::Builder::new()
         .name("zeronoise-poller".into())
-        .spawn(move || loop {
+        .spawn(move || {
+            let mut last_auto_ram_trim = std::time::Instant::now()
+                .checked_sub(Duration::from_secs(120))
+                .unwrap_or_else(std::time::Instant::now);
+
+            loop {
             let (tick_count, interval_ms, needs_full_sync) = {
                 let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
 
@@ -1261,6 +1400,27 @@ fn start_polling_loop(
                 mon.poll_delta(tick_count)
             };
 
+            // Optional Auto-RAM Guard (runs only while visible/overlay active, 60s cooldown)
+            if let Some(free_gb) = delta.ram_free_gb {
+                if let Some(profiles_state) = app.try_state::<Arc<Mutex<ProfileManager>>>() {
+                    let guard_cfg = {
+                        let pm = profiles_state.lock().unwrap_or_else(|e| e.into_inner());
+                        pm.preferences().guard
+                    };
+                    if guard_cfg.auto_ram_trim_enabled
+                        && free_gb < guard_cfg.auto_ram_trim_min_free_gb
+                        && last_auto_ram_trim.elapsed() >= Duration::from_secs(60)
+                    {
+                        last_auto_ram_trim = std::time::Instant::now();
+                        if let Ok(trim_res) = monitor::trim_standby_ram() {
+                            if trim_res.freed_mb >= 50.0 {
+                                let _ = app.emit("auto-ram-guard-triggered", &trim_res);
+                            }
+                        }
+                    }
+                }
+            }
+
             if delta.has_changes() || needs_full_sync {
                 let _ = app.emit("metrics-delta", &delta);
             }
@@ -1281,7 +1441,7 @@ fn start_polling_loop(
                     .wakeup
                     .wait_timeout(guard, Duration::from_millis(sleep_ms));
             }
-        })
+        }})
         .expect("failed to spawn zeronoise-poller thread");
 }
 
@@ -1398,6 +1558,7 @@ pub fn run() {
             app.manage(focus_manager.clone());
             app.manage(boost_manager.clone());
             app.manage(trigger_controller.clone());
+            app.manage(Arc::new(Mutex::new(None::<String>)));
 
             if let Some(window) = app.get_webview_window("main") {
                 if launched_minimized {
@@ -1413,6 +1574,7 @@ pub fn run() {
                 let _ = overlay.set_shadow(false);
                 let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
             }
+            apply_overlay_layout(app.handle(), &prefs.overlay);
 
             setup_system_tray(app)?;
             start_polling_loop(
@@ -1482,9 +1644,16 @@ pub fn run() {
             set_startup_app_enabled,
             benchmark_dns_servers,
             ping_game_servers,
+            start_ping_monitor,
+            stop_ping_monitor,
             apply_dns_provider,
             flush_dns_cache,
             run_speedtest,
+            list_displays,
+            set_display_refresh_rate,
+            list_audio_devices,
+            set_default_audio_device,
+            list_storage_drives,
             scan_cleanable_junk,
             run_safe_cleanup,
             get_debloat_tweaks,
