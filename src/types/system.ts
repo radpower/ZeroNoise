@@ -12,3 +12,73 @@ export interface AppEnvironmentInfo {
   pollingActive: boolean;
   pollingIntervalMs: number;
 }
+
+export interface SystemSnapshot {
+  cpuPercent: number;
+  ramUsedGb: number;
+  ramFreeGb: number;
+  ramTotalGb: number;
+  ramPercent: number;
+  processCount: number;
+  cpuCores: number;
+}
+
+export interface MetricsDelta {
+  tickCount: number;
+  cpuPercent?: number;
+  ramUsedGb?: number;
+  ramFreeGb?: number;
+  ramTotalGb?: number;
+  ramPercent?: number;
+  processCount?: number;
+  cpuCores?: number;
+}
+
+export interface RamTrimResult {
+  freedMb: number;
+  trimmedProcesses: number;
+  skippedProcesses: number;
+  ramUsedGbAfter: number;
+  ramFreeGbAfter: number;
+  ramPercentAfter: number;
+}
+
+export interface FocusTarget {
+  exeName: string;
+  label: string;
+  category: string;
+  enabled: boolean;
+}
+
+export interface SuspendedProcessSummary {
+  exeName: string;
+  pidCount: number;
+}
+
+export interface FocusModeStatus {
+  active: boolean;
+  targets: FocusTarget[];
+  suspendedPidCount: number;
+  suspendedApps: SuspendedProcessSummary[];
+}
+
+export interface FocusToggleResult {
+  active: boolean;
+  affectedPids: number;
+  affectedApps: number;
+  failedPids: number;
+  skippedProtected: number;
+  message: string;
+  status: FocusModeStatus;
+}
+
+export interface RunningProcessGroup {
+  exeName: string;
+  instanceCount: number;
+  memoryMb: number;
+  isProtected: boolean;
+  protectionReason: string | null;
+  isSuspended: boolean;
+  inTargets: boolean;
+  targetEnabled: boolean;
+}

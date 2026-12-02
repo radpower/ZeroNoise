@@ -1,0 +1,531 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  AlertTriangle,
+  Check,
+  CheckCircle2,
+  Gamepad2,
+  Loader2,
+  Lock,
+  PauseCircle,
+  PlayCircle,
+  Plus,
+  RefreshCw,
+  Search,
+  Trash2,
+} from "lucide-react";
+import type {
+  FocusModeStatus,
+  FocusToggleResult,
+  RunningProcessGroup,
+} from "../types/system";
+
+interface FocusModeViewProps {
+  status: FocusModeStatus | null;
+  onStatusChange: (status: FocusModeStatus) => void;
+}
+
+const isTauriRuntime = () =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+export function FocusModeView({ status, onStatusChange }: FocusModeViewProps) {
+  const [subTab, setSubTab] = useState<"targets" | "running">("targets");
+  const [toggling, setToggling] = useState(false);
+  const [feedback, setFeedback] = useState<{
+    kind: "success" | "error";
+    text: string;
+  } | null>(null);
+
+  const [customExe, setCustomExe] = useState("");
+  const [addingCustom, setAddingCustom] = useState(false);
+
+  const [runningProcs, setRunningProcs] = useState<RunningProcessGroup[]>([]);
+  const [loadingProcs, setLoadingProcs] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+
+  const loadRunningProcesses = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    setLoadingProcs(true);
+    try {
+      const list = await invoke<RunningProcessGroup[]>(
+        "list_running_processes"
+      );
+      setRunningProcs(list);
+    } catch {
+      // Ignore outside Tauri
+    } finally {
+      setLoadingProcs(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (subTab === "running") {
+      loadRunningProcesses();
+    }
+  }, [subTab, loadRunningProcesses]);
+
+  const handleToggleFocus = async () => {
+    if (!isTauriRuntime() || toggling || !status) return;
+    setToggling(true);
+    setFeedback(null);
+    try {
+      const res = await invoke<FocusToggleResult>("toggle_focus_mode", {
+        enable: !status.active,
+      });
+      onStatusChange(res.status);
+      setFeedback({ kind: "success", text: res.message });
+      if (subTab === "running") {
+        await loadRunningProcesses();
+      }
+    } catch (err) {
+      setFeedback({
+        kind: "error",
+        text:
+          typeof err === "string"
+            ? err
+            : "Erro ao alternar o Game / Focus Mode.",
+      });
+    } finally {
+      setToggling(false);
+    }
+  };
+
+  const handleToggleTarget = async (exeName: string, nextEnabled: boolean) => {
+    if (!isTauriRuntime()) return;
+    setFeedback(null);
+    try {
+      const updated = await invoke<FocusModeStatus>(
+        "set_focus_target_enabled",
+        {
+          exeName,
+          enabled: nextEnabled,
+        }
+      );
+      onStatusChange(updated);
+    } catch (err) {
+      setFeedback({
+        kind: "error",
+        text: typeof err === "string" ? err : "Erro ao atualizar alvo.",
+      });
+    }
+  };
+
+  const handleAddTarget = async (
+    exeName: string,
+    label?: string,
+    category?: string
+  ) => {
+    if (!isTauriRuntime()) return;
+    const trimmed = exeName.trim();
+    if (!trimmed) return;
+
+    setAddingCustom(true);
+    setFeedback(null);
+    try {
+      const updated = await invoke<FocusModeStatus>("add_focus_target", {
+        exeName: trimmed,
+        label: label ?? null,
+        category: category ?? null,
+      });
+      onStatusChange(updated);
+      setCustomExe("");
+      setFeedback({
+        kind: "success",
+        text: `'${trimmed}' adicionado à lista do Focus Mode.`,
+      });
+      if (subTab === "running") {
+        await loadRunningProcesses();
+      }
+    } catch (err) {
+      setFeedback({
+        kind: "error",
+        text:
+          typeof err === "string" ? err : "Não foi possível adicionar o alvo.",
+      });
+    } finally {
+      setAddingCustom(false);
+    }
+  };
+
+  const handleRemoveTarget = async (exeName: string) => {
+    if (!isTauriRuntime()) return;
+    setFeedback(null);
+    try {
+      const updated = await invoke<FocusModeStatus>("remove_focus_target", {
+        exeName,
+      });
+      onStatusChange(updated);
+    } catch (err) {
+      setFeedback({
+        kind: "error",
+        text: typeof err === "string" ? err : "Erro ao remover alvo.",
+      });
+    }
+  };
+
+  const targets = status?.targets ?? [];
+  const enabledCount = targets.filter((t) => t.enabled).length;
+
+  const filteredRunning = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return runningProcs;
+    return runningProcs.filter((p) => p.exeName.toLowerCase().includes(q));
+  }, [runningProcs, searchQuery]);
+
+  return (
+    <section
+      key="focus"
+      className="animate-view-enter max-w-4xl mx-auto space-y-5"
+    >
+      {/* Header */}
+      <div>
+        <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
+          Game / Focus Mode
+        </h1>
+        <p className="text-[13px] text-zinc-400 mt-1">
+          Suspende processos pesados em background via{" "}
+          <code className="text-zinc-300">NtSuspendProcess</code> para libertar
+          CPU e evitar <em>stuttering</em>, retomando exatamente onde estavam.
+        </p>
+      </div>
+
+      {/* Hero 1-Click Activation Card */}
+      <div
+        className={`glass-panel rounded-2xl p-5 transition-colors ${
+          status?.active
+            ? "border-emerald-500/35 shadow-[0_0_32px_rgba(16,185,129,0.08)]"
+            : ""
+        }`}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-start gap-3.5">
+            <div
+              className={`w-11 h-11 rounded-xl flex items-center justify-center border shrink-0 ${
+                status?.active
+                  ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300"
+                  : "bg-white/[0.04] border-white/[0.08] text-zinc-400"
+              }`}
+            >
+              <Gamepad2 className="w-5 h-5" />
+            </div>
+
+            <div>
+              <div className="flex items-center gap-2.5">
+                <h2 className="text-[15px] font-semibold text-zinc-100">
+                  {status?.active
+                    ? "Focus Mode Ativo"
+                    : "Focus Mode em Espera"}
+                </h2>
+                {status?.active && (
+                  <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    {status.suspendedPidCount} processo(s) suspensos
+                  </span>
+                )}
+              </div>
+
+              <p className="text-[12.5px] text-zinc-400 mt-1">
+                {status?.active
+                  ? "Os processos selecionados estão congelados sem consumir CPU. Clica para os retomar instantaneamente."
+                  : `${enabledCount} alvo(s) configurados prontos para suspensão segura em 1 clique.`}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleToggleFocus}
+            disabled={toggling || !status}
+            className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[13px] font-semibold transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60 ${
+              status?.active
+                ? "bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/35"
+                : "bg-emerald-500 hover:bg-emerald-400 text-zinc-950 shadow-[0_0_20px_rgba(16,185,129,0.28)]"
+            }`}
+          >
+            {toggling ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : status?.active ? (
+              <PlayCircle className="w-4 h-4" />
+            ) : (
+              <PauseCircle className="w-4 h-4" />
+            )}
+            <span>
+              {status?.active ? "Desativar e Retomar Tudo" : "Ativar Focus Mode"}
+            </span>
+          </button>
+        </div>
+
+        {/* Currently Suspended Apps Chips */}
+        {status?.active && status.suspendedApps.length > 0 && (
+          <div className="mt-4 pt-4 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
+            <span className="text-[11px] text-zinc-500 mr-1">
+              Congelados agora:
+            </span>
+            {status.suspendedApps.map((app) => (
+              <span
+                key={app.exeName}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11.5px] font-mono text-emerald-200"
+              >
+                <span>{app.exeName}</span>
+                <span className="text-emerald-400/70">×{app.pidCount}</span>
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Feedback Banner */}
+      {feedback && (
+        <div
+          className={`glass-panel rounded-xl px-4 py-3 flex items-center justify-between gap-3 text-[12.5px] ${
+            feedback.kind === "success"
+              ? "border-emerald-500/25 text-emerald-200"
+              : "border-rose-500/30 text-rose-200"
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {feedback.kind === "success" ? (
+              <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
+            ) : (
+              <AlertTriangle className="w-4 h-4 shrink-0 text-rose-400" />
+            )}
+            <span>{feedback.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setFeedback(null)}
+            className="text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+          >
+            Fechar
+          </button>
+        </div>
+      )}
+
+      {/* Sub-navigation: Configured Targets vs Running Processes */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="inline-flex p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+          <button
+            type="button"
+            onClick={() => setSubTab("targets")}
+            className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+              subTab === "targets"
+                ? "bg-white/[0.08] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Lista de Alvos ({enabledCount}/{targets.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab("running")}
+            className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
+              subTab === "running"
+                ? "bg-white/[0.08] text-zinc-100"
+                : "text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            Processos em Execução
+          </button>
+        </div>
+
+        {subTab === "targets" ? (
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              handleAddTarget(customExe);
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              type="text"
+              value={customExe}
+              onChange={(e) => setCustomExe(e.target.value)}
+              placeholder="Adicionar .exe (ex: notion.exe)"
+              className="w-56 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+            />
+            <button
+              type="submit"
+              disabled={addingCustom || !customExe.trim()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-40"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Adicionar</span>
+            </button>
+          </form>
+        ) : (
+          <div className="flex items-center gap-2">
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filtrar processo..."
+                className="w-48 pl-8 pr-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={loadRunningProcesses}
+              disabled={loadingProcs}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-white/[0.05] hover:bg-white/[0.09] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingProcs ? "animate-spin" : ""}`}
+              />
+              <span>Atualizar</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Tab Content */}
+      {subTab === "targets" ? (
+        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
+          {targets.map((target) => {
+            const suspendedEntry = status?.suspendedApps.find(
+              (a) => a.exeName.toLowerCase() === target.exeName.toLowerCase()
+            );
+
+            return (
+              <div
+                key={target.exeName}
+                className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-white/[0.02] transition-colors"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={target.enabled}
+                    onClick={() =>
+                      handleToggleTarget(target.exeName, !target.enabled)
+                    }
+                    className={`w-9 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                      target.enabled
+                        ? "bg-emerald-500"
+                        : "bg-zinc-800 border border-white/[0.1]"
+                    }`}
+                  >
+                    <span
+                      className={`block w-3.5 h-3.5 rounded-full bg-white shadow transition-transform absolute top-0.5 ${
+                        target.enabled ? "translate-x-4.5" : "translate-x-0.5"
+                      }`}
+                    />
+                  </button>
+
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[13px] font-medium text-zinc-100 truncate">
+                        {target.label}
+                      </span>
+                      <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-white/[0.04] text-zinc-400">
+                        {target.category}
+                      </span>
+                      {suspendedEntry && (
+                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                          Suspenso ×{suspendedEntry.pidCount}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] font-mono text-zinc-500">
+                      {target.exeName}
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleRemoveTarget(target.exeName)}
+                  title="Remover da lista"
+                  className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden max-h-[380px] overflow-y-auto">
+          {loadingProcs && runningProcs.length === 0 ? (
+            <div className="p-8 text-center text-[12.5px] text-zinc-500">
+              A listar processos em execução...
+            </div>
+          ) : filteredRunning.length === 0 ? (
+            <div className="p-8 text-center text-[12.5px] text-zinc-500">
+              Nenhum processo encontrado.
+            </div>
+          ) : (
+            filteredRunning.map((proc) => (
+              <div
+                key={proc.exeName}
+                className="flex items-center justify-between gap-4 px-4 py-2.5 hover:bg-white/[0.02] transition-colors"
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-[12.5px] font-mono text-zinc-100 truncate">
+                      {proc.exeName}
+                    </span>
+                    <span className="text-[10.5px] text-zinc-500">
+                      ({proc.instanceCount})
+                    </span>
+                    {proc.isSuspended && (
+                      <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                        Suspenso
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-zinc-500 font-mono">
+                    {proc.memoryMb.toFixed(1)} MB RAM
+                  </p>
+                </div>
+
+                <div className="shrink-0">
+                  {proc.isProtected ? (
+                    <span
+                      title={proc.protectionReason ?? "Protegido pelo Safety Lock"}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 border border-white/[0.06] text-[11px] text-zinc-500"
+                    >
+                      <Lock className="w-3 h-3 text-emerald-500/70" />
+                      <span>{proc.protectionReason ?? "Protegido"}</span>
+                    </span>
+                  ) : proc.inTargets ? (
+                    <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300">
+                      <Check className="w-3 h-3" />
+                      <span>Na lista</span>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => handleAddTarget(proc.exeName)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-emerald-500/15 hover:text-emerald-300 hover:border-emerald-500/30 border border-white/[0.08] text-[11.5px] text-zinc-300 transition-colors cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      <span>Adicionar</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* Safety Lock Guarantee Footer */}
+      <div className="glass-panel rounded-2xl p-4 flex items-start gap-3 border-emerald-500/15">
+        <Lock className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+        <p className="text-[12px] text-zinc-400 leading-relaxed">
+          <strong className="text-zinc-200 font-medium">
+            Safety Lock &amp; Retoma Garantida:
+          </strong>{" "}
+          Processos críticos do Windows (<code>csrss.exe</code>,{" "}
+          <code>lsass.exe</code>, <code>dwm.exe</code>,{" "}
+          <code>explorer.exe</code>), Windows Defender, WebView2 e sistemas
+          anti-cheat nunca podem ser suspensos. Se saíres do ZeroNoise com o
+          Focus Mode ativo, todos os processos congelados são retomados
+          automaticamente.
+        </p>
+      </div>
+    </section>
+  );
+}

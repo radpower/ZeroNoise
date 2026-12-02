@@ -1,3 +1,9 @@
+mod monitor;
+mod process_control;
+mod safety;
+
+use monitor::{MetricsDelta, RamTrimResult, SystemMonitor, SystemSnapshot};
+use process_control::{FocusModeManager, FocusModeStatus, FocusToggleResult, RunningProcessGroup};
 use serde::Serialize;
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
@@ -28,6 +34,7 @@ struct PollingInner {
     active: bool,
     shutdown: bool,
     tick_count: u64,
+    needs_full_sync: bool,
 }
 
 pub struct PollingController {
@@ -42,6 +49,7 @@ impl PollingController {
                 active: initially_active,
                 shutdown: false,
                 tick_count: 0,
+                needs_full_sync: true,
             }),
             wakeup: Condvar::new(),
         }
@@ -54,6 +62,10 @@ impl PollingController {
                 return;
             }
             guard.active = active;
+            if active {
+                // Force a fresh full delta immediately upon restoring from System Tray
+                guard.needs_full_sync = true;
+            }
             self.wakeup.notify_all();
             PollingStatusPayload {
                 active: guard.active,
@@ -139,6 +151,22 @@ fn hide_main_window_to_tray(app: &AppHandle) {
     }
 }
 
+fn graceful_shutdown(app: &AppHandle) {
+    // Safety: always resume any processes suspended by Focus Mode before exiting
+    if let Some(focus_state) = app.try_state::<Arc<Mutex<FocusModeManager>>>() {
+        let mut manager = focus_state.lock().unwrap_or_else(|e| e.into_inner());
+        manager.resume_all_on_exit();
+    }
+    if let Some(controller) = app.try_state::<Arc<PollingController>>() {
+        controller.shutdown();
+    }
+    app.exit(0);
+}
+
+// ---------------------------------------------------------------------------
+// Tauri IPC Commands
+// ---------------------------------------------------------------------------
+
 #[tauri::command]
 fn get_app_environment(controller: State<'_, Arc<PollingController>>) -> AppEnvironmentInfo {
     let status = controller.snapshot();
@@ -156,21 +184,106 @@ fn get_polling_status(controller: State<'_, Arc<PollingController>>) -> PollingS
 }
 
 #[tauri::command]
+fn get_system_snapshot(monitor: State<'_, Arc<Mutex<SystemMonitor>>>) -> SystemSnapshot {
+    let mut mon = monitor.lock().unwrap_or_else(|e| e.into_inner());
+    mon.snapshot_now()
+}
+
+#[tauri::command]
+fn trim_standby_ram(monitor: State<'_, Arc<Mutex<SystemMonitor>>>) -> Result<RamTrimResult, String> {
+    let result = monitor::trim_standby_ram()?;
+    // Reset delta baseline so the next tick immediately reflects freed RAM
+    let mut mon = monitor.lock().unwrap_or_else(|e| e.into_inner());
+    mon.reset_delta_baseline();
+    Ok(result)
+}
+
+#[tauri::command]
+fn get_focus_status(focus: State<'_, Arc<Mutex<FocusModeManager>>>) -> FocusModeStatus {
+    let manager = focus.lock().unwrap_or_else(|e| e.into_inner());
+    manager.status()
+}
+
+#[tauri::command]
+fn toggle_focus_mode(
+    app: AppHandle,
+    focus: State<'_, Arc<Mutex<FocusModeManager>>>,
+    enable: bool,
+) -> Result<FocusToggleResult, String> {
+    let result = {
+        let mut manager = focus.lock().unwrap_or_else(|e| e.into_inner());
+        if enable {
+            manager.activate()?
+        } else {
+            manager.deactivate()
+        }
+    };
+
+    let _ = app.emit("focus-status-changed", &result.status);
+    Ok(result)
+}
+
+#[tauri::command]
+fn set_focus_target_enabled(
+    focus: State<'_, Arc<Mutex<FocusModeManager>>>,
+    exe_name: String,
+    enabled: bool,
+) -> Result<FocusModeStatus, String> {
+    let mut manager = focus.lock().unwrap_or_else(|e| e.into_inner());
+    manager.set_target_enabled(&exe_name, enabled)
+}
+
+#[tauri::command]
+fn add_focus_target(
+    focus: State<'_, Arc<Mutex<FocusModeManager>>>,
+    exe_name: String,
+    label: Option<String>,
+    category: Option<String>,
+) -> Result<FocusModeStatus, String> {
+    let mut manager = focus.lock().unwrap_or_else(|e| e.into_inner());
+    manager.add_target(&exe_name, label, category)
+}
+
+#[tauri::command]
+fn remove_focus_target(
+    focus: State<'_, Arc<Mutex<FocusModeManager>>>,
+    exe_name: String,
+) -> Result<FocusModeStatus, String> {
+    let mut manager = focus.lock().unwrap_or_else(|e| e.into_inner());
+    manager.remove_target(&exe_name)
+}
+
+#[tauri::command]
+fn list_running_processes(
+    focus: State<'_, Arc<Mutex<FocusModeManager>>>,
+) -> Vec<RunningProcessGroup> {
+    let manager = focus.lock().unwrap_or_else(|e| e.into_inner());
+    manager.list_running_processes()
+}
+
+#[tauri::command]
 fn hide_to_tray(app: AppHandle) {
     hide_main_window_to_tray(&app);
 }
 
 #[tauri::command]
-fn quit_app(app: AppHandle, controller: State<'_, Arc<PollingController>>) {
-    controller.shutdown();
-    app.exit(0);
+fn quit_app(app: AppHandle) {
+    graceful_shutdown(&app);
 }
 
-fn start_polling_loop(app: AppHandle, controller: Arc<PollingController>) {
+// ---------------------------------------------------------------------------
+// Zero-CPU Background Polling Thread (Delta-Only Emission)
+// ---------------------------------------------------------------------------
+
+fn start_polling_loop(
+    app: AppHandle,
+    controller: Arc<PollingController>,
+    monitor: Arc<Mutex<SystemMonitor>>,
+) {
     std::thread::Builder::new()
         .name("zeronoise-poller".into())
         .spawn(move || loop {
-            let payload = {
+            let (tick_count, needs_full_sync) = {
                 let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
 
                 // Zero-CPU sleep while hidden in the System Tray (0 wakeups/sec)
@@ -186,17 +299,34 @@ fn start_polling_loop(app: AppHandle, controller: Arc<PollingController>) {
                 }
 
                 guard.tick_count = guard.tick_count.saturating_add(1);
-                PollingStatusPayload {
-                    active: guard.active,
-                    interval_ms: POLLING_INTERVAL_MS,
-                    tick_count: guard.tick_count,
-                }
+                let sync = guard.needs_full_sync;
+                guard.needs_full_sync = false;
+                (guard.tick_count, sync)
             };
 
-            // Phase 1 emits lightweight heartbeat status; Phase 2 will attach CPU/RAM delta metrics.
-            let _ = app.emit("polling-tick", payload);
+            let delta: MetricsDelta = {
+                let mut mon = monitor.lock().unwrap_or_else(|e| e.into_inner());
+                if needs_full_sync {
+                    mon.reset_delta_baseline();
+                }
+                mon.poll_delta(tick_count)
+            };
 
-            // Wait for the next cycle, waking immediately if hidden to tray or shutting down.
+            // Emit only changed fields (delta) to keep IPC & React re-renders minimal
+            if delta.has_changes() || needs_full_sync {
+                let _ = app.emit("metrics-delta", &delta);
+            }
+
+            let _ = app.emit(
+                "polling-tick",
+                PollingStatusPayload {
+                    active: true,
+                    interval_ms: POLLING_INTERVAL_MS,
+                    tick_count,
+                },
+            );
+
+            // Wait for next interval, waking immediately if hidden to tray or shutting down
             let guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
             if guard.active && !guard.shutdown {
                 let _ = controller
@@ -209,6 +339,13 @@ fn start_polling_loop(app: AppHandle, controller: Arc<PollingController>) {
 
 fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
     let open_item = MenuItem::with_id(app, "open", "Abrir ZeroNoise", true, None::<&str>)?;
+    let toggle_focus_item = MenuItem::with_id(
+        app,
+        "toggle_focus",
+        "Alternar Game / Focus Mode",
+        true,
+        None::<&str>,
+    )?;
     let status_item = MenuItem::with_id(
         app,
         "status",
@@ -219,7 +356,16 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
     let separator = PredefinedMenuItem::separator(app)?;
     let quit_item = MenuItem::with_id(app, "quit", "Sair completamente", true, None::<&str>)?;
 
-    let menu = Menu::with_items(app, &[&open_item, &status_item, &separator, &quit_item])?;
+    let menu = Menu::with_items(
+        app,
+        &[
+            &open_item,
+            &toggle_focus_item,
+            &status_item,
+            &separator,
+            &quit_item,
+        ],
+    )?;
 
     let mut tray_builder = TrayIconBuilder::with_id("zeronoise-tray")
         .menu(&menu)
@@ -227,12 +373,22 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
-            "quit" => {
-                if let Some(controller) = app.try_state::<Arc<PollingController>>() {
-                    controller.shutdown();
+            "toggle_focus" => {
+                if let Some(focus_state) = app.try_state::<Arc<Mutex<FocusModeManager>>>() {
+                    let status = {
+                        let mut manager = focus_state.lock().unwrap_or_else(|e| e.into_inner());
+                        if manager.is_active() {
+                            Some(manager.deactivate().status)
+                        } else {
+                            manager.activate().ok().map(|r| r.status)
+                        }
+                    };
+                    if let Some(st) = status {
+                        let _ = app.emit("focus-status-changed", st);
+                    }
                 }
-                app.exit(0);
             }
+            "quit" => graceful_shutdown(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -257,13 +413,23 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let polling_controller = Arc::new(PollingController::new(true));
+    let system_monitor = Arc::new(Mutex::new(SystemMonitor::new()));
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .manage(polling_controller.clone())
+        .manage(system_monitor.clone())
         .setup(move |app| {
+            let config_dir = app.path().app_data_dir().ok();
+            let focus_manager = Arc::new(Mutex::new(FocusModeManager::new(config_dir)));
+            app.manage(focus_manager);
+
             setup_system_tray(app)?;
-            start_polling_loop(app.handle().clone(), polling_controller.clone());
+            start_polling_loop(
+                app.handle().clone(),
+                polling_controller.clone(),
+                system_monitor.clone(),
+            );
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -279,6 +445,14 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_app_environment,
             get_polling_status,
+            get_system_snapshot,
+            trim_standby_ram,
+            get_focus_status,
+            toggle_focus_mode,
+            set_focus_target_enabled,
+            add_focus_target,
+            remove_focus_target,
+            list_running_processes,
             hide_to_tray,
             quit_app,
         ])

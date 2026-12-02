@@ -11,6 +11,7 @@ import type { NavTab } from "../types/system";
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
+  focusActive: boolean;
 }
 
 const NAV_ITEMS: {
@@ -42,7 +43,11 @@ const NAV_ITEMS: {
 const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-export function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
+export function Sidebar({
+  activeTab,
+  onSelectTab,
+  focusActive,
+}: SidebarProps) {
   const handleQuit = async () => {
     if (!isTauriRuntime()) return;
     await invoke("quit_app");
@@ -61,6 +66,7 @@ export function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const isActive = activeTab === item.id;
+          const showFocusDot = item.id === "focus" && focusActive;
 
           return (
             <button
@@ -74,21 +80,24 @@ export function Sidebar({ activeTab, onSelectTab }: SidebarProps) {
               }`}
             >
               <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors ${
+                className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors relative ${
                   isActive
                     ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/25"
                     : "bg-white/[0.03] text-zinc-500 border border-white/[0.04]"
                 }`}
               >
                 <Icon className="w-4 h-4" />
+                {showFocusDot && (
+                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse" />
+                )}
               </div>
 
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="text-[13px] font-medium leading-tight truncate">
                   {item.label}
                 </div>
                 <div className="text-[11px] text-zinc-500 leading-tight mt-0.5 truncate">
-                  {item.subtitle}
+                  {showFocusDot ? "Ativo agora" : item.subtitle}
                 </div>
               </div>
             </button>
