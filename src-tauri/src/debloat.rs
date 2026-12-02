@@ -19,6 +19,8 @@ pub struct DebloatTweakStatus {
     pub registry_hint: String,
     pub enabled: bool,
     pub requires_admin: bool,
+    /// "instant" | "next-launch" | "explorer" | "reboot"
+    pub apply_mode: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -109,9 +111,20 @@ const SAFE_APPX_ALLOWLIST: &[SafeAppxDef] = &[
 mod win_impl {
     use super::*;
     use std::collections::HashSet;
+    use std::ffi::c_void;
     use std::io::ErrorKind;
     use std::os::windows::process::CommandExt;
     use std::process::Command;
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::Accessibility::{
+        SKF_AUDIBLEFEEDBACK, SKF_AVAILABLE, SKF_CONFIRMHOTKEY, SKF_HOTKEYACTIVE, SKF_HOTKEYSOUND,
+        SKF_INDICATOR, SKF_TRISTATE, SKF_TWOKEYSOFF, STICKYKEYS, STICKYKEYS_FLAGS,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SendMessageTimeoutW, SystemParametersInfoW, ANIMATIONINFO, HWND_BROADCAST, SMTO_ABORTIFHUNG,
+        SPIF_SENDCHANGE, SPIF_UPDATEINIFILE, SPI_GETMOUSE, SPI_GETSTICKYKEYS, SPI_SETANIMATION,
+        SPI_SETCLIENTAREAANIMATION, SPI_SETMOUSE, SPI_SETSTICKYKEYS, WM_SETTINGCHANGE,
+    };
     use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE};
     use winreg::{RegKey, HKEY};
 
@@ -119,12 +132,28 @@ mod win_impl {
     const ULTIMATE_PERF_BASE_GUID: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
     const BALANCED_PLAN_GUID: &str = "381b4222-f694-41f0-9685-ff5bb260df2e";
 
+    fn broadcast_setting_change(section: &str) {
+        let wide: Vec<u16> = section.encode_utf16().chain(std::iter::once(0)).collect();
+        unsafe {
+            let mut _result: usize = 0;
+            let _ = SendMessageTimeoutW(
+                HWND_BROADCAST,
+                WM_SETTINGCHANGE,
+                WPARAM(0),
+                LPARAM(wide.as_ptr() as isize),
+                SMTO_ABORTIFHUNG,
+                1000,
+                Some(&mut _result),
+            );
+        }
+    }
+
     fn run_hidden(program: &str, args: &[&str]) -> Result<std::process::Output, String> {
         Command::new(program)
             .args(args)
             .creation_flags(CREATE_NO_WINDOW)
             .output()
-            .map_err(|e| format!("Falha ao executar '{program}': {e}"))
+            .map_err(|e| format!("Failed to execute '{program}': {e}"))
     }
 
     fn read_dword(root: HKEY, subkey: &str, name: &str) -> Option<u32> {
@@ -143,18 +172,18 @@ mod win_impl {
         let hive = RegKey::predef(root);
         let (key, _) = hive
             .create_subkey(subkey)
-            .map_err(|e| format!("Erro ao abrir/criar chave '{subkey}': {e}"))?;
+            .map_err(|e| format!("Failed to open/create Registry key '{subkey}': {e}"))?;
         key.set_value(name, &value)
-            .map_err(|e| format!("Erro ao escrever '{name}' em '{subkey}': {e}"))
+            .map_err(|e| format!("Failed to write '{name}' in '{subkey}': {e}"))
     }
 
     fn write_string(root: HKEY, subkey: &str, name: &str, value: &str) -> Result<(), String> {
         let hive = RegKey::predef(root);
         let (key, _) = hive
             .create_subkey(subkey)
-            .map_err(|e| format!("Erro ao abrir/criar chave '{subkey}': {e}"))?;
+            .map_err(|e| format!("Failed to open/create Registry key '{subkey}': {e}"))?;
         key.set_value(name, &value)
-            .map_err(|e| format!("Erro ao escrever '{name}' em '{subkey}': {e}"))
+            .map_err(|e| format!("Failed to write '{name}' in '{subkey}': {e}"))
     }
 
     fn delete_value_if_exists(root: HKEY, subkey: &str, name: &str) -> Result<(), String> {
@@ -163,10 +192,10 @@ mod win_impl {
             Ok(key) => match key.delete_value(name) {
                 Ok(()) => Ok(()),
                 Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-                Err(e) => Err(format!("Erro ao remover '{name}' de '{subkey}': {e}")),
+                Err(e) => Err(format!("Failed to delete '{name}' from '{subkey}': {e}")),
             },
             Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(format!("Erro ao abrir '{subkey}': {e}")),
+            Err(e) => Err(format!("Failed to open Registry key '{subkey}': {e}")),
         }
     }
 
@@ -551,6 +580,19 @@ mod win_impl {
     }
 
     fn is_mouse_accel_disabled() -> bool {
+        let mut params = [0i32; 3];
+        let live_ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETMOUSE,
+                0,
+                Some(params.as_mut_ptr().cast::<c_void>()),
+                windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .is_ok()
+        };
+        if live_ok {
+            return params[2] == 0;
+        }
         read_string(HKEY_CURRENT_USER, r"Control Panel\Mouse", "MouseSpeed").as_deref() == Some("0")
             && read_string(HKEY_CURRENT_USER, r"Control Panel\Mouse", "MouseThreshold1").as_deref()
                 == Some("0")
@@ -568,6 +610,17 @@ mod win_impl {
             write_string(HKEY_CURRENT_USER, key, "MouseSpeed", "1")?;
             write_string(HKEY_CURRENT_USER, key, "MouseThreshold1", "6")?;
             write_string(HKEY_CURRENT_USER, key, "MouseThreshold2", "10")?;
+        }
+
+        // Apply immediately to live Windows input subsystem (zero reboot required)
+        let mut params: [i32; 3] = if disable { [0, 0, 0] } else { [6, 10, 1] };
+        unsafe {
+            let _ = SystemParametersInfoW(
+                SPI_SETMOUSE,
+                0,
+                Some(params.as_mut_ptr().cast::<c_void>()),
+                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+            );
         }
         Ok(())
     }
@@ -664,7 +717,7 @@ mod win_impl {
     fn set_nagle_disabled(disable: bool) -> Result<(), String> {
         let paths = active_tcp_interface_paths();
         if paths.is_empty() {
-            return Err("Nenhuma interface de rede TCP/IP ativa encontrada.".to_string());
+            return Err("No active TCP/IP network interface found.".to_string());
         }
 
         for path in paths {
@@ -700,6 +753,23 @@ mod win_impl {
     }
 
     fn is_sticky_keys_disabled() -> bool {
+        // Query LIVE Windows input subsystem first (so UI always reflects real active Shift-5x behavior)
+        let mut sk = STICKYKEYS {
+            cbSize: std::mem::size_of::<STICKYKEYS>() as u32,
+            dwFlags: STICKYKEYS_FLAGS(0),
+        };
+        let live_ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETSTICKYKEYS,
+                sk.cbSize,
+                Some((&mut sk as *mut STICKYKEYS).cast::<c_void>()),
+                windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            )
+            .is_ok()
+        };
+        if live_ok {
+            return (sk.dwFlags.0 & SKF_HOTKEYACTIVE.0) == 0;
+        }
         read_string(
             HKEY_CURRENT_USER,
             r"Control Panel\Accessibility\StickyKeys",
@@ -711,6 +781,49 @@ mod win_impl {
 
     fn set_sticky_keys_disabled(disable: bool) -> Result<(), String> {
         let key = r"Control Panel\Accessibility\StickyKeys";
+
+        // Update LIVE Windows kernel StickyKeys state immediately via SystemParametersInfoW
+        let mut sk = STICKYKEYS {
+            cbSize: std::mem::size_of::<STICKYKEYS>() as u32,
+            dwFlags: STICKYKEYS_FLAGS(0),
+        };
+        unsafe {
+            let _ = SystemParametersInfoW(
+                SPI_GETSTICKYKEYS,
+                sk.cbSize,
+                Some((&mut sk as *mut STICKYKEYS).cast::<c_void>()),
+                windows::Win32::UI::WindowsAndMessaging::SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+            );
+
+            if disable {
+                // Clear SKF_HOTKEYACTIVE (Shift 5x shortcut) & SKF_STICKYKEYSON immediately
+                let mut flags = sk.dwFlags.0;
+                if flags == 0 {
+                    flags = SKF_AVAILABLE.0
+                        | SKF_HOTKEYSOUND.0
+                        | SKF_AUDIBLEFEEDBACK.0
+                        | SKF_TRISTATE.0
+                        | SKF_TWOKEYSOFF.0
+                        | SKF_INDICATOR.0
+                        | SKF_CONFIRMHOTKEY.0;
+                }
+                flags &= !(SKF_HOTKEYACTIVE.0 | 0x0000_0001);
+                sk.dwFlags = STICKYKEYS_FLAGS(flags);
+            } else {
+                sk.dwFlags = STICKYKEYS_FLAGS(
+                    sk.dwFlags.0 | SKF_AVAILABLE.0 | SKF_HOTKEYACTIVE.0 | SKF_CONFIRMHOTKEY.0,
+                );
+            }
+
+            let _ = SystemParametersInfoW(
+                SPI_SETSTICKYKEYS,
+                sk.cbSize,
+                Some((&mut sk as *mut STICKYKEYS).cast::<c_void>()),
+                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+            );
+        }
+
+        // Also persist exact flags in Registry for future logins
         if disable {
             write_string(HKEY_CURRENT_USER, key, "Flags", "506")?;
         } else {
@@ -777,7 +890,9 @@ mod win_impl {
 
     fn set_transparency_disabled(disable: bool) -> Result<(), String> {
         let key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize";
-        write_dword(HKEY_CURRENT_USER, key, "EnableTransparency", if disable { 0 } else { 1 })
+        write_dword(HKEY_CURRENT_USER, key, "EnableTransparency", if disable { 0 } else { 1 })?;
+        broadcast_setting_change("ImmersiveColorSet");
+        Ok(())
     }
 
     fn is_window_animations_disabled() -> bool {
@@ -807,7 +922,57 @@ mod win_impl {
             r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
             "TaskbarAnimations",
             if disable { 0 } else { 1 },
-        )
+        )?;
+
+        // Apply immediately to live Windows Desktop Window Manager
+        let mut anim = ANIMATIONINFO {
+            cbSize: std::mem::size_of::<ANIMATIONINFO>() as u32,
+            iMinAnimate: if disable { 0 } else { 1 },
+        };
+        unsafe {
+            let _ = SystemParametersInfoW(
+                SPI_SETANIMATION,
+                anim.cbSize,
+                Some((&mut anim as *mut ANIMATIONINFO).cast::<c_void>()),
+                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+            );
+            let client_anim: usize = if disable { 0 } else { 1 };
+            let _ = SystemParametersInfoW(
+                SPI_SETCLIENTAREAANIMATION,
+                0,
+                Some(client_anim as *mut c_void),
+                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE,
+            );
+        }
+        broadcast_setting_change("WindowMetrics");
+        Ok(())
+    }
+
+    pub fn restart_windows_explorer() -> Result<String, String> {
+        let _ = run_hidden("taskkill.exe", &["/F", "/IM", "explorer.exe"]);
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        Command::new("explorer.exe")
+            .spawn()
+            .map_err(|e| format!("Failed to relaunch Explorer: {e}"))?;
+        Ok("Windows Explorer restarted cleanly. Taskbar & UI tweaks are now live.".to_string())
+    }
+
+    pub fn apply_all_gaming_tweaks() -> Result<Vec<DebloatTweakStatus>, String> {
+        let ids = [
+            "disable_game_dvr",
+            "mmcss_gaming_priority",
+            "disable_mouse_acceleration",
+            "enable_game_mode_hags",
+            "disable_nagle_tcp",
+            "disable_delivery_opt_p2p",
+            "disable_sticky_keys",
+            "disable_audio_ducking",
+            "disable_fse_tips",
+        ];
+        for id in ids {
+            let _ = set_tweak(id, true);
+        }
+        Ok(get_all_tweaks())
     }
 
     // --- Public API ---
@@ -822,6 +987,7 @@ mod win_impl {
                 registry_hint: r"GameDVR_Enabled = 0 & AppCaptureEnabled = 0".into(),
                 enabled: is_game_dvr_disabled(),
                 requires_admin: true,
+                apply_mode: "next-launch".into(),
             },
             DebloatTweakStatus {
                 id: "mmcss_gaming_priority".into(),
@@ -831,15 +997,17 @@ mod win_impl {
                 registry_hint: r"HKLM\...\Multimedia\SystemProfile\Tasks\Games".into(),
                 enabled: is_mmcss_gaming_enabled(),
                 requires_admin: true,
+                apply_mode: "reboot".into(),
             },
             DebloatTweakStatus {
                 id: "disable_mouse_acceleration".into(),
                 category: "gaming".into(),
                 title: "Disable Mouse Acceleration (1:1 Raw Feel)".into(),
-                description: "Disables 'Enhance pointer precision' acceleration curve for consistent muscle memory in competitive FPS titles.".into(),
-                registry_hint: r"HKCU\Control Panel\Mouse (Speed/Threshold = 0)".into(),
+                description: "Disables 'Enhance pointer precision' acceleration curve via live Win32 SPI_SETMOUSE for instant consistent aim.".into(),
+                registry_hint: r"SPI_SETMOUSE + HKCU\Control Panel\Mouse".into(),
                 enabled: is_mouse_accel_disabled(),
                 requires_admin: false,
+                apply_mode: "instant".into(),
             },
             DebloatTweakStatus {
                 id: "enable_game_mode_hags".into(),
@@ -849,6 +1017,7 @@ mod win_impl {
                 registry_hint: r"AutoGameModeEnabled = 1 & HwSchMode = 2".into(),
                 enabled: is_game_mode_hags_enabled(),
                 requires_admin: true,
+                apply_mode: "reboot".into(),
             },
             DebloatTweakStatus {
                 id: "disable_nagle_tcp".into(),
@@ -858,6 +1027,7 @@ mod win_impl {
                 registry_hint: r"HKLM\...\Tcpip\Interfaces (TCPNoDelay = 1)".into(),
                 enabled: is_nagle_disabled(),
                 requires_admin: true,
+                apply_mode: "reboot".into(),
             },
             DebloatTweakStatus {
                 id: "disable_delivery_opt_p2p".into(),
@@ -867,15 +1037,17 @@ mod win_impl {
                 registry_hint: r"HKLM\...\DeliveryOptimization\DODownloadMode = 0".into(),
                 enabled: is_delivery_opt_p2p_disabled(),
                 requires_admin: true,
+                apply_mode: "instant".into(),
             },
             DebloatTweakStatus {
                 id: "disable_sticky_keys".into(),
                 category: "gaming".into(),
                 title: "Disable Sticky Keys Popup (Shift 5x)".into(),
-                description: "Stops the Windows Sticky Keys popup from minimizing your game when pressing Shift five times rapidly.".into(),
-                registry_hint: r"HKCU\Control Panel\Accessibility\StickyKeys\Flags = 506".into(),
+                description: "Stops the Windows Sticky Keys popup immediately via live Win32 SPI_SETSTICKYKEYS so pressing Shift 5x never minimizes your game.".into(),
+                registry_hint: r"SPI_SETSTICKYKEYS + StickyKeys\Flags = 506".into(),
                 enabled: is_sticky_keys_disabled(),
                 requires_admin: false,
+                apply_mode: "instant".into(),
             },
             DebloatTweakStatus {
                 id: "disable_audio_ducking".into(),
@@ -885,6 +1057,7 @@ mod win_impl {
                 registry_hint: r"HKCU\...\Multimedia\Audio\UserDuckingPreference = 3".into(),
                 enabled: is_audio_ducking_disabled(),
                 requires_admin: false,
+                apply_mode: "next-launch".into(),
             },
             DebloatTweakStatus {
                 id: "disable_fse_tips".into(),
@@ -894,6 +1067,7 @@ mod win_impl {
                 registry_hint: r"HKCU\System\GameConfigStore\GameDVR_FSEBehaviorMode = 2".into(),
                 enabled: is_fse_tips_disabled(),
                 requires_admin: false,
+                apply_mode: "next-launch".into(),
             },
             DebloatTweakStatus {
                 id: "disable_telemetry".into(),
@@ -903,6 +1077,7 @@ mod win_impl {
                 registry_hint: r"HKLM\...\DataCollection\AllowTelemetry = 0".into(),
                 enabled: is_telemetry_disabled(),
                 requires_admin: true,
+                apply_mode: "instant".into(),
             },
             DebloatTweakStatus {
                 id: "disable_bing_start_ads".into(),
@@ -912,6 +1087,7 @@ mod win_impl {
                 registry_hint: r"HKCU\...\Explorer\DisableSearchBoxSuggestions = 1".into(),
                 enabled: is_bing_start_ads_disabled(),
                 requires_admin: false,
+                apply_mode: "explorer".into(),
             },
             DebloatTweakStatus {
                 id: "disable_widgets_copilot".into(),
@@ -921,6 +1097,7 @@ mod win_impl {
                 registry_hint: r"HKLM\...\Dsh\AllowNewsAndInterests = 0 & TurnOffWindowsCopilot = 1".into(),
                 enabled: is_widgets_copilot_disabled(),
                 requires_admin: true,
+                apply_mode: "explorer".into(),
             },
             DebloatTweakStatus {
                 id: "disable_background_apps".into(),
@@ -930,24 +1107,27 @@ mod win_impl {
                 registry_hint: r"HKCU\...\BackgroundAccessApplications\GlobalUserDisabled = 1".into(),
                 enabled: is_background_apps_disabled(),
                 requires_admin: false,
+                apply_mode: "instant".into(),
             },
             DebloatTweakStatus {
                 id: "disable_transparency".into(),
                 category: "privacy".into(),
                 title: "Disable Windows Transparency Effects (Acrylic / Mica)".into(),
-                description: "Reduces Desktop Window Manager (DWM) GPU compositor overhead by disabling translucent blur effects.".into(),
-                registry_hint: r"HKCU\...\Themes\Personalize\EnableTransparency = 0".into(),
+                description: "Reduces Desktop Window Manager (DWM) GPU compositor overhead immediately by broadcasting WM_SETTINGCHANGE.".into(),
+                registry_hint: r"WM_SETTINGCHANGE + EnableTransparency = 0".into(),
                 enabled: is_transparency_disabled(),
                 requires_admin: false,
+                apply_mode: "instant".into(),
             },
             DebloatTweakStatus {
                 id: "disable_window_animations".into(),
                 category: "privacy".into(),
                 title: "Disable Window & Taskbar Animations".into(),
-                description: "Makes minimizing, restoring windows, and Alt-Tab instant by removing decorative desktop animations.".into(),
-                registry_hint: r"MinAnimate = 0 & TaskbarAnimations = 0".into(),
+                description: "Makes minimizing, restoring windows, and Alt-Tab instant immediately via live Win32 SPI_SETANIMATION.".into(),
+                registry_hint: r"SPI_SETANIMATION + MinAnimate = 0".into(),
                 enabled: is_window_animations_disabled(),
                 requires_admin: false,
+                apply_mode: "instant".into(),
             },
             DebloatTweakStatus {
                 id: "ultimate_performance_plan".into(),
@@ -957,6 +1137,7 @@ mod win_impl {
                 registry_hint: "powercfg (Ultimate Performance ↔ Balanced)".into(),
                 enabled: is_ultimate_performance_active(),
                 requires_admin: true,
+                apply_mode: "instant".into(),
             },
         ]
     }
@@ -979,7 +1160,7 @@ mod win_impl {
             "disable_transparency" => set_transparency_disabled(enable)?,
             "disable_window_animations" => set_window_animations_disabled(enable)?,
             "ultimate_performance_plan" => set_ultimate_performance(enable)?,
-            other => return Err(format!("Tweak desconhecido: '{other}'")),
+            other => return Err(format!("Unknown tweak: '{other}'")),
         }
         Ok(get_all_tweaks())
     }
@@ -1066,7 +1247,7 @@ mod win_impl {
         if !out.status.success() {
             let stderr = String::from_utf8_lossy(&out.stderr);
             return Err(format!(
-                "Falha ao consultar pacotes Appx instalados: {}",
+                "Failed to query installed Appx packages: {}",
                 stderr.trim()
             ));
         }
@@ -1195,9 +1376,17 @@ mod win_impl {
     ) -> Result<AppxRemovalResult, String> {
         Err("Appx removal is only available on Windows.".to_string())
     }
+
+    pub fn apply_all_gaming_tweaks() -> Result<Vec<DebloatTweakStatus>, String> {
+        Err("Debloat module is only available on Windows.".to_string())
+    }
+
+    pub fn restart_windows_explorer() -> Result<String, String> {
+        Err("Windows Explorer restart is only available on Windows.".to_string())
+    }
 }
 
 pub use win_impl::{
-    create_restore_point, get_all_tweaks, list_safe_appx_packages, remove_safe_appx_packages,
-    set_tweak,
+    apply_all_gaming_tweaks, create_restore_point, get_all_tweaks, list_safe_appx_packages,
+    remove_safe_appx_packages, restart_windows_explorer, set_tweak,
 };

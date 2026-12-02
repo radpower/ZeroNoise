@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
@@ -7,8 +7,10 @@ import {
   Loader2,
   RefreshCw,
   RotateCcw,
+  Search,
   Shield,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from "lucide-react";
 import type {
@@ -33,8 +35,11 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
   const [tweaks, setTweaks] = useState<DebloatTweakStatus[]>(
     previewTweaks ?? []
   );
+  const [tweakQuery, setTweakQuery] = useState("");
   const [loadingTweaks, setLoadingTweaks] = useState(false);
   const [busyTweakId, setBusyTweakId] = useState<string | null>(null);
+  const [applyingPreset, setApplyingPreset] = useState(false);
+  const [restartingExplorer, setRestartingExplorer] = useState(false);
 
   const [creatingRestore, setCreatingRestore] = useState(false);
   const [restoreDone, setRestoreDone] = useState(false);
@@ -132,10 +137,20 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
         enable: nextEnable,
       });
       setTweaks(updated);
+
+      const timingHint =
+        tweak.applyMode === "instant"
+          ? "Active immediately."
+          : tweak.applyMode === "explorer"
+          ? "Click 'Restart Explorer' to apply to taskbar immediately."
+          : tweak.applyMode === "reboot"
+          ? "Takes effect after Windows reboot."
+          : "Takes effect on next game launch.";
+
       setFeedback({
         kind: "success",
         text: nextEnable
-          ? `'${tweak.title}' enabled (100% reversible).`
+          ? `'${tweak.title}' enabled — ${timingHint}`
           : `'${tweak.title}' reverted to Windows default.`,
       });
     } catch (err) {
@@ -149,6 +164,49 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
     }
   };
 
+  const handleApplyAllGaming = async () => {
+    if (!isTauriRuntime() || applyingPreset) return;
+    setApplyingPreset(true);
+    setFeedback(null);
+    try {
+      const updated = await invoke<DebloatTweakStatus[]>(
+        "apply_all_gaming_tweaks"
+      );
+      setTweaks(updated);
+      setFeedback({
+        kind: "success",
+        text: "All 9 safe Gaming Tweaks enabled! Instant tweaks are live now; HAGS/MMCSS/Nagle finish applying on reboot.",
+      });
+    } catch (err) {
+      setFeedback({
+        kind: "error",
+        text:
+          typeof err === "string" ? err : "Failed to apply gaming preset.",
+      });
+    } finally {
+      setApplyingPreset(false);
+    }
+  };
+
+  const handleRestartExplorer = async () => {
+    if (!isTauriRuntime() || restartingExplorer) return;
+    setRestartingExplorer(true);
+    try {
+      const msg = await invoke<string>("restart_windows_explorer");
+      setFeedback({ kind: "success", text: msg });
+    } catch (err) {
+      setFeedback({
+        kind: "error",
+        text:
+          typeof err === "string"
+            ? err
+            : "Could not restart Windows Explorer.",
+      });
+    } finally {
+      setRestartingExplorer(false);
+    }
+  };
+
   const toggleAppxSelection = (pkgName: string) => {
     setConfirmRemoveAppx(false);
     setSelectedAppx((prev) =>
@@ -159,8 +217,33 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
   };
 
   const installedAppx = appxList.filter((item) => item.installed);
-  const gamingTweaks = tweaks.filter((t) => t.category === "gaming");
-  const privacyTweaks = tweaks.filter((t) => t.category !== "gaming");
+  const q = tweakQuery.trim().toLowerCase();
+
+  const gamingTweaks = useMemo(
+    () =>
+      tweaks
+        .filter((t) => t.category === "gaming")
+        .filter(
+          (t) =>
+            !q ||
+            t.title.toLowerCase().includes(q) ||
+            t.description.toLowerCase().includes(q)
+        ),
+    [tweaks, q]
+  );
+
+  const privacyTweaks = useMemo(
+    () =>
+      tweaks
+        .filter((t) => t.category !== "gaming")
+        .filter(
+          (t) =>
+            !q ||
+            t.title.toLowerCase().includes(q) ||
+            t.description.toLowerCase().includes(q)
+        ),
+    [tweaks, q]
+  );
 
   const handleSelectAllInstalled = () => {
     setConfirmRemoveAppx(false);
@@ -204,6 +287,35 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
     }
   };
 
+  const applyModeBadge = (mode: string) => {
+    if (mode === "instant") {
+      return (
+        <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300">
+          Instant
+        </span>
+      );
+    }
+    if (mode === "explorer") {
+      return (
+        <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/12 text-cyan-300">
+          Explorer
+        </span>
+      );
+    }
+    if (mode === "reboot") {
+      return (
+        <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-300">
+          Reboot
+        </span>
+      );
+    }
+    return (
+      <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-white/[0.05] text-zinc-400">
+        Next game
+      </span>
+    );
+  };
+
   const renderTweakRow = (tweak: DebloatTweakStatus) => {
     const isBusy = busyTweakId === tweak.id;
     const adminWarn = tweak.requiresAdmin && !isElevated;
@@ -219,6 +331,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
             <span className="text-[13.5px] font-medium text-zinc-100">
               {tweak.title}
             </span>
+            {applyModeBadge(tweak.applyMode)}
             {adminWarn && (
               <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
                 Admin
@@ -234,7 +347,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
           type="button"
           role="switch"
           aria-checked={tweak.enabled}
-          disabled={Boolean(busyTweakId)}
+          disabled={Boolean(busyTweakId) || applyingPreset}
           onClick={() => handleToggleTweak(tweak)}
           className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer disabled:opacity-50 ${
             tweak.enabled
@@ -261,14 +374,15 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
       key="debloat"
       className="animate-view-enter max-w-4xl mx-auto space-y-6 pb-8"
     >
-      {/* Clean Page Header + Compact Restore Point Action */}
+      {/* Clean Page Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
           <h1 className="text-[22px] font-semibold tracking-tight text-zinc-100">
             Tweaks
           </h1>
           <p className="text-[13px] text-zinc-400 mt-0.5">
-            Reversible Windows Registry optimizations — 100% anti-cheat safe.
+            Live Win32 &amp; Registry optimizations — 100% reversible and
+            anti-cheat safe.
           </p>
         </div>
 
@@ -327,7 +441,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
         </div>
       )}
 
-      {/* Segmented Tabs + Right Action */}
+      {/* Segmented Tabs + Contextual Action */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
           <button
@@ -339,7 +453,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            Gaming ({gamingTweaks.length})
+            Gaming ({tweaks.filter((t) => t.category === "gaming").length})
           </button>
           <button
             type="button"
@@ -350,7 +464,8 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            Privacy &amp; UI ({privacyTweaks.length})
+            Privacy &amp; UI (
+            {tweaks.filter((t) => t.category !== "gaming").length})
           </button>
           <button
             type="button"
@@ -365,56 +480,92 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
           </button>
         </div>
 
-        {subTab !== "appx" ? (
-          <button
-            type="button"
-            onClick={loadTweaks}
-            disabled={loadingTweaks}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors cursor-pointer"
-          >
-            <RefreshCw
-              className={`w-3.5 h-3.5 ${loadingTweaks ? "animate-spin" : ""}`}
-            />
-            <span>Reload</span>
-          </button>
-        ) : (
-          <div className="flex items-center gap-2">
-            {installedAppx.length > 0 && (
-              <button
-                type="button"
-                onClick={handleSelectAllInstalled}
-                className="px-3 py-1.5 rounded-xl text-[12px] text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors cursor-pointer"
-              >
-                {selectedAppx.length === installedAppx.length
-                  ? "Clear"
-                  : "Select All"}
-              </button>
-            )}
+        <div className="flex items-center gap-2">
+          {subTab !== "appx" && (
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={tweakQuery}
+                onChange={(e) => setTweakQuery(e.target.value)}
+                placeholder="Filter tweaks..."
+                className="w-40 pl-8 pr-2.5 py-1.5 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+              />
+            </div>
+          )}
+
+          {subTab === "gaming" && (
             <button
               type="button"
-              onClick={handleRemoveSelectedAppx}
-              disabled={selectedAppx.length === 0 || removingAppx}
-              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[12px] font-medium border transition-all cursor-pointer disabled:opacity-40 ${
-                confirmRemoveAppx
-                  ? "bg-rose-500/25 hover:bg-rose-500/35 text-rose-200 border-rose-500/40"
-                  : "bg-white/[0.06] hover:bg-rose-500/15 hover:text-rose-200 text-zinc-200 border-white/[0.08]"
-              }`}
+              onClick={handleApplyAllGaming}
+              disabled={applyingPreset}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/25 transition-colors cursor-pointer disabled:opacity-50"
             >
-              {removingAppx ? (
+              {applyingPreset ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
               ) : (
-                <Trash2 className="w-3.5 h-3.5" />
+                <Sparkles className="w-3.5 h-3.5" />
               )}
-              <span>
-                {removingAppx
-                  ? "Removing..."
-                  : confirmRemoveAppx
-                  ? `Confirm (${selectedAppx.length})`
-                  : `Remove (${selectedAppx.length})`}
-              </span>
+              <span>Apply All</span>
             </button>
-          </div>
-        )}
+          )}
+
+          {subTab === "privacy" && (
+            <button
+              type="button"
+              onClick={handleRestartExplorer}
+              disabled={restartingExplorer}
+              title="Gracefully restarts explorer.exe so Taskbar, Widgets, and Search changes apply immediately"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium bg-cyan-500/12 hover:bg-cyan-500/22 text-cyan-300 border border-cyan-500/25 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${
+                  restartingExplorer ? "animate-spin" : ""
+                }`}
+              />
+              <span>Restart Explorer</span>
+            </button>
+          )}
+
+          {subTab === "appx" && (
+            <>
+              {installedAppx.length > 0 && (
+                <button
+                  type="button"
+                  onClick={handleSelectAllInstalled}
+                  className="px-3 py-1.5 rounded-xl text-[12px] text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors cursor-pointer"
+                >
+                  {selectedAppx.length === installedAppx.length
+                    ? "Clear"
+                    : "Select All"}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={handleRemoveSelectedAppx}
+                disabled={selectedAppx.length === 0 || removingAppx}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[12px] font-medium border transition-all cursor-pointer disabled:opacity-40 ${
+                  confirmRemoveAppx
+                    ? "bg-rose-500/25 hover:bg-rose-500/35 text-rose-200 border-rose-500/40"
+                    : "bg-white/[0.06] hover:bg-rose-500/15 hover:text-rose-200 text-zinc-200 border-white/[0.08]"
+                }`}
+              >
+                {removingAppx ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {removingAppx
+                    ? "Removing..."
+                    : confirmRemoveAppx
+                    ? `Confirm (${selectedAppx.length})`
+                    : `Remove (${selectedAppx.length})`}
+                </span>
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
       {/* TAB 1: Gaming Tweaks */}
@@ -423,6 +574,10 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
           {loadingTweaks && gamingTweaks.length === 0 ? (
             <div className="p-8 text-center text-[12.5px] text-zinc-500">
               Reading Windows Registry...
+            </div>
+          ) : gamingTweaks.length === 0 ? (
+            <div className="p-8 text-center text-[12.5px] text-zinc-500">
+              No tweaks match &ldquo;{tweakQuery}&rdquo;.
             </div>
           ) : (
             gamingTweaks.map(renderTweakRow)
@@ -436,6 +591,10 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
           {loadingTweaks && privacyTweaks.length === 0 ? (
             <div className="p-8 text-center text-[12.5px] text-zinc-500">
               Reading Windows Registry...
+            </div>
+          ) : privacyTweaks.length === 0 ? (
+            <div className="p-8 text-center text-[12.5px] text-zinc-500">
+              No tweaks match &ldquo;{tweakQuery}&rdquo;.
             </div>
           ) : (
             privacyTweaks.map(renderTweakRow)

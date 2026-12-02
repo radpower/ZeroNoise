@@ -23,7 +23,7 @@ use games::{GameEntry, GameLibraryManager, PickedGameExecutable, ScanGamesResult
 use gaming_boost::{GamingBoostConfig, GamingBoostManager, GamingBoostStatus};
 use hotkeys::{start_global_hotkeys, HOTKEY_TOGGLE_FOCUS, HOTKEY_TOGGLE_OVERLAY};
 use monitor::{MetricsDelta, RamTrimResult, SystemMonitor, SystemSnapshot};
-use network::{DnsBenchmarkItem, SpeedtestResult};
+use network::{DnsBenchmarkItem, GameServerPingItem, SpeedtestResult};
 use process_control::{
     FocusModeManager, FocusModeStatus, FocusToggleResult, RunningProcessGroup, TargetActionMode,
 };
@@ -1047,8 +1047,15 @@ async fn flush_dns_cache() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn run_speedtest() -> Result<SpeedtestResult, String> {
-    tauri::async_runtime::spawn_blocking(network::run_speedtest)
+async fn ping_game_servers() -> Result<Vec<GameServerPingItem>, String> {
+    tauri::async_runtime::spawn_blocking(network::ping_game_servers)
+        .await
+        .map_err(|e| format!("Failed to ping game servers: {e}"))
+}
+
+#[tauri::command]
+async fn run_speedtest(app: AppHandle) -> Result<SpeedtestResult, String> {
+    tauri::async_runtime::spawn_blocking(move || network::run_speedtest_live(&app))
         .await
         .map_err(|e| format!("Speedtest interrupted: {e}"))?
 }
@@ -1086,6 +1093,20 @@ async fn set_debloat_tweak(
     tauri::async_runtime::spawn_blocking(move || debloat::set_tweak(&tweak_id, enable))
         .await
         .map_err(|e| format!("Failed to apply tweak: {e}"))?
+}
+
+#[tauri::command]
+async fn apply_all_gaming_tweaks() -> Result<Vec<DebloatTweakStatus>, String> {
+    tauri::async_runtime::spawn_blocking(debloat::apply_all_gaming_tweaks)
+        .await
+        .map_err(|e| format!("Failed to apply gaming tweaks: {e}"))?
+}
+
+#[tauri::command]
+async fn restart_windows_explorer() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(debloat::restart_windows_explorer)
+        .await
+        .map_err(|e| format!("Failed to restart Windows Explorer: {e}"))?
 }
 
 #[tauri::command]
@@ -1455,6 +1476,7 @@ pub fn run() {
             list_startup_apps,
             set_startup_app_enabled,
             benchmark_dns_servers,
+            ping_game_servers,
             apply_dns_provider,
             flush_dns_cache,
             run_speedtest,
@@ -1462,6 +1484,8 @@ pub fn run() {
             run_safe_cleanup,
             get_debloat_tweaks,
             set_debloat_tweak,
+            apply_all_gaming_tweaks,
+            restart_windows_explorer,
             create_restore_point,
             list_safe_appx_packages,
             remove_safe_appx_packages,

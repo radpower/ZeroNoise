@@ -11,6 +11,7 @@ import { FocusModeView } from "./components/FocusModeView";
 import { DebloatView } from "./components/DebloatView";
 import { ToolsView } from "./components/ToolsView";
 import { ProfilesView } from "./components/ProfilesView";
+import { QuickSearchModal } from "./components/QuickSearchModal";
 import { Toast } from "./components/Toast";
 import {
   UpdateBanner,
@@ -21,9 +22,11 @@ import type {
   AutoTriggerStatus,
   DebloatTweakStatus,
   FocusModeStatus,
+  FocusToggleResult,
   GameEntry,
   GamingBoostStatus,
   GamingHealthSummary,
+  LaunchGameResult,
   MetricsDelta,
   NavTab,
   PollingStatusPayload,
@@ -104,6 +107,7 @@ const BROWSER_PREVIEW_TWEAKS: DebloatTweakStatus[] = [
     registryHint: "GameDVR_Enabled = 0 & AppCaptureEnabled = 0",
     enabled: true,
     requiresAdmin: true,
+    applyMode: "next-launch",
   },
   {
     id: "mmcss_gaming_priority",
@@ -114,16 +118,18 @@ const BROWSER_PREVIEW_TWEAKS: DebloatTweakStatus[] = [
     registryHint: "HKLM\\...\\Multimedia\\SystemProfile\\Tasks\\Games",
     enabled: true,
     requiresAdmin: true,
+    applyMode: "reboot",
   },
   {
     id: "disable_mouse_acceleration",
     category: "gaming",
     title: "Disable Mouse Acceleration (1:1 Raw Feel)",
     description:
-      "Disables 'Enhance pointer precision' acceleration curve for consistent muscle memory in competitive FPS titles.",
-    registryHint: "HKCU\\Control Panel\\Mouse (Speed/Threshold = 0)",
+      "Disables 'Enhance pointer precision' acceleration curve via live Win32 SPI_SETMOUSE for instant consistent aim.",
+    registryHint: "SPI_SETMOUSE + HKCU\\Control Panel\\Mouse",
     enabled: true,
     requiresAdmin: false,
+    applyMode: "instant",
   },
   {
     id: "disable_delivery_opt_p2p",
@@ -134,6 +140,7 @@ const BROWSER_PREVIEW_TWEAKS: DebloatTweakStatus[] = [
     registryHint: "HKLM\\...\\DeliveryOptimization\\DODownloadMode = 0",
     enabled: true,
     requiresAdmin: true,
+    applyMode: "instant",
   },
   {
     id: "disable_widgets_copilot",
@@ -145,6 +152,7 @@ const BROWSER_PREVIEW_TWEAKS: DebloatTweakStatus[] = [
       "HKLM\\...\\Dsh\\AllowNewsAndInterests = 0 & TurnOffWindowsCopilot = 1",
     enabled: true,
     requiresAdmin: true,
+    applyMode: "explorer",
   },
 ];
 
@@ -203,8 +211,12 @@ export default function App() {
   const isBrowserPreview = !isTauriRuntime();
 
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [cachedGames, setCachedGames] = useState<GameEntry[]>(
+    isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
+  );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "0.6.0",
+    version: "0.7.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -508,10 +520,15 @@ export default function App() {
     []
   );
 
-  // Keyboard shortcuts: Ctrl+1..6
+  // Keyboard shortcuts: Ctrl+K (Quick Search) and Ctrl+1..6
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;
+      if (e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setSearchOpen((v) => !v);
+        return;
+      }
       const map: Record<string, NavTab> = {
         "1": "dashboard",
         "2": "games",
@@ -528,6 +545,15 @@ export default function App() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  // Refresh cached games when opening Quick Search
+  useEffect(() => {
+    if (searchOpen && isTauriRuntime()) {
+      invoke<GameEntry[]>("list_games")
+        .then(setCachedGames)
+        .catch(() => {});
+    }
+  }, [searchOpen]);
 
   // Refresh Gaming Health Score when returning to Dashboard
   useEffect(() => {
@@ -701,6 +727,59 @@ export default function App() {
     [showToast]
   );
 
+  const handleQuickToggleFocus = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const res = await invoke<FocusToggleResult>("toggle_focus_mode");
+      setFocusStatus(res.status);
+      showToast("success", res.message);
+    } catch (err) {
+      showToast("error", typeof err === "string" ? err : "Failed to toggle Focus Mode.");
+    }
+  }, [showToast]);
+
+  const handleQuickTrimRam = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const res = await invoke<RamTrimResult>("trim_standby_ram");
+      handleRamTrimmed(res);
+    } catch (err) {
+      showToast("error", typeof err === "string" ? err : "Failed to trim RAM.");
+    }
+  }, [handleRamTrimmed, showToast]);
+
+  const handleQuickToggleOverlay = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    await invoke("toggle_mini_overlay");
+  }, []);
+
+  const handleQuickLaunchGame = useCallback(
+    async (gameId: string) => {
+      if (!isTauriRuntime()) return;
+      try {
+        const res = await invoke<LaunchGameResult>("launch_game_with_zeronoise", {
+          gameId,
+        });
+        setFocusStatus(res.focusStatus);
+        setBoostStatus(res.boostStatus);
+        showToast("success", res.message);
+      } catch (err) {
+        showToast("error", typeof err === "string" ? err : "Failed to launch game.");
+      }
+    },
+    [showToast]
+  );
+
+  const handleQuickRestartExplorer = useCallback(async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const msg = await invoke<string>("restart_windows_explorer");
+      showToast("success", msg);
+    } catch (err) {
+      showToast("error", typeof err === "string" ? err : "Failed to restart Explorer.");
+    }
+  }, [showToast]);
+
   return (
     <div className="h-screen w-screen flex flex-col bg-[#09090B] text-zinc-100 overflow-hidden border border-white/[0.06]">
       {/* Subtle OLED ambient glow */}
@@ -712,7 +791,7 @@ export default function App() {
         <div className="absolute -bottom-32 right-1/4 w-96 h-64 rounded-full bg-cyan-500/[0.035] blur-3xl" />
       </div>
 
-      {/* Custom Frameless Title Bar with User Profile Avatar & Popover */}
+      {/* Custom Frameless Title Bar with Quick Search & User Profile Pill */}
       <TitleBar
         version={envInfo.version}
         isElevated={envInfo.isElevated}
@@ -724,6 +803,7 @@ export default function App() {
         activeProfileId={profilesState?.activeProfileId ?? ""}
         onQuickSwitchProfile={handleQuickSwitchProfile}
         onNavigate={setActiveTab}
+        onOpenSearch={() => setSearchOpen(true)}
       />
 
       {/* In-App GitHub Auto-Updater Banner */}
@@ -819,6 +899,22 @@ export default function App() {
           )}
         </main>
       </div>
+
+      <QuickSearchModal
+        open={searchOpen}
+        onClose={() => setSearchOpen(false)}
+        games={cachedGames}
+        profiles={profilesState?.profiles ?? []}
+        activeProfileId={profilesState?.activeProfileId ?? ""}
+        focusActive={Boolean(focusStatus?.active)}
+        onNavigate={setActiveTab}
+        onToggleFocus={handleQuickToggleFocus}
+        onTrimRam={handleQuickTrimRam}
+        onToggleOverlay={handleQuickToggleOverlay}
+        onSwitchProfile={handleQuickSwitchProfile}
+        onLaunchGame={handleQuickLaunchGame}
+        onRestartExplorer={handleQuickRestartExplorer}
+      />
 
       <Toast toast={toast} onDismiss={() => setToast(null)} />
     </div>

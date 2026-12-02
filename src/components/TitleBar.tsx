@@ -3,6 +3,7 @@ import {
   Check,
   ChevronDown,
   Minus,
+  Search,
   Settings2,
   ShieldAlert,
   ShieldCheck,
@@ -23,6 +24,7 @@ interface TitleBarProps {
   activeProfileId: string;
   onQuickSwitchProfile: (profileId: string) => void;
   onNavigate: (tab: NavTab) => void;
+  onOpenSearch: () => void;
 }
 
 const isTauriRuntime = () =>
@@ -37,6 +39,7 @@ export function TitleBar({
   activeProfileId,
   onQuickSwitchProfile,
   onNavigate,
+  onOpenSearch,
 }: TitleBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
@@ -96,6 +99,22 @@ export function TitleBar({
           </span>
         </div>
       </div>
+
+      {/* Center: Quick Search Bar Trigger (Ctrl+K) */}
+      <button
+        type="button"
+        onClick={onOpenSearch}
+        title="Quick Search (Ctrl+K)"
+        className="hidden md:flex items-center justify-between gap-3 w-64 lg:w-72 px-3 py-1 rounded-full bg-white/[0.035] hover:bg-white/[0.065] border border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-zinc-200 transition-all cursor-pointer"
+      >
+        <span className="flex items-center gap-2 text-[11.5px] truncate">
+          <Search className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+          <span className="truncate">Search games, tweaks, tools...</span>
+        </span>
+        <kbd className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-white/[0.05] border border-white/[0.08] text-zinc-500 shrink-0">
+          Ctrl K
+        </kbd>
+      </button>
 
       {/* Right: User Profile + Active Profile Pill, Admin Indicator & Window Controls */}
       <div className="flex items-center gap-2">

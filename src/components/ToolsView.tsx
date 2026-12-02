@@ -2,28 +2,26 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Activity,
-  ArrowDown,
-  ArrowUp,
   CheckCircle2,
-  Flame,
-  Gauge,
   Globe,
   HardDrive,
   Loader2,
   Power,
+  Radio,
   RefreshCw,
   RotateCcw,
+  Search,
   Shield,
   ShieldCheck,
   Trash2,
   Wifi,
-  Zap,
 } from "lucide-react";
+import { OoklaSpeedtestCard } from "./OoklaSpeedtestCard";
 import type {
   CleanCategoryInfo,
   CleanExecutionResult,
   DnsBenchmarkItem,
-  SpeedtestResult,
+  GameServerPingItem,
   StartupAppEntry,
 } from "../types/system";
 
@@ -44,7 +42,7 @@ const PREVIEW_DNS: DnsBenchmarkItem[] = [
     name: "Cloudflare",
     primary: "1.1.1.1",
     secondary: "1.0.0.1",
-    avgMs: 9.4,
+    avgMs: 6.4,
     reachable: true,
   },
   {
@@ -52,7 +50,7 @@ const PREVIEW_DNS: DnsBenchmarkItem[] = [
     name: "Google DNS",
     primary: "8.8.8.8",
     secondary: "8.8.4.4",
-    avgMs: 14.2,
+    avgMs: 11.2,
     reachable: true,
   },
   {
@@ -60,7 +58,7 @@ const PREVIEW_DNS: DnsBenchmarkItem[] = [
     name: "Quad9 Security",
     primary: "9.9.9.9",
     secondary: "149.112.112.112",
-    avgMs: 18.6,
+    avgMs: 16.5,
     reachable: true,
   },
   {
@@ -68,18 +66,61 @@ const PREVIEW_DNS: DnsBenchmarkItem[] = [
     name: "Cisco OpenDNS",
     primary: "208.67.222.222",
     secondary: "208.67.220.220",
-    avgMs: 21.1,
+    avgMs: 19.3,
     reachable: true,
   },
 ];
 
-const PREVIEW_SPEEDTEST: SpeedtestResult = {
-  pingMs: 11.4,
-  jitterMs: 1.8,
-  downloadMbps: 486.2,
-  uploadMbps: 214.5,
-  server: "Cloudflare Edge (speed.cloudflare.com)",
-};
+const PREVIEW_GAME_PINGS: GameServerPingItem[] = [
+  {
+    id: "cloudflare",
+    name: "Cloudflare Backbone",
+    region: "Nearest PoP",
+    pingMs: 6.2,
+    jitterMs: 0.4,
+    status: "excellent",
+  },
+  {
+    id: "discord",
+    name: "Discord Voice",
+    region: "Cloudflare Edge",
+    pingMs: 9.8,
+    jitterMs: 0.9,
+    status: "excellent",
+  },
+  {
+    id: "steam",
+    name: "Steam / Counter-Strike 2",
+    region: "Global Edge",
+    pingMs: 18.4,
+    jitterMs: 1.5,
+    status: "excellent",
+  },
+  {
+    id: "riot",
+    name: "Riot Games / VALORANT",
+    region: "Riot Edge",
+    pingMs: 22.1,
+    jitterMs: 1.2,
+    status: "excellent",
+  },
+  {
+    id: "epic",
+    name: "Epic Games / Fortnite",
+    region: "AWS Edge",
+    pingMs: 26.7,
+    jitterMs: 2.1,
+    status: "excellent",
+  },
+  {
+    id: "ea",
+    name: "EA / Apex Legends",
+    region: "EA Network",
+    pingMs: 31.4,
+    jitterMs: 2.4,
+    status: "excellent",
+  },
+];
 
 const PREVIEW_CLEAN: CleanCategoryInfo[] = [
   {
@@ -117,14 +158,6 @@ const PREVIEW_CLEAN: CleanCategoryInfo[] = [
     available: true,
   },
   {
-    id: "amd_cache",
-    title: "AMD Shader Cache (DxCache / GLCache)",
-    description: "Clears stale AMD shader caches after Adrenalin driver updates.",
-    sizeMb: 0,
-    fileCount: 0,
-    available: false,
-  },
-  {
     id: "delivery_opt_cache",
     title: "Windows Delivery Optimization Cache",
     description:
@@ -147,15 +180,7 @@ const PREVIEW_STARTUP: StartupAppEntry[] = [
   {
     id: "user:Discord",
     name: "Discord",
-    command: "C:\\Users\\Player\\AppData\\Local\\Discord\\Update.exe --processStart Discord.exe",
-    scope: "user",
-    enabled: true,
-    isProtected: false,
-  },
-  {
-    id: "user:Steam",
-    name: "Steam",
-    command: '"C:\\Program Files (x86)\\Steam\\steam.exe" -silent',
+    command: "C:\\Users\\Player\\AppData\\Local\\Discord\\Update.exe",
     scope: "user",
     enabled: true,
     isProtected: false,
@@ -163,18 +188,10 @@ const PREVIEW_STARTUP: StartupAppEntry[] = [
   {
     id: "user:Spotify",
     name: "Spotify",
-    command: "C:\\Users\\Player\\AppData\\Roaming\\Spotify\\Spotify.exe --autostart",
+    command: "C:\\Users\\Player\\AppData\\Roaming\\Spotify\\Spotify.exe",
     scope: "user",
     enabled: false,
     isProtected: false,
-  },
-  {
-    id: "machine:SecurityHealth",
-    name: "Windows Security Notification",
-    command: "%windir%\\system32\\SecurityHealthSystray.exe",
-    scope: "machine",
-    enabled: true,
-    isProtected: true,
   },
 ];
 
@@ -185,17 +202,19 @@ export function ToolsView({
 }: ToolsViewProps) {
   const [subTab, setSubTab] = useState<ToolSubTab>("network");
 
-  // Network & Speedtest state
-  const [speedtesting, setSpeedtesting] = useState(false);
-  const [speedResult, setSpeedResult] = useState<SpeedtestResult | null>(
-    previewMode ? PREVIEW_SPEEDTEST : null
-  );
+  // Network state
   const [dnsList, setDnsList] = useState<DnsBenchmarkItem[]>(
     previewMode ? PREVIEW_DNS : []
   );
   const [benchmarkingDns, setBenchmarkingDns] = useState(false);
   const [applyingDnsId, setApplyingDnsId] = useState<string | null>(null);
   const [flushingDns, setFlushingDns] = useState(false);
+
+  // Live Game Server Ping Monitor state
+  const [gamePings, setGamePings] = useState<GameServerPingItem[]>(
+    previewMode ? PREVIEW_GAME_PINGS : []
+  );
+  const [pingingServers, setPingingServers] = useState(false);
 
   // Cleaner state
   const [cleanCategories, setCleanCategories] = useState<CleanCategoryInfo[]>(
@@ -218,10 +237,10 @@ export function ToolsView({
   const [startupApps, setStartupApps] = useState<StartupAppEntry[]>(
     previewMode ? PREVIEW_STARTUP : []
   );
+  const [startupQuery, setStartupQuery] = useState("");
   const [loadingStartup, setLoadingStartup] = useState(false);
   const [busyStartupId, setBusyStartupId] = useState<string | null>(null);
 
-  // Handlers — Network
   const handleBenchmarkDns = useCallback(async () => {
     if (!isTauriRuntime() || benchmarkingDns) return;
     setBenchmarkingDns(true);
@@ -238,27 +257,21 @@ export function ToolsView({
     }
   }, [benchmarkingDns, onNotify]);
 
-  const handleRunSpeedtest = async () => {
-    if (!isTauriRuntime() || speedtesting) return;
-    setSpeedtesting(true);
+  const handlePingGameServers = useCallback(async () => {
+    if (!isTauriRuntime() || pingingServers) return;
+    setPingingServers(true);
     try {
-      const res = await invoke<SpeedtestResult>("run_speedtest");
-      setSpeedResult(res);
-      onNotify(
-        "success",
-        `Speedtest complete: ${res.downloadMbps.toFixed(1)} Mbps down / ${res.uploadMbps.toFixed(1)} Mbps up (${res.pingMs.toFixed(1)} ms).`
-      );
+      const items = await invoke<GameServerPingItem[]>("ping_game_servers");
+      setGamePings(items);
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string"
-          ? err
-          : "Speedtest failed. Check your internet connection."
+        typeof err === "string" ? err : "Failed to ping game networks."
       );
     } finally {
-      setSpeedtesting(false);
+      setPingingServers(false);
     }
-  };
+  }, [pingingServers, onNotify]);
 
   const handleApplyDns = async (providerId: string) => {
     if (!isTauriRuntime() || applyingDnsId) return;
@@ -292,7 +305,6 @@ export function ToolsView({
     }
   };
 
-  // Handlers — Junk & Shader Cleaner
   const handleScanJunk = useCallback(async () => {
     if (!isTauriRuntime() || scanningJunk) return;
     setScanningJunk(true);
@@ -340,7 +352,6 @@ export function ToolsView({
     );
   };
 
-  // Handlers — Startup Apps
   const handleLoadStartup = useCallback(async () => {
     if (!isTauriRuntime() || loadingStartup) return;
     setLoadingStartup(true);
@@ -384,11 +395,11 @@ export function ToolsView({
     }
   };
 
-  // Lazy load when switching sub-tabs
   useEffect(() => {
     if (!isTauriRuntime()) return;
-    if (subTab === "network" && dnsList.length === 0) {
-      handleBenchmarkDns();
+    if (subTab === "network") {
+      if (dnsList.length === 0) handleBenchmarkDns();
+      if (gamePings.length === 0) handlePingGameServers();
     } else if (subTab === "cleaner" && cleanCategories.length === 0) {
       handleScanJunk();
     } else if (subTab === "startup" && startupApps.length === 0) {
@@ -397,9 +408,11 @@ export function ToolsView({
   }, [
     subTab,
     dnsList.length,
+    gamePings.length,
     cleanCategories.length,
     startupApps.length,
     handleBenchmarkDns,
+    handlePingGameServers,
     handleScanJunk,
     handleLoadStartup,
   ]);
@@ -420,6 +433,15 @@ export function ToolsView({
     ).id;
   }, [dnsList]);
 
+  const filteredStartup = useMemo(() => {
+    const q = startupQuery.trim().toLowerCase();
+    if (!q) return startupApps;
+    return startupApps.filter(
+      (a) =>
+        a.name.toLowerCase().includes(q) || a.command.toLowerCase().includes(q)
+    );
+  }, [startupApps, startupQuery]);
+
   return (
     <section
       key="tools"
@@ -432,11 +454,11 @@ export function ToolsView({
             Tools
           </h1>
           <p className="text-[13px] text-zinc-400 mt-0.5">
-            Speedtester, gaming DNS benchmark, safe cleaner, and startup manager.
+            Live Ookla-style speedtester, game server ping monitor, cleaner, and
+            startup manager.
           </p>
         </div>
 
-        {/* Sub-tab Segmented Control */}
         <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
           <button
             type="button"
@@ -480,125 +502,106 @@ export function ToolsView({
       </div>
 
       {/* =================================================================== */}
-      {/* TAB 1: NETWORK OPTIMIZER & BUILT-IN INTERNET SPEEDTESTER            */}
+      {/* TAB 1: OOKLA SPEEDTESTER + GAME SERVER PING + DNS SWITCHER          */}
       {/* =================================================================== */}
       {subTab === "network" && (
-        <div className="space-y-4 animate-view-enter">
-          {/* Speedtester Card */}
-          <div className="glass-panel rounded-2xl p-5 space-y-4 border-emerald-500/15">
+        <div className="space-y-5 animate-view-enter">
+          <OoklaSpeedtestCard previewMode={previewMode} onNotify={onNotify} />
+
+          {/* Live Game Server Ping Monitor */}
+          <div className="glass-panel rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/12 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
-                  <Gauge className="w-4.5 h-4.5" />
-                </div>
+                <Radio className="w-4 h-4 text-emerald-400" />
                 <div>
-                  <h2 className="text-[15px] font-semibold text-zinc-100">
-                    Built-in Internet Speedtester
+                  <h2 className="text-[14.5px] font-semibold text-zinc-100">
+                    Game Network Ping Monitor
                   </h2>
                   <p className="text-[12px] text-zinc-400">
-                    Measures live Ping, Jitter, Download, and Upload directly
-                    against Cloudflare Edge servers.
+                    Live TCP latency &amp; jitter to major gaming platforms from
+                    your connection.
                   </p>
                 </div>
               </div>
 
               <button
                 type="button"
-                onClick={handleRunSpeedtest}
-                disabled={speedtesting}
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 shadow-[0_0_20px_rgba(16,185,129,0.28)] transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+                onClick={handlePingGameServers}
+                disabled={pingingServers}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium bg-white/[0.04] hover:bg-white/[0.09] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-60"
               >
-                {speedtesting ? (
-                  <Loader2 className="w-4 h-4 animate-spin" />
+                {pingingServers ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 ) : (
-                  <Zap className="w-4 h-4" />
+                  <RefreshCw className="w-3.5 h-3.5 text-emerald-400" />
                 )}
-                <span>
-                  {speedtesting ? "Testing Connection..." : "Start Speedtest"}
-                </span>
+                <span>Ping All</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
-              <div className="rounded-xl bg-white/[0.025] border border-white/[0.06] p-3.5">
-                <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                  <span>Ping (Latency)</span>
-                  <Activity className="w-3.5 h-3.5 text-emerald-400" />
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {gamePings.length === 0 && pingingServers ? (
+                <div className="sm:col-span-2 lg:col-span-3 py-6 text-center text-[12.5px] text-zinc-500">
+                  Measuring live gaming network latencies...
                 </div>
-                <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-zinc-100">
-                  {speedResult ? speedResult.pingMs.toFixed(1) : "—"}
-                  <span className="text-xs font-normal text-zinc-500 ml-1">
-                    ms
-                  </span>
-                </p>
-              </div>
+              ) : (
+                gamePings.map((srv) => (
+                  <div
+                    key={srv.id}
+                    className="rounded-xl px-3.5 py-3 bg-white/[0.02] border border-white/[0.06] flex items-center justify-between gap-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`w-2 h-2 rounded-full shrink-0 ${
+                            srv.status === "excellent"
+                              ? "bg-emerald-400"
+                              : srv.status === "good"
+                              ? "bg-amber-400"
+                              : "bg-rose-400"
+                          }`}
+                        />
+                        <span className="text-[12.5px] font-medium text-zinc-100 truncate">
+                          {srv.name}
+                        </span>
+                      </div>
+                      <p className="text-[10.5px] text-zinc-500 mt-0.5 pl-4">
+                        {srv.region}
+                        {srv.jitterMs !== null
+                          ? ` · ±${srv.jitterMs.toFixed(1)}ms`
+                          : ""}
+                      </p>
+                    </div>
 
-              <div className="rounded-xl bg-white/[0.025] border border-white/[0.06] p-3.5">
-                <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                  <span>Jitter</span>
-                  <Flame className="w-3.5 h-3.5 text-amber-400" />
-                </div>
-                <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-zinc-100">
-                  {speedResult ? speedResult.jitterMs.toFixed(1) : "—"}
-                  <span className="text-xs font-normal text-zinc-500 ml-1">
-                    ms
-                  </span>
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-white/[0.025] border border-white/[0.06] p-3.5">
-                <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                  <span>Download</span>
-                  <ArrowDown className="w-3.5 h-3.5 text-cyan-400" />
-                </div>
-                <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-cyan-300">
-                  {speedResult ? speedResult.downloadMbps.toFixed(1) : "—"}
-                  <span className="text-xs font-normal text-zinc-500 ml-1">
-                    Mbps
-                  </span>
-                </p>
-              </div>
-
-              <div className="rounded-xl bg-white/[0.025] border border-white/[0.06] p-3.5">
-                <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                  <span>Upload</span>
-                  <ArrowUp className="w-3.5 h-3.5 text-violet-400" />
-                </div>
-                <p className="mt-2 text-2xl font-semibold font-mono tabular-nums text-violet-300">
-                  {speedResult ? speedResult.uploadMbps.toFixed(1) : "—"}
-                  <span className="text-xs font-normal text-zinc-500 ml-1">
-                    Mbps
-                  </span>
-                </p>
-              </div>
+                    <span
+                      className={`text-[13px] font-mono font-semibold tabular-nums shrink-0 ${
+                        srv.status === "excellent"
+                          ? "text-emerald-300"
+                          : srv.status === "good"
+                          ? "text-amber-300"
+                          : "text-rose-400"
+                      }`}
+                    >
+                      {srv.pingMs !== null ? `${srv.pingMs.toFixed(0)}ms` : "—"}
+                    </span>
+                  </div>
+                ))
+              )}
             </div>
-
-            {speedResult && (
-              <p className="text-[11px] text-zinc-500 flex items-center justify-between">
-                <span>Test server: {speedResult.server}</span>
-                <span className="text-emerald-400">
-                  {speedResult.pingMs < 25
-                    ? "Excellent for competitive gaming"
-                    : speedResult.pingMs < 55
-                    ? "Good latency for online play"
-                    : "Elevated ping — try a faster DNS or Ethernet"}
-                </span>
-              </p>
-            )}
           </div>
 
-          {/* DNS Benchmark & Optimizer */}
+          {/* DNS Benchmark & Switcher */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <Globe className="w-4.5 h-4.5 text-cyan-400" />
+                <Globe className="w-4 h-4 text-cyan-400" />
                 <div>
                   <h2 className="text-[14.5px] font-semibold text-zinc-100">
-                    Gaming DNS Benchmark &amp; 1-Click Switcher
+                    Gaming DNS Switcher
                   </h2>
                   <p className="text-[12px] text-zinc-400">
-                    Test real TCP latency from your PC and switch active
-                    adapters cleanly (100% reversible to ISP DHCP).
+                    Compare DNS latency and switch active adapters cleanly (100%
+                    reversible).
                   </p>
                 </div>
               </div>
@@ -608,7 +611,7 @@ export function ToolsView({
                   type="button"
                   onClick={handleFlushDns}
                   disabled={flushingDns}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-60"
                 >
                   {flushingDns ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -622,17 +625,17 @@ export function ToolsView({
                   type="button"
                   onClick={() => handleApplyDns("dhcp")}
                   disabled={Boolean(applyingDnsId)}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-60"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Restore DHCP</span>
+                  <span>DHCP</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleBenchmarkDns}
                   disabled={benchmarkingDns}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-cyan-500/12 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/25 transition-colors cursor-pointer disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11.5px] font-medium bg-cyan-500/12 hover:bg-cyan-500/20 text-cyan-300 border border-cyan-500/25 transition-colors cursor-pointer disabled:opacity-60"
                 >
                   {benchmarkingDns ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -645,91 +648,82 @@ export function ToolsView({
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-              {dnsList.length === 0 && benchmarkingDns ? (
-                <div className="md:col-span-2 py-8 text-center text-[12.5px] text-zinc-500">
-                  Measuring DNS server latencies...
-                </div>
-              ) : (
-                dnsList.map((dns) => {
-                  const isFastest = dns.id === fastestDnsId;
-                  const isApplying = applyingDnsId === dns.id;
-                  return (
-                    <div
-                      key={dns.id}
-                      className={`rounded-xl p-3.5 border flex items-center justify-between gap-3 transition-colors ${
-                        isFastest
-                          ? "bg-emerald-500/[0.06] border-emerald-500/30"
-                          : "bg-white/[0.02] border-white/[0.06]"
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[13px] font-semibold text-zinc-100">
-                            {dns.name}
-                          </span>
-                          {isFastest && (
-                            <span className="text-[9.5px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
-                              Fastest
-                            </span>
-                          )}
-                        </div>
-                        <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
-                          {dns.primary} · {dns.secondary}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <span
-                          className={`text-[13px] font-mono font-semibold tabular-nums ${
-                            dns.reachable
-                              ? isFastest
-                                ? "text-emerald-300"
-                                : "text-zinc-200"
-                              : "text-rose-400"
-                          }`}
-                        >
-                          {dns.avgMs !== null ? `${dns.avgMs.toFixed(1)} ms` : "Timeout"}
+              {dnsList.map((dns) => {
+                const isFastest = dns.id === fastestDnsId;
+                const isApplying = applyingDnsId === dns.id;
+                return (
+                  <div
+                    key={dns.id}
+                    className={`rounded-xl p-3.5 border flex items-center justify-between gap-3 ${
+                      isFastest
+                        ? "bg-emerald-500/[0.05] border-emerald-500/25"
+                        : "bg-white/[0.02] border-white/[0.06]"
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="text-[13px] font-semibold text-zinc-100">
+                          {dns.name}
                         </span>
-
-                        <button
-                          type="button"
-                          onClick={() => handleApplyDns(dns.id)}
-                          disabled={Boolean(applyingDnsId) || !isElevated}
-                          title={
-                            isElevated
-                              ? `Apply ${dns.name} DNS`
-                              : "Requires Administrator elevation"
-                          }
-                          className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-white/[0.06] hover:bg-emerald-500/20 hover:text-emerald-300 text-zinc-200 border border-white/[0.08] hover:border-emerald-500/30 transition-colors cursor-pointer disabled:opacity-50"
-                        >
-                          {isApplying ? "Applying..." : "Apply"}
-                        </button>
+                        {isFastest && (
+                          <span className="text-[9.5px] font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300">
+                            Fastest
+                          </span>
+                        )}
                       </div>
+                      <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
+                        {dns.primary} · {dns.secondary}
+                      </p>
                     </div>
-                  );
-                })
-              )}
+
+                    <div className="flex items-center gap-2.5 shrink-0">
+                      <span
+                        className={`text-[13px] font-mono font-semibold tabular-nums ${
+                          dns.reachable
+                            ? isFastest
+                              ? "text-emerald-300"
+                              : "text-zinc-200"
+                            : "text-rose-400"
+                        }`}
+                      >
+                        {dns.avgMs !== null
+                          ? `${dns.avgMs.toFixed(1)} ms`
+                          : "Timeout"}
+                      </span>
+
+                      <button
+                        type="button"
+                        onClick={() => handleApplyDns(dns.id)}
+                        disabled={Boolean(applyingDnsId) || !isElevated}
+                        className="px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-white/[0.05] hover:bg-emerald-500/20 hover:text-emerald-300 text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        {isApplying ? "..." : "Apply"}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>
       )}
 
       {/* =================================================================== */}
-      {/* TAB 2: SAFE JUNK, TEMP & GPU SHADER CACHE CLEANER                   */}
+      {/* TAB 2: SAFE TEMP & GPU SHADER CACHE CLEANER                         */}
       {/* =================================================================== */}
       {subTab === "cleaner" && (
         <div className="space-y-4 animate-view-enter">
-          <div className="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4 border-emerald-500/15">
+          <div className="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-emerald-500/12 border border-emerald-500/25 flex items-center justify-center text-emerald-400">
                 <HardDrive className="w-5 h-5" />
               </div>
               <div>
                 <h2 className="text-[15px] font-semibold text-zinc-100">
-                  Safe Temp &amp; GPU Shader Cache Cleaner
+                  Temp &amp; GPU Shader Cache Cleaner
                 </h2>
                 <p className="text-[12px] text-zinc-400">
-                  Selected to reclaim:{" "}
+                  Selected:{" "}
                   <strong className="font-mono tabular-nums text-emerald-300">
                     {totalSelectedMb.toFixed(1)} MB
                   </strong>{" "}
@@ -759,7 +753,7 @@ export function ToolsView({
                 disabled={
                   cleaningJunk || scanningJunk || selectedCleanIds.length === 0
                 }
-                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 shadow-[0_0_18px_rgba(16,185,129,0.28)] transition-all cursor-pointer disabled:opacity-50"
+                className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 transition-all cursor-pointer disabled:opacity-50"
               >
                 {cleaningJunk ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -769,14 +763,14 @@ export function ToolsView({
                 <span>
                   {cleaningJunk
                     ? "Cleaning..."
-                    : `Clean Selected (${totalSelectedMb.toFixed(0)} MB)`}
+                    : `Clean (${totalSelectedMb.toFixed(0)} MB)`}
                 </span>
               </button>
             </div>
           </div>
 
           {lastCleanResult && (
-            <div className="glass-panel rounded-xl px-4 py-3 border-emerald-500/25 flex items-center justify-between text-[12.5px] text-emerald-300 animate-view-enter">
+            <div className="glass-panel rounded-xl px-4 py-2.5 border-emerald-500/25 flex items-center justify-between text-[12.5px] text-emerald-300 animate-view-enter">
               <div className="flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 shrink-0" />
                 <span>{lastCleanResult.message}</span>
@@ -791,9 +785,9 @@ export function ToolsView({
             </div>
           )}
 
-          <div className="space-y-2.5">
+          <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
             {scanningJunk && cleanCategories.length === 0 ? (
-              <div className="glass-panel rounded-2xl p-10 text-center text-[13px] text-zinc-500">
+              <div className="p-10 text-center text-[13px] text-zinc-500">
                 Scanning Windows Temp and GPU Shader Caches...
               </div>
             ) : (
@@ -802,11 +796,11 @@ export function ToolsView({
                 return (
                   <label
                     key={cat.id}
-                    className={`glass-panel rounded-2xl p-4 flex items-center justify-between gap-4 transition-colors ${
+                    className={`px-4 py-3.5 flex items-center justify-between gap-4 transition-colors ${
                       cat.available
-                        ? "cursor-pointer hover:border-white/[0.14]"
-                        : "opacity-50 cursor-not-allowed"
-                    } ${checked ? "border-emerald-500/25" : ""}`}
+                        ? "cursor-pointer hover:bg-white/[0.02]"
+                        : "opacity-45 cursor-not-allowed"
+                    }`}
                   >
                     <div className="flex items-start gap-3 min-w-0">
                       <input
@@ -817,16 +811,9 @@ export function ToolsView({
                         className="mt-1 accent-emerald-500 w-4 h-4 rounded cursor-pointer"
                       />
                       <div className="min-w-0">
-                        <div className="flex items-center gap-2">
-                          <span className="text-[13.5px] font-medium text-zinc-100">
-                            {cat.title}
-                          </span>
-                          {!cat.available && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.04] text-zinc-500">
-                              Not present
-                            </span>
-                          )}
-                        </div>
+                        <span className="text-[13.5px] font-medium text-zinc-100">
+                          {cat.title}
+                        </span>
                         <p className="text-[12px] text-zinc-400 mt-0.5">
                           {cat.description}
                         </p>
@@ -834,7 +821,7 @@ export function ToolsView({
                     </div>
 
                     <div className="text-right shrink-0">
-                      <p className="text-[14px] font-semibold font-mono tabular-nums text-zinc-100">
+                      <p className="text-[13.5px] font-semibold font-mono tabular-nums text-zinc-100">
                         {cat.sizeMb.toFixed(1)} MB
                       </p>
                       <p className="text-[11px] font-mono text-zinc-500 tabular-nums">
@@ -850,24 +837,20 @@ export function ToolsView({
       )}
 
       {/* =================================================================== */}
-      {/* TAB 3: WINDOWS STARTUP APPS MANAGER                                 */}
+      {/* TAB 3: STARTUP APPS MANAGER                                         */}
       {/* =================================================================== */}
       {subTab === "startup" && (
         <div className="space-y-4 animate-view-enter">
-          <div className="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl bg-cyan-500/12 border border-cyan-500/25 flex items-center justify-center text-cyan-400">
-                <Power className="w-5 h-5" />
-              </div>
-              <div>
-                <h2 className="text-[15px] font-semibold text-zinc-100">
-                  Windows Startup Apps Manager
-                </h2>
-                <p className="text-[12px] text-zinc-400">
-                  Uses official Windows <code>StartupApproved\Run</code> flags —
-                  non-destructive, 100% reversible, identical to Task Manager.
-                </p>
-              </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="relative flex-1 min-w-[200px]">
+              <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={startupQuery}
+                onChange={(e) => setStartupQuery(e.target.value)}
+                placeholder={`Filter ${startupApps.length} startup app(s)...`}
+                className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+              />
             </div>
 
             <button
@@ -885,39 +868,39 @@ export function ToolsView({
             </button>
           </div>
 
-          <div className="space-y-2">
+          <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
             {loadingStartup && startupApps.length === 0 ? (
-              <div className="glass-panel rounded-2xl p-10 text-center text-[13px] text-zinc-500">
+              <div className="p-10 text-center text-[13px] text-zinc-500">
                 Reading Windows startup entries...
               </div>
-            ) : startupApps.length === 0 ? (
-              <div className="glass-panel rounded-2xl p-10 text-center text-[13px] text-zinc-500">
-                No startup applications found in Registry Run keys.
+            ) : filteredStartup.length === 0 ? (
+              <div className="p-10 text-center text-[13px] text-zinc-500">
+                No matching startup applications found.
               </div>
             ) : (
-              startupApps.map((app) => {
+              filteredStartup.map((app) => {
                 const isBusy = busyStartupId === app.id;
                 return (
                   <div
                     key={app.id}
-                    className="glass-panel rounded-2xl px-4 py-3.5 flex items-center justify-between gap-4"
+                    className="px-4 py-3.5 flex items-center justify-between gap-4 hover:bg-white/[0.02] transition-colors"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="text-[13.5px] font-medium text-zinc-100 truncate">
                           {app.name}
                         </span>
-                        <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/[0.04] text-zinc-400 border border-white/[0.06]">
-                          {app.scope === "machine" ? "All Users" : "Current User"}
+                        <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/[0.04] text-zinc-400">
+                          {app.scope === "machine" ? "All Users" : "User"}
                         </span>
                         {app.isProtected && (
-                          <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300 border border-emerald-500/25">
+                          <span className="inline-flex items-center gap-1 text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300">
                             <Shield className="w-2.5 h-2.5" />
                             Protected
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] font-mono text-zinc-500 truncate mt-1">
+                      <p className="text-[11px] font-mono text-zinc-500 truncate mt-0.5">
                         {app.command}
                       </p>
                     </div>
@@ -928,14 +911,7 @@ export function ToolsView({
                       aria-checked={app.enabled}
                       disabled={app.isProtected || isBusy}
                       onClick={() => handleToggleStartup(app)}
-                      title={
-                        app.isProtected
-                          ? "Protected system/anti-cheat startup entry"
-                          : app.enabled
-                          ? "Disable at Windows startup"
-                          : "Enable at Windows startup"
-                      }
-                      className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                      className={`relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full border transition-colors ${
                         app.isProtected
                           ? "opacity-40 cursor-not-allowed bg-emerald-500/30 border-emerald-500/30"
                           : app.enabled
@@ -945,7 +921,7 @@ export function ToolsView({
                     >
                       <span
                         className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                          app.enabled ? "translate-x-5" : "translate-x-1"
+                          app.enabled ? "translate-x-5" : "translate-x-0.5"
                         }`}
                       />
                     </button>
@@ -957,16 +933,13 @@ export function ToolsView({
         </div>
       )}
 
-      {/* Safety Footer */}
-      <div className="glass-panel rounded-2xl p-4 flex items-start gap-3 border-emerald-500/15">
-        <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
-        <p className="text-[12px] text-zinc-400 leading-relaxed">
-          <strong className="text-zinc-200 font-medium">
-            100% Safe &amp; Anti-Cheat Compliant:
-          </strong>{" "}
-          All network, cleanup, and startup tools use standard Windows APIs and
-          never touch game files, drivers, or anti-cheat services.
-        </p>
+      {/* Subtle Safety Footnote */}
+      <div className="rounded-xl px-4 py-3 bg-white/[0.02] border border-white/[0.06] flex items-center gap-2.5 text-[12px] text-zinc-400">
+        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        <span>
+          100% Safe &amp; Anti-Cheat Compliant — uses standard Windows APIs and
+          never touches game files or anti-cheat services.
+        </span>
       </div>
     </section>
   );

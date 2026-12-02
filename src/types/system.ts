@@ -143,6 +143,7 @@ export interface DebloatTweakStatus {
   registryHint: string;
   enabled: boolean;
   requiresAdmin: boolean;
+  applyMode: "instant" | "next-launch" | "explorer" | "reboot" | string;
 }
 
 export interface RestorePointResult {
@@ -272,6 +273,26 @@ export interface DnsBenchmarkItem {
   secondary: string;
   avgMs: number | null;
   reachable: boolean;
+}
+
+export interface GameServerPingItem {
+  id: string;
+  name: string;
+  region: string;
+  pingMs: number | null;
+  jitterMs: number | null;
+  status: "excellent" | "good" | "high" | "offline" | string;
+}
+
+export interface SpeedtestProgress {
+  phase: "ping" | "download" | "upload" | "done" | string;
+  progressPercent: number;
+  currentMbps: number;
+  pingMs: number | null;
+  jitterMs: number | null;
+  downloadMbps: number | null;
+  uploadMbps: number | null;
+  server: string;
 }
 
 export interface SpeedtestResult {
