@@ -1,7 +1,9 @@
-//! Game / Focus Mode process suspension engine using Windows `ntdll.dll`
-//! (`NtSuspendProcess` / `NtResumeProcess`) with hard-coded Safety Lock
-//! enforcement and persistent target configuration.
+//! Game / Focus Mode process control engine using Windows `ntdll.dll`
+//! (`NtSuspendProcess` / `NtResumeProcess`) AND Windows EcoQoS Efficiency Mode
+//! (`SetProcessInformation(ProcessPowerThrottling)` + `BELOW_NORMAL_PRIORITY_CLASS`)
+//! with hard-coded Safety Lock enforcement and persistent target configuration.
 
+use crate::gaming_boost::{apply_eco_qos, restore_eco_qos};
 use crate::safety::{is_protected_process, normalize_process_name, protection_reason};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -11,6 +13,14 @@ use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 
 const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum TargetActionMode {
+    #[default]
+    Suspend,
+    EcoQos,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FocusTarget {
@@ -18,13 +28,16 @@ pub struct FocusTarget {
     pub label: String,
     pub category: String,
     pub enabled: bool,
+    #[serde(default)]
+    pub mode: TargetActionMode,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct SuspendedProcessSummary {
+pub struct ManagedProcessSummary {
     pub exe_name: String,
     pub pid_count: usize,
+    pub mode: TargetActionMode,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -33,7 +46,8 @@ pub struct FocusModeStatus {
     pub active: bool,
     pub targets: Vec<FocusTarget>,
     pub suspended_pid_count: usize,
-    pub suspended_apps: Vec<SuspendedProcessSummary>,
+    pub eco_pid_count: usize,
+    pub suspended_apps: Vec<ManagedProcessSummary>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -62,9 +76,10 @@ pub struct RunningProcessGroup {
 }
 
 #[derive(Debug, Clone)]
-struct SuspendedPidRecord {
+struct ManagedPidRecord {
     pid: u32,
     exe_name: String,
+    mode: TargetActionMode,
 }
 
 // ---------------------------------------------------------------------------
@@ -85,7 +100,6 @@ mod nt_native {
         nt_resume: NtSuspendResumeFn,
     }
 
-    // Safe: ntdll.dll module handle and exported C function pointers are process-global & thread-safe.
     unsafe impl Send for NtProcessApi {}
     unsafe impl Sync for NtProcessApi {}
 
@@ -176,7 +190,7 @@ mod nt_native {
 pub struct FocusModeManager {
     active: bool,
     targets: Vec<FocusTarget>,
-    suspended: Vec<SuspendedPidRecord>,
+    managed: Vec<ManagedPidRecord>,
     config_path: Option<PathBuf>,
 }
 
@@ -187,90 +201,105 @@ fn default_targets() -> Vec<FocusTarget> {
             label: "Google Chrome".into(),
             category: "Browser".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "msedge.exe".into(),
             label: "Microsoft Edge".into(),
             category: "Browser".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "firefox.exe".into(),
             label: "Mozilla Firefox".into(),
             category: "Browser".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "brave.exe".into(),
             label: "Brave Browser".into(),
             category: "Browser".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "opera.exe".into(),
             label: "Opera / Opera GX".into(),
             category: "Browser".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "epicgameslauncher.exe".into(),
             label: "Epic Games Launcher".into(),
             category: "Launcher".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "battlenet.exe".into(),
             label: "Battle.net".into(),
             category: "Launcher".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "upc.exe".into(),
             label: "Ubisoft Connect".into(),
             category: "Launcher".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "eadesktop.exe".into(),
             label: "EA App".into(),
             category: "Launcher".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "steamwebhelper.exe".into(),
             label: "Steam WebHelper".into(),
             category: "Launcher".into(),
             enabled: false,
+            mode: TargetActionMode::EcoQos,
         },
         FocusTarget {
             exe_name: "discord.exe".into(),
             label: "Discord".into(),
             category: "Comunicação".into(),
-            enabled: false,
+            enabled: true,
+            mode: TargetActionMode::EcoQos,
         },
         FocusTarget {
             exe_name: "spotify.exe".into(),
             label: "Spotify".into(),
             category: "Multimédia".into(),
-            enabled: false,
+            enabled: true,
+            mode: TargetActionMode::EcoQos,
         },
         FocusTarget {
             exe_name: "onedrive.exe".into(),
             label: "Microsoft OneDrive".into(),
             category: "Sync / Atualizador".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "teams.exe".into(),
             label: "Microsoft Teams".into(),
             category: "Comunicação".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "slack.exe".into(),
             label: "Slack".into(),
             category: "Comunicação".into(),
             enabled: true,
+            mode: TargetActionMode::Suspend,
         },
     ]
 }
@@ -283,7 +312,6 @@ impl FocusModeManager {
             .and_then(|path| fs::read_to_string(path).ok())
             .and_then(|raw| serde_json::from_str::<Vec<FocusTarget>>(&raw).ok())
             .map(|loaded| {
-                // Always filter out anything blocked by Safety Lock, even if manually edited on disk
                 loaded
                     .into_iter()
                     .filter(|t| !is_protected_process(&t.exe_name, None))
@@ -295,7 +323,7 @@ impl FocusModeManager {
         Self {
             active: false,
             targets,
-            suspended: Vec::new(),
+            managed: Vec::new(),
             config_path,
         }
     }
@@ -316,28 +344,42 @@ impl FocusModeManager {
     }
 
     pub fn status(&self) -> FocusModeStatus {
-        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
-        for rec in &self.suspended {
-            *counts.entry(rec.exe_name.clone()).or_insert(0) += 1;
+        let mut grouped: BTreeMap<String, (usize, TargetActionMode)> = BTreeMap::new();
+        let mut suspended_pid_count = 0usize;
+        let mut eco_pid_count = 0usize;
+
+        for rec in &self.managed {
+            match rec.mode {
+                TargetActionMode::Suspend => suspended_pid_count += 1,
+                TargetActionMode::EcoQos => eco_pid_count += 1,
+            }
+            let entry = grouped.entry(rec.exe_name.clone()).or_insert((0, rec.mode));
+            entry.0 += 1;
         }
 
-        let suspended_apps = counts
+        let suspended_apps = grouped
             .into_iter()
-            .map(|(exe_name, pid_count)| SuspendedProcessSummary {
+            .map(|(exe_name, (pid_count, mode))| ManagedProcessSummary {
                 exe_name,
                 pid_count,
+                mode,
             })
             .collect();
 
         FocusModeStatus {
             active: self.active,
             targets: self.targets.clone(),
-            suspended_pid_count: self.suspended.len(),
+            suspended_pid_count,
+            eco_pid_count,
             suspended_apps,
         }
     }
 
-    pub fn set_target_enabled(&mut self, exe_name: &str, enabled: bool) -> Result<FocusModeStatus, String> {
+    pub fn set_target_enabled(
+        &mut self,
+        exe_name: &str,
+        enabled: bool,
+    ) -> Result<FocusModeStatus, String> {
         let normalized = normalize_process_name(exe_name);
         if let Some(target) = self
             .targets
@@ -352,7 +394,32 @@ impl FocusModeManager {
         }
     }
 
-    pub fn add_target(&mut self, exe_name: &str, label: Option<String>, category: Option<String>) -> Result<FocusModeStatus, String> {
+    pub fn set_target_mode(
+        &mut self,
+        exe_name: &str,
+        mode: TargetActionMode,
+    ) -> Result<FocusModeStatus, String> {
+        let normalized = normalize_process_name(exe_name);
+        if let Some(target) = self
+            .targets
+            .iter_mut()
+            .find(|t| normalize_process_name(&t.exe_name) == normalized)
+        {
+            target.mode = mode;
+            self.persist_targets();
+            Ok(self.status())
+        } else {
+            Err(format!("Alvo '{exe_name}' não encontrado na lista."))
+        }
+    }
+
+    pub fn add_target(
+        &mut self,
+        exe_name: &str,
+        label: Option<String>,
+        category: Option<String>,
+        mode: Option<TargetActionMode>,
+    ) -> Result<FocusModeStatus, String> {
         let normalized = normalize_process_name(exe_name);
         if normalized.is_empty() {
             return Err("Nome do processo inválido.".to_string());
@@ -364,10 +431,9 @@ impl FocusModeManager {
             format!("{normalized}.exe")
         };
 
-        // Safety Lock enforcement before even allowing it in the target list
         if let Some(reason) = protection_reason(&canonical, None) {
             return Err(format!(
-                "Safety Lock: '{canonical}' está protegido ({reason}) e não pode ser suspenso."
+                "Safety Lock: '{canonical}' está protegido ({reason}) e não pode ser alterado."
             ));
         }
 
@@ -377,6 +443,9 @@ impl FocusModeManager {
             .find(|t| normalize_process_name(&t.exe_name) == canonical)
         {
             existing.enabled = true;
+            if let Some(m) = mode {
+                existing.mode = m;
+            }
             self.persist_targets();
             return Ok(self.status());
         }
@@ -396,6 +465,7 @@ impl FocusModeManager {
             label: clean_label,
             category: clean_category,
             enabled: true,
+            mode: mode.unwrap_or(TargetActionMode::Suspend),
         });
 
         self.persist_targets();
@@ -416,20 +486,17 @@ impl FocusModeManager {
         Ok(self.status())
     }
 
-    /// Suspends all running instances of enabled targets (enforcing Safety Lock per PID).
-    pub fn activate(&mut self) -> Result<FocusToggleResult, String> {
-        let enabled_names: HashSet<String> = self
+    /// Activates Focus Mode: suspends `Suspend` targets and applies `EcoQoS` to `EcoQos` targets.
+    /// Strictly enforces Safety Lock AND never touches executables in `exclude_exes` (active games/triggers).
+    pub fn activate(&mut self, exclude_exes: &HashSet<String>) -> Result<FocusToggleResult, String> {
+        let target_modes: BTreeMap<String, TargetActionMode> = self
             .targets
             .iter()
             .filter(|t| t.enabled)
-            .map(|t| normalize_process_name(&t.exe_name))
+            .map(|t| (normalize_process_name(&t.exe_name), t.mode))
             .collect();
 
-        if enabled_names.is_empty() {
-            return Err("Seleciona pelo menos um processo na lista antes de ativar o Focus Mode.".to_string());
-        }
-
-        let already_suspended: HashSet<u32> = self.suspended.iter().map(|r| r.pid).collect();
+        let already_managed: HashSet<u32> = self.managed.iter().map(|r| r.pid).collect();
 
         let mut sys = System::new_with_specifics(RefreshKind::nothing());
         sys.refresh_processes_specifics(
@@ -445,28 +512,34 @@ impl FocusModeManager {
 
         for (pid, proc_info) in sys.processes() {
             let raw_pid = pid.as_u32();
-            if already_suspended.contains(&raw_pid) {
+            if already_managed.contains(&raw_pid) {
                 continue;
             }
 
             let name = normalize_process_name(&proc_info.name().to_string_lossy());
-            if !enabled_names.contains(&name) {
+            let Some(&mode) = target_modes.get(&name) else {
                 continue;
-            }
+            };
 
-            // Mandatory Safety Lock verification per PID right before NtSuspendProcess
-            if is_protected_process(&name, Some(raw_pid)) {
+            // Anti-Cheat & Game Safety: NEVER touch protected processes or any game/trigger .exe
+            if exclude_exes.contains(&name) || is_protected_process(&name, Some(raw_pid)) {
                 skipped_protected += 1;
                 continue;
             }
 
-            match nt_native::suspend_pid(raw_pid) {
+            let op_result = match mode {
+                TargetActionMode::Suspend => nt_native::suspend_pid(raw_pid),
+                TargetActionMode::EcoQos => apply_eco_qos(raw_pid),
+            };
+
+            match op_result {
                 Ok(()) => {
                     affected_pids += 1;
                     affected_apps_set.insert(name.clone());
-                    self.suspended.push(SuspendedPidRecord {
+                    self.managed.push(ManagedPidRecord {
                         pid: raw_pid,
                         exe_name: name,
+                        mode,
                     });
                 }
                 Err(_) => {
@@ -479,10 +552,10 @@ impl FocusModeManager {
         let affected_apps = affected_apps_set.len();
         let message = if affected_pids > 0 {
             format!(
-                "Focus Mode ativo: {affected_pids} processo(s) ({affected_apps} app(s)) suspensos com segurança."
+                "Focus Mode ativo: {affected_pids} processo(s) ({affected_apps} app(s)) otimizados com segurança."
             )
         } else {
-            "Focus Mode ativo: nenhum dos processos selecionados estava em execução neste momento."
+            "Focus Mode ativo: boosts de sistema aplicados (nenhuma app da lista estava em execução)."
                 .to_string()
         };
 
@@ -497,38 +570,42 @@ impl FocusModeManager {
         })
     }
 
-    /// Resumes every PID previously suspended by ZeroNoise via `NtResumeProcess`.
+    /// Resumes every suspended PID and restores every EcoQoS PID back to normal.
     pub fn deactivate(&mut self) -> FocusToggleResult {
-        let mut resumed_pids = 0usize;
+        let mut restored_pids = 0usize;
         let mut failed_pids = 0usize;
-        let mut resumed_apps: HashSet<String> = HashSet::new();
+        let mut restored_apps: HashSet<String> = HashSet::new();
 
-        for rec in self.suspended.drain(..) {
-            match nt_native::resume_pid(rec.pid) {
+        for rec in self.managed.drain(..) {
+            let op_result = match rec.mode {
+                TargetActionMode::Suspend => nt_native::resume_pid(rec.pid),
+                TargetActionMode::EcoQos => restore_eco_qos(rec.pid),
+            };
+
+            match op_result {
                 Ok(()) => {
-                    resumed_pids += 1;
-                    resumed_apps.insert(rec.exe_name);
+                    restored_pids += 1;
+                    restored_apps.insert(rec.exe_name);
                 }
                 Err(_) => {
-                    // Process may have exited externally while suspended; safe to continue
                     failed_pids += 1;
                 }
             }
         }
 
         self.active = false;
-        let affected_apps = resumed_apps.len();
-        let message = if resumed_pids > 0 {
+        let affected_apps = restored_apps.len();
+        let message = if restored_pids > 0 {
             format!(
-                "Focus Mode desativado: {resumed_pids} processo(s) ({affected_apps} app(s)) retomados exatamente onde estavam."
+                "Focus Mode desativado: {restored_pids} processo(s) ({affected_apps} app(s)) e boosts restaurados."
             )
         } else {
-            "Focus Mode desativado: nenhum processo suspenso por retomar.".to_string()
+            "Focus Mode desativado: boosts de sistema revertidos ao normal.".to_string()
         };
 
         FocusToggleResult {
             active: false,
-            affected_pids: resumed_pids,
+            affected_pids: restored_pids,
             affected_apps,
             failed_pids,
             skipped_protected: 0,
@@ -537,14 +614,12 @@ impl FocusModeManager {
         }
     }
 
-    /// Emergency resume invoked before application shutdown so no processes stay frozen.
     pub fn resume_all_on_exit(&mut self) {
-        if !self.suspended.is_empty() || self.active {
+        if !self.managed.is_empty() || self.active {
             let _ = self.deactivate();
         }
     }
 
-    /// Lists running processes grouped by executable name, sorted by total RAM usage descending.
     pub fn list_running_processes(&self) -> Vec<RunningProcessGroup> {
         let mut sys = System::new_with_specifics(RefreshKind::nothing());
         sys.refresh_processes_specifics(
@@ -553,8 +628,8 @@ impl FocusModeManager {
             ProcessRefreshKind::nothing().with_memory(),
         );
 
-        let suspended_names: HashSet<String> = self
-            .suspended
+        let managed_names: HashSet<String> = self
+            .managed
             .iter()
             .map(|r| normalize_process_name(&r.exe_name))
             .collect();
@@ -604,7 +679,7 @@ impl FocusModeManager {
                     memory_mb: ((acc.memory_bytes as f64 / BYTES_PER_MB) * 10.0).round() / 10.0,
                     is_protected: acc.protected_reason.is_some(),
                     protection_reason: acc.protected_reason.map(|r| r.to_string()),
-                    is_suspended: suspended_names.contains(&norm),
+                    is_suspended: managed_names.contains(&norm),
                     in_targets: target.is_some(),
                     target_enabled: target.map(|t| t.enabled).unwrap_or(false),
                 }

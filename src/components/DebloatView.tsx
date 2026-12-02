@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Gamepad2,
   Loader2,
   PackageX,
   RefreshCw,
@@ -75,7 +76,6 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
     try {
       const list = await invoke<AppxPackageInfo[]>("list_safe_appx_packages");
       setAppxList(list);
-      // Clear selections for packages no longer installed
       setSelectedAppx((prev) =>
         prev.filter((name) =>
           list.some((item) => item.packageName === name && item.installed)
@@ -136,16 +136,14 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
       setActionFeedback({
         kind: "success",
         text: nextEnable
-          ? `'${tweak.title}' aplicado com sucesso (reversível a qualquer momento).`
+          ? `'${tweak.title}' aplicado com sucesso (100% reversível).`
           : `'${tweak.title}' revertido para a definição padrão do Windows.`,
       });
     } catch (err) {
       setActionFeedback({
         kind: "error",
         text:
-          typeof err === "string"
-            ? err
-            : `Erro ao alterar '${tweak.title}'.`,
+          typeof err === "string" ? err : `Erro ao alterar '${tweak.title}'.`,
       });
     } finally {
       setBusyTweakId(null);
@@ -162,6 +160,8 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
   };
 
   const installedAppx = appxList.filter((item) => item.installed);
+  const gamingTweaks = tweaks.filter((t) => t.category === "gaming");
+  const privacyTweaks = tweaks.filter((t) => t.category !== "gaming");
 
   const handleSelectAllInstalled = () => {
     setConfirmRemoveAppx(false);
@@ -188,7 +188,10 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         packageNames: selectedAppx,
       });
       setActionFeedback({
-        kind: res.failed.length > 0 && res.removed.length === 0 ? "error" : "success",
+        kind:
+          res.failed.length > 0 && res.removed.length === 0
+            ? "error"
+            : "success",
         text: res.message,
       });
       await loadAppx();
@@ -205,6 +208,68 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
     }
   };
 
+  const renderTweakRow = (tweak: DebloatTweakStatus) => {
+    const isBusy = busyTweakId === tweak.id;
+    const adminWarn = tweak.requiresAdmin && !isElevated;
+
+    return (
+      <div
+        key={tweak.id}
+        className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-white/[0.02] transition-colors"
+      >
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[13.5px] font-medium text-zinc-100">
+              {tweak.title}
+            </span>
+            {tweak.enabled && (
+              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
+                Aplicado
+              </span>
+            )}
+            {adminWarn && (
+              <span
+                title="Requer executar o ZeroNoise como Administrador"
+                className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25"
+              >
+                Requer Admin
+              </span>
+            )}
+          </div>
+          <p className="text-[12px] text-zinc-400 leading-relaxed">
+            {tweak.description}
+          </p>
+          <p className="text-[10.5px] font-mono text-zinc-500">
+            {tweak.registryHint}
+          </p>
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={tweak.enabled}
+          disabled={Boolean(busyTweakId)}
+          onClick={() => handleToggleTweak(tweak)}
+          className={`w-11 h-6 rounded-full transition-colors relative shrink-0 cursor-pointer disabled:opacity-50 ${
+            tweak.enabled
+              ? "bg-emerald-500"
+              : "bg-zinc-800 border border-white/[0.1]"
+          }`}
+        >
+          {isBusy ? (
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-white absolute top-1.25 left-3.5" />
+          ) : (
+            <span
+              className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-1 ${
+                tweak.enabled ? "translate-x-6" : "translate-x-1"
+              }`}
+            />
+          )}
+        </button>
+      </div>
+    );
+  };
+
   return (
     <section
       key="debloat"
@@ -213,11 +278,11 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
       {/* Header */}
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-          Debloat Seguro e 100% Reversível
+          Gaming Tweaks &amp; Debloat Seguro
         </h1>
         <p className="text-[13px] text-zinc-400 mt-1">
-          Ajustes cirúrgicos com leitura do estado real no Registo do Windows e
-          limpeza seletiva apenas de bloatware não essencial.
+          Otimizações de gaming e privacidade 100% reversíveis com leitura real
+          do Registo — sempre seguras para todos os anti-cheats.
         </p>
       </div>
 
@@ -328,13 +393,13 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         </div>
       )}
 
-      {/* Section 1: Reversible Registry & Power Plan Toggles */}
+      {/* Section 1: Gaming Registry Tweaks (Anti-Cheat Safe) */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Sliders className="w-4 h-4 text-emerald-400" />
+            <Gamepad2 className="w-4 h-4 text-emerald-400" />
             <h2 className="text-[14px] font-semibold text-zinc-100">
-              Toggles Seguros (Estado Real no Registo)
+              Otimização Gaming (100% Anti-Cheat Safe)
             </h2>
           </div>
 
@@ -352,77 +417,37 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         </div>
 
         <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
-          {loadingTweaks && tweaks.length === 0 ? (
+          {loadingTweaks && gamingTweaks.length === 0 ? (
             <div className="p-6 text-center text-[12.5px] text-zinc-500">
               A ler chaves do Registo do Windows...
             </div>
           ) : (
-            tweaks.map((tweak) => {
-              const isBusy = busyTweakId === tweak.id;
-              const adminWarn = tweak.requiresAdmin && !isElevated;
-
-              return (
-                <div
-                  key={tweak.id}
-                  className="flex items-center justify-between gap-4 px-4 py-3.5 hover:bg-white/[0.02] transition-colors"
-                >
-                  <div className="min-w-0 space-y-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-[13.5px] font-medium text-zinc-100">
-                        {tweak.title}
-                      </span>
-                      {tweak.enabled && (
-                        <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                          Aplicado
-                        </span>
-                      )}
-                      {adminWarn && (
-                        <span
-                          title="Requer executar o ZeroNoise como Administrador"
-                          className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25"
-                        >
-                          Requer Admin
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[12px] text-zinc-400 leading-relaxed">
-                      {tweak.description}
-                    </p>
-                    <p className="text-[10.5px] font-mono text-zinc-500">
-                      {tweak.registryHint}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={tweak.enabled}
-                    disabled={Boolean(busyTweakId)}
-                    onClick={() => handleToggleTweak(tweak)}
-                    className={`w-11 h-6 rounded-full transition-colors relative shrink-0 cursor-pointer disabled:opacity-50 ${
-                      tweak.enabled
-                        ? "bg-emerald-500"
-                        : "bg-zinc-800 border border-white/[0.1]"
-                    }`}
-                  >
-                    {isBusy ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-white absolute top-1.25 left-3.5" />
-                    ) : (
-                      <span
-                        className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-1 ${
-                          tweak.enabled ? "translate-x-6" : "translate-x-1"
-                        }`}
-                      />
-                    )}
-                  </button>
-                </div>
-              );
-            })
+            gamingTweaks.map(renderTweakRow)
           )}
         </div>
       </div>
 
-      {/* Section 2: Curated Safe Appx Bloatware Removal */}
+      {/* Section 2: Privacy & System Debloat Toggles */}
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <Sliders className="w-4 h-4 text-cyan-400" />
+          <h2 className="text-[14px] font-semibold text-zinc-100">
+            Privacidade &amp; Debloat do Sistema
+          </h2>
+        </div>
+
+        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
+          {loadingTweaks && privacyTweaks.length === 0 ? (
+            <div className="p-6 text-center text-[12.5px] text-zinc-500">
+              A ler chaves do Registo do Windows...
+            </div>
+          ) : (
+            privacyTweaks.map(renderTweakRow)
+          )}
+        </div>
+      </div>
+
+      {/* Section 3: Curated Safe Appx Bloatware Removal */}
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
@@ -560,12 +585,12 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         <Shield className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
         <p className="text-[12px] text-zinc-400 leading-relaxed">
           <strong className="text-zinc-200 font-medium">
-            Regra restrita de integridade:
+            Regra restrita de integridade &amp; Anti-Cheat:
           </strong>{" "}
           O ZeroNoise aplica uma <em>allowlist</em> fechada no backend e{" "}
           <strong className="text-zinc-200 font-medium">nunca toca</strong> no
-          Windows Defender, Windows Update, Edge WebView2 nem nos serviços core
-          da Microsoft Store ou Xbox.
+          Windows Defender, Windows Update, Edge WebView2, serviços core da
+          Microsoft Store/Xbox, <code>bcdedit</code> nem em proteções de kernel.
         </p>
       </div>
     </section>

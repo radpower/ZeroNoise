@@ -1,8 +1,8 @@
-//! Safe, surgical, and 100% reversible Windows Debloat module.
+//! Safe, surgical, and 100% reversible Windows Debloat & Gaming Registry module.
 //!
-//! Strict safety guarantees:
+//! Strict safety guarantees (100% Anti-Cheat Safe):
 //! - NEVER modifies Windows Defender, Windows Update, Edge WebView2,
-//!   or core Microsoft Store / Xbox services.
+//!   core Microsoft Store / Xbox services, bcdedit, or kernel security mitigations.
 //! - All Registry tweaks read live state directly from Windows Registry (`winreg`)
 //!   and cleanly revert to Windows defaults when disabled.
 //! - Appx removal enforces a strict hard-coded allowlist of non-essential bloatware.
@@ -13,6 +13,7 @@ use serde::Serialize;
 #[serde(rename_all = "camelCase")]
 pub struct DebloatTweakStatus {
     pub id: String,
+    pub category: String,
     pub title: String,
     pub description: String,
     pub registry_hint: String,
@@ -52,8 +53,6 @@ struct SafeAppxDef {
     description: &'static str,
 }
 
-/// Strict allowlist of non-essential Appx bloatware safe to remove.
-/// Core components (Defender, Update, WebView2, Store, Xbox) are NEVER included.
 const SAFE_APPX_ALLOWLIST: &[SafeAppxDef] = &[
     SafeAppxDef {
         package_name: "Clipchamp.Clipchamp",
@@ -113,8 +112,8 @@ mod win_impl {
     use std::io::ErrorKind;
     use std::os::windows::process::CommandExt;
     use std::process::Command;
-    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_SET_VALUE};
-    use winreg::{HKEY, RegKey};
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE};
+    use winreg::{RegKey, HKEY};
 
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     const ULTIMATE_PERF_BASE_GUID: &str = "e9a42b02-d5df-448d-aa00-03f14749eb61";
@@ -134,7 +133,22 @@ mod win_impl {
         key.get_value::<u32, _>(name).ok()
     }
 
+    fn read_string(root: HKEY, subkey: &str, name: &str) -> Option<String> {
+        let hive = RegKey::predef(root);
+        let key = hive.open_subkey(subkey).ok()?;
+        key.get_value::<String, _>(name).ok()
+    }
+
     fn write_dword(root: HKEY, subkey: &str, name: &str, value: u32) -> Result<(), String> {
+        let hive = RegKey::predef(root);
+        let (key, _) = hive
+            .create_subkey(subkey)
+            .map_err(|e| format!("Erro ao abrir/criar chave '{subkey}': {e}"))?;
+        key.set_value(name, &value)
+            .map_err(|e| format!("Erro ao escrever '{name}' em '{subkey}': {e}"))
+    }
+
+    fn write_string(root: HKEY, subkey: &str, name: &str, value: &str) -> Result<(), String> {
         let hive = RegKey::predef(root);
         let (key, _) = hive
             .create_subkey(subkey)
@@ -156,7 +170,8 @@ mod win_impl {
         }
     }
 
-    // --- 1. Telemetry ---
+    // --- Privacy & System Tweaks ---
+
     fn is_telemetry_disabled() -> bool {
         read_dword(
             HKEY_LOCAL_MACHINE,
@@ -207,7 +222,6 @@ mod win_impl {
         Ok(())
     }
 
-    // --- 2. Bing Search & Start Menu Ads ---
     fn is_bing_start_ads_disabled() -> bool {
         let policy_disabled = read_dword(
             HKEY_CURRENT_USER,
@@ -231,6 +245,7 @@ mod win_impl {
     }
 
     fn set_bing_start_ads_disabled(disable: bool) -> Result<(), String> {
+        let cdm = r"SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
         if disable {
             write_dword(
                 HKEY_CURRENT_USER,
@@ -244,7 +259,6 @@ mod win_impl {
                 "BingSearchEnabled",
                 0,
             )?;
-            let cdm = r"SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
             write_dword(HKEY_CURRENT_USER, cdm, "SystemPaneSuggestionsEnabled", 0)?;
             write_dword(HKEY_CURRENT_USER, cdm, "SubscribedContent-338388Enabled", 0)?;
             write_dword(HKEY_CURRENT_USER, cdm, "SubscribedContent-338389Enabled", 0)?;
@@ -260,7 +274,6 @@ mod win_impl {
                 "BingSearchEnabled",
                 1,
             )?;
-            let cdm = r"SOFTWARE\Microsoft\Windows\CurrentVersion\ContentDeliveryManager";
             write_dword(HKEY_CURRENT_USER, cdm, "SystemPaneSuggestionsEnabled", 1)?;
             write_dword(HKEY_CURRENT_USER, cdm, "SubscribedContent-338388Enabled", 1)?;
             write_dword(HKEY_CURRENT_USER, cdm, "SubscribedContent-338389Enabled", 1)?;
@@ -268,7 +281,6 @@ mod win_impl {
         Ok(())
     }
 
-    // --- 3. Widgets & Copilot on Taskbar ---
     fn is_widgets_copilot_disabled() -> bool {
         let widgets_off = read_dword(
             HKEY_CURRENT_USER,
@@ -307,7 +319,6 @@ mod win_impl {
         Ok(())
     }
 
-    // --- 4. Background Apps ---
     fn is_background_apps_disabled() -> bool {
         read_dword(
             HKEY_CURRENT_USER,
@@ -347,7 +358,6 @@ mod win_impl {
         Ok(())
     }
 
-    // --- 5. Ultimate Performance Power Plan ---
     fn extract_guid_from_line(line: &str) -> Option<String> {
         for token in line.split_whitespace() {
             let trimmed = token.trim_matches(|c: char| !c.is_ascii_hexdigit() && c != '-');
@@ -441,12 +451,267 @@ mod win_impl {
         Ok(())
     }
 
+    // --- Gaming Performance Tweaks (100% Anti-Cheat Safe & Reversible) ---
+
+    fn is_game_dvr_disabled() -> bool {
+        let store_off =
+            read_dword(HKEY_CURRENT_USER, r"System\GameConfigStore", "GameDVR_Enabled") == Some(0);
+        let capture_off = read_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR",
+            "AppCaptureEnabled",
+        ) == Some(0);
+        store_off && capture_off
+    }
+
+    fn set_game_dvr_disabled(disable: bool) -> Result<(), String> {
+        if disable {
+            write_dword(HKEY_CURRENT_USER, r"System\GameConfigStore", "GameDVR_Enabled", 0)?;
+            write_dword(
+                HKEY_CURRENT_USER,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR",
+                "AppCaptureEnabled",
+                0,
+            )?;
+            write_dword(
+                HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Policies\Microsoft\Windows\GameDVR",
+                "AllowGameDVR",
+                0,
+            )?;
+        } else {
+            write_dword(HKEY_CURRENT_USER, r"System\GameConfigStore", "GameDVR_Enabled", 1)?;
+            write_dword(
+                HKEY_CURRENT_USER,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR",
+                "AppCaptureEnabled",
+                1,
+            )?;
+            delete_value_if_exists(
+                HKEY_LOCAL_MACHINE,
+                r"SOFTWARE\Policies\Microsoft\Windows\GameDVR",
+                "AllowGameDVR",
+            )?;
+        }
+        Ok(())
+    }
+
+    fn is_mmcss_gaming_enabled() -> bool {
+        let profile = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
+        let games =
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
+        let net_unthrottled =
+            read_dword(HKEY_LOCAL_MACHINE, profile, "NetworkThrottlingIndex") == Some(0xFFFF_FFFF);
+        let high_prio = read_dword(HKEY_LOCAL_MACHINE, games, "Priority") == Some(6);
+        net_unthrottled && high_prio
+    }
+
+    fn set_mmcss_gaming(enable: bool) -> Result<(), String> {
+        let profile = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile";
+        let games =
+            r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile\Tasks\Games";
+
+        if enable {
+            write_dword(HKEY_LOCAL_MACHINE, profile, "NetworkThrottlingIndex", 0xFFFF_FFFF)?;
+            write_dword(HKEY_LOCAL_MACHINE, profile, "SystemResponsiveness", 10)?;
+            write_dword(HKEY_LOCAL_MACHINE, games, "GPU Priority", 8)?;
+            write_dword(HKEY_LOCAL_MACHINE, games, "Priority", 6)?;
+            write_string(HKEY_LOCAL_MACHINE, games, "Scheduling Category", "High")?;
+            write_string(HKEY_LOCAL_MACHINE, games, "SFIO Priority", "High")?;
+        } else {
+            write_dword(HKEY_LOCAL_MACHINE, profile, "NetworkThrottlingIndex", 10)?;
+            write_dword(HKEY_LOCAL_MACHINE, profile, "SystemResponsiveness", 20)?;
+            write_dword(HKEY_LOCAL_MACHINE, games, "GPU Priority", 8)?;
+            write_dword(HKEY_LOCAL_MACHINE, games, "Priority", 2)?;
+            write_string(HKEY_LOCAL_MACHINE, games, "Scheduling Category", "Medium")?;
+            write_string(HKEY_LOCAL_MACHINE, games, "SFIO Priority", "Normal")?;
+        }
+        Ok(())
+    }
+
+    fn is_mouse_accel_disabled() -> bool {
+        read_string(HKEY_CURRENT_USER, r"Control Panel\Mouse", "MouseSpeed").as_deref() == Some("0")
+            && read_string(HKEY_CURRENT_USER, r"Control Panel\Mouse", "MouseThreshold1").as_deref()
+                == Some("0")
+            && read_string(HKEY_CURRENT_USER, r"Control Panel\Mouse", "MouseThreshold2").as_deref()
+                == Some("0")
+    }
+
+    fn set_mouse_accel_disabled(disable: bool) -> Result<(), String> {
+        let key = r"Control Panel\Mouse";
+        if disable {
+            write_string(HKEY_CURRENT_USER, key, "MouseSpeed", "0")?;
+            write_string(HKEY_CURRENT_USER, key, "MouseThreshold1", "0")?;
+            write_string(HKEY_CURRENT_USER, key, "MouseThreshold2", "0")?;
+        } else {
+            write_string(HKEY_CURRENT_USER, key, "MouseSpeed", "1")?;
+            write_string(HKEY_CURRENT_USER, key, "MouseThreshold1", "6")?;
+            write_string(HKEY_CURRENT_USER, key, "MouseThreshold2", "10")?;
+        }
+        Ok(())
+    }
+
+    fn is_game_mode_hags_enabled() -> bool {
+        let game_mode = read_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\GameBar",
+            "AutoGameModeEnabled",
+        ) == Some(1);
+        let hags = read_dword(
+            HKEY_LOCAL_MACHINE,
+            r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers",
+            "HwSchMode",
+        ) == Some(2);
+        game_mode && hags
+    }
+
+    fn set_game_mode_hags(enable: bool) -> Result<(), String> {
+        if enable {
+            write_dword(
+                HKEY_CURRENT_USER,
+                r"SOFTWARE\Microsoft\GameBar",
+                "AutoGameModeEnabled",
+                1,
+            )?;
+            write_dword(
+                HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers",
+                "HwSchMode",
+                2,
+            )?;
+        } else {
+            write_dword(
+                HKEY_CURRENT_USER,
+                r"SOFTWARE\Microsoft\GameBar",
+                "AutoGameModeEnabled",
+                0,
+            )?;
+            write_dword(
+                HKEY_LOCAL_MACHINE,
+                r"SYSTEM\CurrentControlSet\Control\GraphicsDrivers",
+                "HwSchMode",
+                1,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn active_tcp_interface_paths() -> Vec<String> {
+        let base = r"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces";
+        let hklm = RegKey::predef(HKEY_LOCAL_MACHINE);
+        let Ok(ifaces) = hklm.open_subkey_with_flags(base, KEY_READ) else {
+            return Vec::new();
+        };
+
+        let mut active = Vec::new();
+        for name_res in ifaces.enum_keys() {
+            let Ok(name) = name_res else { continue };
+            let full_subkey = format!(r"{base}\{name}");
+            let Ok(sub) = hklm.open_subkey_with_flags(&full_subkey, KEY_READ) else {
+                continue;
+            };
+
+            let dhcp_ip = sub.get_value::<String, _>("DhcpIPAddress").ok();
+            let static_ip = sub.get_value::<Vec<String>, _>("IPAddress").ok();
+
+            let has_valid_dhcp = dhcp_ip
+                .as_deref()
+                .map(|ip| !ip.is_empty() && ip != "0.0.0.0")
+                .unwrap_or(false);
+            let has_valid_static = static_ip
+                .map(|ips| ips.iter().any(|ip| !ip.is_empty() && ip != "0.0.0.0"))
+                .unwrap_or(false);
+
+            if has_valid_dhcp || has_valid_static {
+                active.push(full_subkey);
+            }
+        }
+        active
+    }
+
+    fn is_nagle_disabled() -> bool {
+        let paths = active_tcp_interface_paths();
+        if paths.is_empty() {
+            return false;
+        }
+        paths.iter().all(|path| {
+            read_dword(HKEY_LOCAL_MACHINE, path, "TCPNoDelay") == Some(1)
+                && read_dword(HKEY_LOCAL_MACHINE, path, "TcpAckFrequency") == Some(1)
+        })
+    }
+
+    fn set_nagle_disabled(disable: bool) -> Result<(), String> {
+        let paths = active_tcp_interface_paths();
+        if paths.is_empty() {
+            return Err("Nenhuma interface de rede TCP/IP ativa encontrada.".to_string());
+        }
+
+        for path in paths {
+            if disable {
+                write_dword(HKEY_LOCAL_MACHINE, &path, "TCPNoDelay", 1)?;
+                write_dword(HKEY_LOCAL_MACHINE, &path, "TcpAckFrequency", 1)?;
+            } else {
+                delete_value_if_exists(HKEY_LOCAL_MACHINE, &path, "TCPNoDelay")?;
+                delete_value_if_exists(HKEY_LOCAL_MACHINE, &path, "TcpAckFrequency")?;
+            }
+        }
+        Ok(())
+    }
+
     // --- Public API ---
 
     pub fn get_all_tweaks() -> Vec<DebloatTweakStatus> {
         vec![
+            // Gaming Tweaks (100% Anti-Cheat Safe)
+            DebloatTweakStatus {
+                id: "disable_game_dvr".into(),
+                category: "gaming".into(),
+                title: "Desativar Xbox Game DVR (Gravação em Background)".into(),
+                description: "Desliga a captura contínua de vídeo em segundo plano pela GPU — reduz quedas de 1% lows e input lag mantendo a Store/Xbox intactas.".into(),
+                registry_hint: r"GameDVR_Enabled = 0 & AppCaptureEnabled = 0".into(),
+                enabled: is_game_dvr_disabled(),
+                requires_admin: true,
+            },
+            DebloatTweakStatus {
+                id: "mmcss_gaming_priority".into(),
+                category: "gaming".into(),
+                title: "Prioridade MMCSS para Jogos + Sem Network Throttling".into(),
+                description: "Prioriza o agendador multimédia do Windows para jogos (GPU/CPU High) e remove o throttling de pacotes de rede.".into(),
+                registry_hint: r"HKLM\...\Multimedia\SystemProfile\Tasks\Games".into(),
+                enabled: is_mmcss_gaming_enabled(),
+                requires_admin: true,
+            },
+            DebloatTweakStatus {
+                id: "disable_mouse_acceleration".into(),
+                category: "gaming".into(),
+                title: "Desativar Aceleração do Rato (1:1 Raw Feel)".into(),
+                description: "Remove a curva de aceleração ('Melhorar precisão do ponteiro') para mira consistente em FPS competitivos.".into(),
+                registry_hint: r"HKCU\Control Panel\Mouse (Speed/Threshold = 0)".into(),
+                enabled: is_mouse_accel_disabled(),
+                requires_admin: false,
+            },
+            DebloatTweakStatus {
+                id: "enable_game_mode_hags".into(),
+                category: "gaming".into(),
+                title: "Ativar Windows Game Mode + HAGS (GPU Scheduling)".into(),
+                description: "Garante o Modo de Jogo nativo do Windows e Hardware-Accelerated GPU Scheduling ativos (HAGS aplica após reiniciar o PC).".into(),
+                registry_hint: r"AutoGameModeEnabled = 1 & HwSchMode = 2".into(),
+                enabled: is_game_mode_hags_enabled(),
+                requires_admin: true,
+            },
+            DebloatTweakStatus {
+                id: "disable_nagle_tcp".into(),
+                category: "gaming".into(),
+                title: "Desativar Nagle's Algorithm (TCPNoDelay)".into(),
+                description: "Envia pacotes TCP imediatamente sem esperar por buffer na placa de rede ativa — reduz latência em jogos TCP/MMOs.".into(),
+                registry_hint: r"HKLM\...\Tcpip\Interfaces (TCPNoDelay = 1)".into(),
+                enabled: is_nagle_disabled(),
+                requires_admin: true,
+            },
+            // Privacy & System Debloat Tweaks
             DebloatTweakStatus {
                 id: "disable_telemetry".into(),
+                category: "privacy".into(),
                 title: "Desativar Telemetria do Windows".into(),
                 description: "Reduz a recolha de dados de diagnóstico, experiências personalizadas e ID de publicidade (sem afetar o Windows Update nem o Defender).".into(),
                 registry_hint: r"HKLM\...\DataCollection\AllowTelemetry = 0".into(),
@@ -455,6 +720,7 @@ mod win_impl {
             },
             DebloatTweakStatus {
                 id: "disable_bing_start_ads".into(),
+                category: "privacy".into(),
                 title: "Desativar Pesquisa Bing e Anúncios no Menu Iniciar".into(),
                 description: "Remove resultados web do Bing e sugestões patrocinadas ao pesquisar no Menu Iniciar, deixando a pesquisa local mais rápida.".into(),
                 registry_hint: r"HKCU\...\Explorer\DisableSearchBoxSuggestions = 1".into(),
@@ -463,6 +729,7 @@ mod win_impl {
             },
             DebloatTweakStatus {
                 id: "disable_widgets_copilot".into(),
+                category: "privacy".into(),
                 title: "Desativar Widgets e Copilot na Barra de Tarefas".into(),
                 description: "Oculta o painel de Widgets e o botão/política do Copilot na barra de tarefas para libertar RAM e eliminar processos em segundo plano.".into(),
                 registry_hint: r"HKCU\...\Explorer\Advanced (TaskbarDa, ShowCopilotButton) = 0".into(),
@@ -471,6 +738,7 @@ mod win_impl {
             },
             DebloatTweakStatus {
                 id: "disable_background_apps".into(),
+                category: "privacy".into(),
                 title: "Desativar Apps em Background".into(),
                 description: "Impede que aplicações UWP/Store corram silenciosamente em segundo plano quando não estão abertas.".into(),
                 registry_hint: r"HKCU\...\BackgroundAccessApplications\GlobalUserDisabled = 1".into(),
@@ -479,8 +747,9 @@ mod win_impl {
             },
             DebloatTweakStatus {
                 id: "ultimate_performance_plan".into(),
-                title: "Ativar Plano de Energia Ultimate Performance".into(),
-                description: "Ativa o esquema de energia de latência mínima do Windows. Ao desativar, reverte de imediato para o plano Equilibrado.".into(),
+                category: "privacy".into(),
+                title: "Ativar Plano de Energia Ultimate Performance (Permanente)".into(),
+                description: "Mantém o esquema de energia de latência mínima ativo permanentemente. Ao desativar, reverte para Equilibrado.".into(),
                 registry_hint: "powercfg (Ultimate Performance ↔ Equilibrado)".into(),
                 enabled: is_ultimate_performance_active(),
                 requires_admin: true,
@@ -490,6 +759,11 @@ mod win_impl {
 
     pub fn set_tweak(tweak_id: &str, enable: bool) -> Result<Vec<DebloatTweakStatus>, String> {
         match tweak_id {
+            "disable_game_dvr" => set_game_dvr_disabled(enable)?,
+            "mmcss_gaming_priority" => set_mmcss_gaming(enable)?,
+            "disable_mouse_acceleration" => set_mouse_accel_disabled(enable)?,
+            "enable_game_mode_hags" => set_game_mode_hags(enable)?,
+            "disable_nagle_tcp" => set_nagle_disabled(enable)?,
             "disable_telemetry" => set_telemetry_disabled(enable)?,
             "disable_bing_start_ads" => set_bing_start_ads_disabled(enable)?,
             "disable_widgets_copilot" => set_widgets_copilot_disabled(enable)?,
@@ -506,7 +780,6 @@ mod win_impl {
             .trim()
             .to_string();
 
-        // Sanitize description strictly to alphanumeric, spaces, and safe punctuation
         let safe_desc: String = raw_desc
             .chars()
             .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.'))
@@ -622,7 +895,6 @@ mod win_impl {
         let mut skipped = Vec::new();
 
         for req_name in package_names {
-            // Strict server-side allowlist check: reject anything outside the curated safe list
             let Some(&canonical_pkg) = allowlist
                 .iter()
                 .find(|&&allowed| allowed.eq_ignore_ascii_case(req_name.trim()))

@@ -1,6 +1,8 @@
 import {
   Activity,
+  DownloadCloud,
   Gamepad2,
+  Loader2,
   Power,
   Shield,
   VolumeX,
@@ -13,6 +15,9 @@ interface SidebarProps {
   onSelectTab: (tab: NavTab) => void;
   focusActive: boolean;
   activeTrigger: string | null;
+  checkingUpdate: boolean;
+  availableUpdateVersion: string | null;
+  onCheckUpdates: () => void;
 }
 
 const NAV_ITEMS: {
@@ -32,14 +37,14 @@ const NAV_ITEMS: {
   {
     id: "focus",
     label: "Game / Focus Mode",
-    subtitle: "Suspensão & Triggers",
+    subtitle: "Boost, EcoQoS & Triggers",
     shortcut: "Ctrl+2",
     icon: Gamepad2,
   },
   {
     id: "debloat",
-    label: "Debloat Seguro",
-    subtitle: "Registo & Appx",
+    label: "Gaming & Debloat",
+    subtitle: "Registo & Appx Seguros",
     shortcut: "Ctrl+3",
     icon: Shield,
   },
@@ -53,6 +58,9 @@ export function Sidebar({
   onSelectTab,
   focusActive,
   activeTrigger,
+  checkingUpdate,
+  availableUpdateVersion,
+  onCheckUpdates,
 }: SidebarProps) {
   const handleQuit = async () => {
     if (!isTauriRuntime()) return;
@@ -120,8 +128,8 @@ export function Sidebar({
         })}
       </nav>
 
-      {/* Bottom: Zero-Footprint Status & Quit */}
-      <div className="space-y-2.5 pt-3 border-t border-white/[0.06]">
+      {/* Bottom: Zero-Footprint Status, Updater & Quit */}
+      <div className="space-y-2 pt-3 border-t border-white/[0.06]">
         <div className="glass-panel rounded-xl p-3">
           <div className="flex items-center gap-2 text-emerald-400">
             <VolumeX className="w-3.5 h-3.5 shrink-0" />
@@ -129,10 +137,38 @@ export function Sidebar({
           </div>
           <p className="text-[11px] text-zinc-500 mt-1 leading-relaxed">
             Fechar a janela envia o ZeroNoise para a{" "}
-            <span className="text-zinc-300">System Tray</span> e pausa o polling
-            (~0% CPU).
+            <span className="text-zinc-300">System Tray</span> (~0% CPU).
           </p>
         </div>
+
+        <button
+          type="button"
+          onClick={onCheckUpdates}
+          disabled={checkingUpdate}
+          className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer disabled:opacity-60 ${
+            availableUpdateVersion
+              ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20"
+              : "bg-white/[0.02] hover:bg-white/[0.05] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            {checkingUpdate ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <DownloadCloud className="w-3.5 h-3.5" />
+            )}
+            <span>
+              {checkingUpdate
+                ? "A verificar..."
+                : availableUpdateVersion
+                ? `Atualizar v${availableUpdateVersion}`
+                : "Procurar atualizações"}
+            </span>
+          </span>
+          {availableUpdateVersion && (
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          )}
+        </button>
 
         <button
           type="button"

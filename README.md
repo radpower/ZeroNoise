@@ -54,6 +54,7 @@ O **ZeroNoise** é um utilitário nativo para Windows desenvolvido em **Rust + T
 - [x] **Fase 2:** Monitorização leve (`sysinfo` com delta), limpeza de RAM (`EmptyWorkingSet`) e Game/Focus Mode (`NtSuspendProcess` / `NtResumeProcess`) com safety lock.
 - [x] **Fase 3:** Módulo de Debloat Seguro (Ponto de Restauro + Registo via `winreg` + remoção segura de Appx).
 - [x] **Fase 4:** Polimento UI/UX (toasts, atalhos `Ctrl+1/2/3`), Auto-Trigger por `.exe` (`ToolHelp32` + seletor nativo) e configuração de build final otimizado (`--release` com LTO).
+- [x] **Fase 5 (v0.2.0):** Gaming Boost Pack 100% Anti-Cheat Safe (EcoQoS / E-Cores, Timer `0.5ms`, Auto Power Plan, Auto RAM Trim, pausa temporária `WSearch`/`SysMain`), Tweaks Gaming reversíveis no Registo (Game DVR, MMCSS, Mouse 1:1, Game Mode + HAGS, TCPNoDelay), instalador NSIS personalizado Dark OLED e Auto-Updater nativo in-app via GitHub Releases.
 
 ---
 

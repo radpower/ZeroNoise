@@ -217,9 +217,10 @@ pub fn trim_standby_ram() -> Result<RamTrimResult, String> {
     let mut trimmed_processes = 0usize;
     let mut skipped_processes = 0usize;
 
-    for (pid, _proc) in sys.processes() {
+    for (pid, proc_info) in sys.processes() {
         let raw_pid = pid.as_u32();
-        if raw_pid <= 4 || raw_pid == self_pid {
+        let name = proc_info.name().to_string_lossy();
+        if raw_pid <= 4 || raw_pid == self_pid || crate::safety::is_protected_process(&name, Some(raw_pid)) {
             skipped_processes += 1;
             continue;
         }

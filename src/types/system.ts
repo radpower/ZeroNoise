@@ -1,5 +1,7 @@
 export type NavTab = "dashboard" | "focus" | "debloat";
 
+export type TargetActionMode = "suspend" | "ecoQos";
+
 export interface PollingStatusPayload {
   active: boolean;
   intervalMs: number;
@@ -48,18 +50,21 @@ export interface FocusTarget {
   label: string;
   category: string;
   enabled: boolean;
+  mode: TargetActionMode;
 }
 
-export interface SuspendedProcessSummary {
+export interface ManagedProcessSummary {
   exeName: string;
   pidCount: number;
+  mode: TargetActionMode;
 }
 
 export interface FocusModeStatus {
   active: boolean;
   targets: FocusTarget[];
   suspendedPidCount: number;
-  suspendedApps: SuspendedProcessSummary[];
+  ecoPidCount: number;
+  suspendedApps: ManagedProcessSummary[];
 }
 
 export interface FocusToggleResult {
@@ -70,6 +75,21 @@ export interface FocusToggleResult {
   skippedProtected: number;
   message: string;
   status: FocusModeStatus;
+}
+
+export interface GamingBoostConfig {
+  timerResolution05ms: boolean;
+  autoPowerPlan: boolean;
+  autoTrimRam: boolean;
+  pauseNoisyServices: boolean;
+}
+
+export interface GamingBoostStatus {
+  config: GamingBoostConfig;
+  timerActive: boolean;
+  powerPlanSwitched: boolean;
+  pausedServices: string[];
+  lastTrimFreedMb: number | null;
 }
 
 export interface RunningProcessGroup {
@@ -85,6 +105,7 @@ export interface RunningProcessGroup {
 
 export interface DebloatTweakStatus {
   id: string;
+  category: "gaming" | "privacy" | string;
   title: string;
   description: string;
   registryHint: string;

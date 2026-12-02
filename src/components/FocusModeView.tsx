@@ -4,8 +4,11 @@ import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Cpu,
+  Flame,
   FolderOpen,
   Gamepad2,
+  Leaf,
   Loader2,
   Lock,
   PauseCircle,
@@ -13,6 +16,7 @@ import {
   Plus,
   RefreshCw,
   Search,
+  Snowflake,
   Trash2,
   Zap,
 } from "lucide-react";
@@ -20,14 +24,19 @@ import type {
   AutoTriggerStatus,
   FocusModeStatus,
   FocusToggleResult,
+  GamingBoostConfig,
+  GamingBoostStatus,
   PickedExecutable,
   RunningProcessGroup,
+  TargetActionMode,
 } from "../types/system";
 
 interface FocusModeViewProps {
   status: FocusModeStatus | null;
+  boostStatus: GamingBoostStatus | null;
   triggerStatus: AutoTriggerStatus | null;
   onStatusChange: (status: FocusModeStatus) => void;
+  onBoostStatusChange: (status: GamingBoostStatus) => void;
   onTriggerStatusChange: (status: AutoTriggerStatus) => void;
   onNotify: (kind: "success" | "info" | "error", text: string) => void;
 }
@@ -37,8 +46,10 @@ const isTauriRuntime = () =>
 
 export function FocusModeView({
   status,
+  boostStatus,
   triggerStatus,
   onStatusChange,
+  onBoostStatusChange,
   onTriggerStatusChange,
   onNotify,
 }: FocusModeViewProps) {
@@ -108,6 +119,28 @@ export function FocusModeView({
     }
   };
 
+  const handleUpdateBoostConfig = async (
+    patch: Partial<GamingBoostConfig>
+  ) => {
+    if (!isTauriRuntime() || !boostStatus) return;
+    const nextConfig: GamingBoostConfig = {
+      ...boostStatus.config,
+      ...patch,
+    };
+    try {
+      const updated = await invoke<GamingBoostStatus>(
+        "update_gaming_boost_config",
+        { config: nextConfig }
+      );
+      onBoostStatusChange(updated);
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Erro ao guardar opção de boost."
+      );
+    }
+  };
+
   const handleToggleTarget = async (exeName: string, nextEnabled: boolean) => {
     if (!isTauriRuntime()) return;
     setFeedback(null);
@@ -128,10 +161,30 @@ export function FocusModeView({
     }
   };
 
+  const handleSetTargetMode = async (
+    exeName: string,
+    mode: TargetActionMode
+  ) => {
+    if (!isTauriRuntime()) return;
+    try {
+      const updated = await invoke<FocusModeStatus>("set_focus_target_mode", {
+        exeName,
+        mode,
+      });
+      onStatusChange(updated);
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Erro ao alterar modo do alvo."
+      );
+    }
+  };
+
   const handleAddTarget = async (
     exeName: string,
     label?: string,
-    category?: string
+    category?: string,
+    mode?: TargetActionMode
   ) => {
     if (!isTauriRuntime()) return;
     const trimmed = exeName.trim();
@@ -144,6 +197,7 @@ export function FocusModeView({
         exeName: trimmed,
         label: label ?? null,
         category: category ?? null,
+        mode: mode ?? null,
       });
       onStatusChange(updated);
       setCustomExe("");
@@ -214,10 +268,7 @@ export function FocusModeView({
       });
       onTriggerStatusChange(updated);
       setCustomTriggerExe("");
-      onNotify(
-        "success",
-        `Auto-Trigger configurado para '${trimmed}'.`
-      );
+      onNotify("success", `Auto-Trigger configurado para '${trimmed}'.`);
     } catch (err) {
       onNotify(
         "error",
@@ -294,6 +345,8 @@ export function FocusModeView({
     return runningProcs.filter((p) => p.exeName.toLowerCase().includes(q));
   }, [runningProcs, searchQuery]);
 
+  const boostCfg = boostStatus?.config;
+
   return (
     <section
       key="focus"
@@ -305,10 +358,10 @@ export function FocusModeView({
           Game / Focus Mode
         </h1>
         <p className="text-[13px] text-zinc-400 mt-1">
-          Suspende processos pesados em background via{" "}
-          <code className="text-zinc-300">NtSuspendProcess</code>, com ativação
-          manual em 1 clique ou automática por executável{" "}
-          <code className="text-zinc-300">.exe</code>.
+          Prioriza o PC para gaming sem tocar em processos de jogos nem
+          anti-cheats — combinando suspensão,{" "}
+          <span className="text-cyan-300">EcoQoS (E-Cores)</span> e boosts
+          dinâmicos do Windows 100% reversíveis.
         </p>
       </div>
 
@@ -336,13 +389,14 @@ export function FocusModeView({
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-[15px] font-semibold text-zinc-100">
                   {status?.active
-                    ? "Focus Mode Ativo"
-                    : "Focus Mode em Espera"}
+                    ? "Game / Focus Mode Ativo"
+                    : "Game / Focus Mode em Espera"}
                 </h2>
                 {status?.active && (
                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    {status.suspendedPidCount} processo(s) suspensos
+                    {status.suspendedPidCount} congelados • {status.ecoPidCount}{" "}
+                    EcoQoS
                   </span>
                 )}
                 {triggerStatus?.activeTrigger && (
@@ -356,9 +410,9 @@ export function FocusModeView({
               <p className="text-[12.5px] text-zinc-400 mt-1">
                 {status?.active
                   ? triggerStatus?.activeTrigger
-                    ? `Disparado automaticamente por ${triggerStatus.activeTrigger}. Tudo será retomado quando fechar.`
-                    : "Os processos selecionados estão congelados sem consumir CPU. Clica para os retomar instantaneamente."
-                  : `${enabledCount} alvo(s) configurados • ${activeTriggerCount} Auto-Trigger(s) ativos.`}
+                    ? `Disparado automaticamente por ${triggerStatus.activeTrigger}. Tudo será revertido assim que fechar.`
+                    : "Apps de background otimizadas e boosts dinâmicos ativos. Clica para restaurar tudo."
+                  : `${enabledCount} alvo(s) configurados • ${activeTriggerCount} Auto-Trigger(s) prontos.`}
               </p>
             </div>
           </div>
@@ -381,29 +435,132 @@ export function FocusModeView({
               <PauseCircle className="w-4 h-4" />
             )}
             <span>
-              {status?.active ? "Desativar e Retomar Tudo" : "Ativar Focus Mode"}
+              {status?.active ? "Desativar e Restaurar" : "Ativar Focus Mode"}
             </span>
           </button>
         </div>
 
-        {/* Currently Suspended Apps Chips */}
-        {status?.active && status.suspendedApps.length > 0 && (
+        {/* Active Boost & Managed Apps Badges */}
+        {status?.active && (
           <div className="mt-4 pt-4 border-t border-white/[0.06] flex flex-wrap items-center gap-2">
-            <span className="text-[11px] text-zinc-500 mr-1">
-              Congelados agora:
-            </span>
+            {boostStatus?.timerActive && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/15 border border-cyan-500/25 text-[11px] font-mono text-cyan-200">
+                <Flame className="w-3 h-3" /> Timer 0.5ms
+              </span>
+            )}
+            {boostStatus?.powerPlanSwitched && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/25 text-[11px] font-mono text-amber-200">
+                <Cpu className="w-3 h-3" /> Ultimate Power
+              </span>
+            )}
+            {boostStatus && boostStatus.pausedServices.length > 0 && (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/[0.1] text-[11px] font-mono text-zinc-200">
+                Serviços pausados: {boostStatus.pausedServices.join(", ")}
+              </span>
+            )}
             {status.suspendedApps.map((app) => (
               <span
                 key={app.exeName}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11.5px] font-mono text-emerald-200"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-mono ${
+                  app.mode === "ecoQos"
+                    ? "bg-cyan-500/10 border-cyan-500/20 text-cyan-200"
+                    : "bg-emerald-500/10 border-emerald-500/20 text-emerald-200"
+                }`}
               >
+                {app.mode === "ecoQos" ? (
+                  <Leaf className="w-3 h-3 text-cyan-400" />
+                ) : (
+                  <Snowflake className="w-3 h-3 text-emerald-400" />
+                )}
                 <span>{app.exeName}</span>
-                <span className="text-emerald-400/70">×{app.pidCount}</span>
+                <span className="opacity-70">×{app.pidCount}</span>
               </span>
             ))}
           </div>
         )}
       </div>
+
+      {/* Anti-Cheat Safe Dynamic Boost Toggles */}
+      {boostCfg && (
+        <div className="glass-panel rounded-2xl p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <Flame className="w-4 h-4 text-emerald-400" />
+              <h3 className="text-[13px] font-semibold text-zinc-100">
+                Boosts Dinâmicos em Jogo (Revertem automaticamente ao sair)
+              </h3>
+            </div>
+            <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
+              100% Anti-Cheat Safe
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            {(
+              [
+                {
+                  key: "timerResolution05ms" as const,
+                  title: "Timer Resolution 0.5 ms",
+                  desc: "Estabiliza frametimes via NtSetTimerResolution só em jogo.",
+                },
+                {
+                  key: "autoPowerPlan" as const,
+                  title: "Auto Ultimate Performance",
+                  desc: "Muda o plano de energia em jogo e restaura o anterior ao sair.",
+                },
+                {
+                  key: "autoTrimRam" as const,
+                  title: "Limpar RAM ao Ativar",
+                  desc: "EmptyWorkingSet seguro em apps de background (salta jogos).",
+                },
+                {
+                  key: "pauseNoisyServices" as const,
+                  title: "Pausar WSearch e SysMain",
+                  desc: "Para indexação de disco durante o jogo e reinicia ao sair.",
+                },
+              ] as const
+            ).map((opt) => {
+              const checked = boostCfg[opt.key];
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  onClick={() =>
+                    handleUpdateBoostConfig({ [opt.key]: !checked })
+                  }
+                  className={`flex items-center justify-between gap-3 p-3 rounded-xl border text-left transition-colors cursor-pointer ${
+                    checked
+                      ? "bg-emerald-500/[0.07] border-emerald-500/25"
+                      : "bg-white/[0.02] border-white/[0.06] hover:bg-white/[0.04]"
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium text-zinc-100">
+                      {opt.title}
+                    </div>
+                    <div className="text-[11px] text-zinc-400 mt-0.5 leading-snug">
+                      {opt.desc}
+                    </div>
+                  </div>
+                  <div
+                    className={`w-8 h-4.5 rounded-full transition-colors relative shrink-0 ${
+                      checked
+                        ? "bg-emerald-500"
+                        : "bg-zinc-800 border border-white/[0.1]"
+                    }`}
+                  >
+                    <span
+                      className={`block w-3 h-3 rounded-full bg-white shadow transition-transform absolute top-0.75 ${
+                        checked ? "translate-x-4" : "translate-x-0.75"
+                      }`}
+                    />
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Feedback Banner */}
       {feedback && (
@@ -483,7 +640,7 @@ export function FocusModeView({
               type="text"
               value={customExe}
               onChange={(e) => setCustomExe(e.target.value)}
-              placeholder="Adicionar alvo (ex: notion.exe)"
+              placeholder="Adicionar alvo (ex: obs64.exe)"
               className="w-52 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
             />
             <button
@@ -565,18 +722,18 @@ export function FocusModeView({
         )}
       </div>
 
-      {/* Tab 1: Configured Suspension Targets */}
+      {/* Tab 1: Configured Targets with Suspend vs EcoQoS selector */}
       {subTab === "targets" && (
         <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
           {targets.map((target) => {
-            const suspendedEntry = status?.suspendedApps.find(
+            const managedEntry = status?.suspendedApps.find(
               (a) => a.exeName.toLowerCase() === target.exeName.toLowerCase()
             );
 
             return (
               <div
                 key={target.exeName}
-                className="flex items-center justify-between gap-4 px-4 py-3 hover:bg-white/[0.02] transition-colors"
+                className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-white/[0.02] transition-colors"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <button
@@ -607,9 +764,11 @@ export function FocusModeView({
                       <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-white/[0.04] text-zinc-400">
                         {target.category}
                       </span>
-                      {suspendedEntry && (
+                      {managedEntry && (
                         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                          Suspenso ×{suspendedEntry.pidCount}
+                          {managedEntry.mode === "ecoQos"
+                            ? `EcoQoS ×${managedEntry.pidCount}`
+                            : `Suspenso ×${managedEntry.pidCount}`}
                         </span>
                       )}
                     </div>
@@ -619,14 +778,51 @@ export function FocusModeView({
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleRemoveTarget(target.exeName)}
-                  title="Remover da lista"
-                  className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {/* Action Mode Toggle: Congelar vs EcoQoS (E-Cores) */}
+                  <div
+                    className="inline-flex rounded-lg bg-white/[0.03] border border-white/[0.07] p-0.5"
+                    title="Congelar: suspende completamente (0% CPU). EcoQoS: empurra para E-Cores sem cortar áudio/chamadas."
+                  >
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSetTargetMode(target.exeName, "suspend")
+                      }
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${
+                        target.mode === "suspend"
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : "text-zinc-500 hover:text-zinc-300"
+                      }`}
+                    >
+                      <Snowflake className="w-3 h-3" />
+                      <span>Congelar</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSetTargetMode(target.exeName, "ecoQos")
+                      }
+                      className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium transition-colors cursor-pointer ${
+                        target.mode === "ecoQos"
+                          ? "bg-cyan-500/20 text-cyan-300"
+                          : "text-zinc-500 hover:text-zinc-300"
+                      }`}
+                    >
+                      <Leaf className="w-3 h-3" />
+                      <span>EcoQoS</span>
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => handleRemoveTarget(target.exeName)}
+                    title="Remover da lista"
+                    className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             );
           })}
@@ -636,7 +832,6 @@ export function FocusModeView({
       {/* Tab 2: Auto-Trigger by .exe */}
       {subTab === "triggers" && (
         <div className="space-y-3">
-          {/* Master Auto-Trigger Toggle */}
           <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
             <div className="space-y-0.5">
               <div className="flex items-center gap-2">
@@ -657,8 +852,8 @@ export function FocusModeView({
                 </span>
               </div>
               <p className="text-[12px] text-zinc-400">
-                Quando um destes jogos/apps arranca, o ZeroNoise ativa o Focus
-                Mode automaticamente e restaura tudo assim que fecha.
+                Quando um destes jogos arranca, o ZeroNoise ativa o Focus Mode e
+                os boosts sem nunca abrir handles sobre o processo do jogo.
               </p>
             </div>
 
@@ -780,7 +975,7 @@ export function FocusModeView({
                     </span>
                     {proc.isSuspended && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                        Suspenso
+                        Ativo no Focus
                       </span>
                     )}
                   </div>
@@ -836,19 +1031,18 @@ export function FocusModeView({
         </div>
       )}
 
-      {/* Safety Lock Guarantee Footer */}
+      {/* Anti-Cheat Safety Lock Guarantee Footer */}
       <div className="glass-panel rounded-2xl p-4 flex items-start gap-3 border-emerald-500/15">
         <Lock className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
         <p className="text-[12px] text-zinc-400 leading-relaxed">
           <strong className="text-zinc-200 font-medium">
-            Safety Lock &amp; Retoma Garantida:
+            Garantia Anti-Cheat &amp; Safety Lock:
           </strong>{" "}
-          Processos críticos do Windows (<code>csrss.exe</code>,{" "}
-          <code>lsass.exe</code>, <code>dwm.exe</code>,{" "}
-          <code>explorer.exe</code>), Windows Defender, WebView2 e sistemas
-          anti-cheat nunca podem ser suspensos. Se saíres do ZeroNoise com o
-          Focus Mode ativo, todos os processos congelados são retomados
-          automaticamente.
+          O ZeroNoise <strong>nunca abre handles</strong> para o processo do
+          jogo nem para sistemas anti-cheat (Vanguard, EAC, BattlEye, FACEIT,
+          Ricochet, EA AntiCheat), nem altera <code>bcdedit</code> ou segurança
+          do kernel. Todos os processos e boosts são revertidos automaticamente
+          ao desativar ou encerrar a app.
         </p>
       </div>
     </section>

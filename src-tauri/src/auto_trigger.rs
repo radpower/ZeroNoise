@@ -5,6 +5,7 @@
 //! When disabled or when no triggers are active, the watcher thread blocks
 //! completely on a `Condvar` (0 wakeups/sec, ~0% CPU).
 
+use crate::gaming_boost::GamingBoostManager;
 use crate::process_control::FocusModeManager;
 use crate::safety::normalize_process_name;
 use serde::{Deserialize, Serialize};
@@ -176,6 +177,17 @@ impl AutoTriggerController {
         guard.status()
     }
 
+    /// Returns all configured trigger executable names (normalized) so Focus Mode / RAM trim
+    /// NEVER open handles to any game executable (100% Anti-Cheat Safe).
+    pub fn all_trigger_exe_names(&self) -> HashSet<String> {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .triggers
+            .iter()
+            .map(|t| normalize_process_name(&t.exe_name))
+            .collect()
+    }
+
     pub fn set_enabled(&self, enabled: bool) -> AutoTriggerStatus {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.enabled = enabled;
@@ -341,11 +353,12 @@ pub fn start_auto_trigger_watcher(
     app: AppHandle,
     controller: Arc<AutoTriggerController>,
     focus: Arc<Mutex<FocusModeManager>>,
+    boost: Arc<Mutex<GamingBoostManager>>,
 ) {
     std::thread::Builder::new()
         .name("zeronoise-trigger-watcher".into())
         .spawn(move || loop {
-            let (enabled_exes, current_active_trigger) = {
+            let (enabled_exes, all_exes, current_active_trigger) = {
                 let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
 
                 // Zero-CPU wait when Auto-Trigger is off or has no active entries
@@ -367,7 +380,13 @@ pub fn start_auto_trigger_watcher(
                     .map(|t| normalize_process_name(&t.exe_name))
                     .collect();
 
-                (list, guard.active_trigger.clone())
+                let all_set: HashSet<String> = guard
+                    .triggers
+                    .iter()
+                    .map(|t| normalize_process_name(&t.exe_name))
+                    .collect();
+
+                (list, all_set, guard.active_trigger.clone())
             };
 
             let running = snapshot_running_exe_names();
@@ -381,13 +400,18 @@ pub fn start_auto_trigger_watcher(
                             let mut mgr = focus.lock().unwrap_or_else(|e| e.into_inner());
                             // Only auto-activate if Focus Mode isn't already manually active
                             if !mgr.is_active() {
-                                mgr.activate().ok().map(|res| res.status)
+                                mgr.activate(&all_exes).ok().map(|res| res.status)
                             } else {
                                 None
                             }
                         };
 
                         if let Some(focus_status) = activated_status {
+                            let boost_status = {
+                                let mut bm = boost.lock().unwrap_or_else(|e| e.into_inner());
+                                bm.apply_boost(&all_exes);
+                                bm.status()
+                            };
                             let trigger_status = {
                                 let mut guard =
                                     controller.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -395,12 +419,13 @@ pub fn start_auto_trigger_watcher(
                                 guard.status()
                             };
                             let _ = app.emit("focus-status-changed", focus_status);
+                            let _ = app.emit("gaming-boost-status", boost_status);
                             let _ = app.emit("auto-trigger-status", trigger_status);
                         }
                     }
                 }
                 Some(active_exe) => {
-                    // If the triggered game/app has exited, automatically restore suspended processes
+                    // If the triggered game/app has exited, automatically restore suspended processes & boosts
                     if !running.contains(&active_exe) {
                         let deactivated_status = {
                             let mut mgr = focus.lock().unwrap_or_else(|e| e.into_inner());
@@ -409,6 +434,12 @@ pub fn start_auto_trigger_watcher(
                             } else {
                                 None
                             }
+                        };
+
+                        let boost_status = {
+                            let mut bm = boost.lock().unwrap_or_else(|e| e.into_inner());
+                            bm.revert_boost();
+                            bm.status()
                         };
 
                         let trigger_status = {
@@ -421,6 +452,7 @@ pub fn start_auto_trigger_watcher(
                         if let Some(focus_status) = deactivated_status {
                             let _ = app.emit("focus-status-changed", focus_status);
                         }
+                        let _ = app.emit("gaming-boost-status", boost_status);
                         let _ = app.emit("auto-trigger-status", trigger_status);
                     }
                 }

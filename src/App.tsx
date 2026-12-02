@@ -1,16 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { check, type Update } from "@tauri-apps/plugin-updater";
+import { relaunch } from "@tauri-apps/plugin-process";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { DashboardView } from "./components/DashboardView";
 import { FocusModeView } from "./components/FocusModeView";
 import { DebloatView } from "./components/DebloatView";
 import { Toast } from "./components/Toast";
+import { UpdateBanner, type AvailableUpdateInfo } from "./components/UpdateBanner";
 import type {
   AppEnvironmentInfo,
   AutoTriggerStatus,
   FocusModeStatus,
+  GamingBoostStatus,
   MetricsDelta,
   NavTab,
   PollingStatusPayload,
@@ -27,7 +31,7 @@ const isTauriRuntime = () =>
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "0.1.0",
+    version: "0.2.0",
     isElevated: false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -41,11 +45,20 @@ export default function App() {
   const [cpuHistory, setCpuHistory] = useState<number[]>([]);
   const [ramHistory, setRamHistory] = useState<number[]>([]);
   const [focusStatus, setFocusStatus] = useState<FocusModeStatus | null>(null);
+  const [boostStatus, setBoostStatus] = useState<GamingBoostStatus | null>(null);
   const [triggerStatus, setTriggerStatus] = useState<AutoTriggerStatus | null>(
     null
   );
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  // Auto-updater state (GitHub Releases)
+  const pendingUpdateRef = useRef<Update | null>(null);
+  const [availableUpdate, setAvailableUpdate] =
+    useState<AvailableUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [downloadingUpdate, setDownloadingUpdate] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState(0);
 
   const showToast = useCallback(
     (kind: "success" | "info" | "error", text: string) => {
@@ -59,6 +72,78 @@ export default function App() {
     },
     []
   );
+
+  const checkForAppUpdates = useCallback(
+    async (silent: boolean) => {
+      if (!isTauriRuntime() || checkingUpdate) return;
+      setCheckingUpdate(true);
+      try {
+        const update = await check();
+        if (update) {
+          pendingUpdateRef.current = update;
+          setAvailableUpdate({
+            version: update.version,
+            body: update.body ?? undefined,
+          });
+          if (!silent) {
+            showToast(
+              "info",
+              `Nova versão v${update.version} encontrada no GitHub!`
+            );
+          }
+        } else {
+          pendingUpdateRef.current = null;
+          setAvailableUpdate(null);
+          if (!silent) {
+            showToast("success", "O ZeroNoise já está na versão mais recente.");
+          }
+        }
+      } catch {
+        if (!silent) {
+          showToast(
+            "error",
+            "Não foi possível verificar atualizações no GitHub neste momento."
+          );
+        }
+      } finally {
+        setCheckingUpdate(false);
+      }
+    },
+    [checkingUpdate, showToast]
+  );
+
+  const handleInstallUpdate = useCallback(async () => {
+    const update = pendingUpdateRef.current;
+    if (!update || downloadingUpdate) return;
+
+    setDownloadingUpdate(true);
+    setDownloadProgress(0);
+    try {
+      let totalBytes = 0;
+      let downloadedBytes = 0;
+      await update.downloadAndInstall((event) => {
+        if (event.event === "Started") {
+          totalBytes = event.data.contentLength ?? 0;
+        } else if (event.event === "Progress") {
+          downloadedBytes += event.data.chunkLength;
+          if (totalBytes > 0) {
+            setDownloadProgress(
+              Math.min(Math.round((downloadedBytes / totalBytes) * 100), 100)
+            );
+          }
+        } else if (event.event === "Finished") {
+          setDownloadProgress(100);
+        }
+      });
+      await relaunch();
+    } catch {
+      setDownloadingUpdate(false);
+      showToast(
+        "error",
+        "Falha ao descarregar ou instalar a atualização. Tenta novamente."
+      );
+    }
+  }, [downloadingUpdate, showToast]);
 
   const pushHistory = useCallback((cpu: number, ram: number) => {
     setCpuHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), cpu]);
@@ -92,11 +177,12 @@ export default function App() {
 
     const bootstrap = async () => {
       try {
-        const [env, status, snap, focus, triggers] = await Promise.all([
+        const [env, status, snap, focus, boost, triggers] = await Promise.all([
           invoke<AppEnvironmentInfo>("get_app_environment"),
           invoke<PollingStatusPayload>("get_polling_status"),
           invoke<SystemSnapshot>("get_system_snapshot"),
           invoke<FocusModeStatus>("get_focus_status"),
+          invoke<GamingBoostStatus>("get_gaming_boost_status"),
           invoke<AutoTriggerStatus>("get_auto_trigger_status"),
         ]);
         if (!mounted) return;
@@ -104,11 +190,15 @@ export default function App() {
         setPolling(status);
         setMetrics(snap);
         setFocusStatus(focus);
+        setBoostStatus(boost);
         setTriggerStatus(triggers);
         pushHistory(snap.cpuPercent, snap.ramPercent);
       } catch {
         // Ignore outside Tauri context
       }
+
+      // Single lightweight silent check for GitHub updates on startup (zero polling)
+      checkForAppUpdates(true);
 
       const unlistenStatus = await listen<PollingStatusPayload>(
         "polling-status",
@@ -152,6 +242,13 @@ export default function App() {
         }
       );
 
+      const unlistenBoost = await listen<GamingBoostStatus>(
+        "gaming-boost-status",
+        (event) => {
+          if (mounted) setBoostStatus(event.payload);
+        }
+      );
+
       const unlistenTriggers = await listen<AutoTriggerStatus>(
         "auto-trigger-status",
         (event) => {
@@ -161,12 +258,12 @@ export default function App() {
             if (!prev?.activeTrigger && next.activeTrigger) {
               showToast(
                 "info",
-                `Auto-Trigger: Focus Mode ativado por ${next.activeTrigger}.`
+                `Auto-Trigger: Focus Mode + Gaming Boost ativados por ${next.activeTrigger}.`
               );
             } else if (prev?.activeTrigger && !next.activeTrigger) {
               showToast(
                 "success",
-                `Auto-Trigger: ${prev.activeTrigger} fechou — processos restaurados.`
+                `Auto-Trigger: ${prev.activeTrigger} fechou — processos e boosts restaurados.`
               );
             }
             return next;
@@ -179,6 +276,7 @@ export default function App() {
         unlistenTick,
         unlistenDelta,
         unlistenFocus,
+        unlistenBoost,
         unlistenTriggers
       );
     };
@@ -234,6 +332,15 @@ export default function App() {
         pollingIntervalMs={polling.intervalMs}
       />
 
+      {/* In-App GitHub Auto-Updater Banner */}
+      <UpdateBanner
+        update={availableUpdate}
+        downloading={downloadingUpdate}
+        progressPercent={downloadProgress}
+        onInstall={handleInstallUpdate}
+        onDismiss={() => setAvailableUpdate(null)}
+      />
+
       {/* Main App Shell */}
       <div className="relative z-10 flex-1 flex min-h-0">
         <Sidebar
@@ -241,6 +348,9 @@ export default function App() {
           onSelectTab={setActiveTab}
           focusActive={Boolean(focusStatus?.active)}
           activeTrigger={triggerStatus?.activeTrigger ?? null}
+          checkingUpdate={checkingUpdate}
+          availableUpdateVersion={availableUpdate?.version ?? null}
+          onCheckUpdates={() => checkForAppUpdates(false)}
         />
 
         <main className="flex-1 overflow-y-auto p-6">
@@ -261,8 +371,10 @@ export default function App() {
           {activeTab === "focus" && (
             <FocusModeView
               status={focusStatus}
+              boostStatus={boostStatus}
               triggerStatus={triggerStatus}
               onStatusChange={setFocusStatus}
+              onBoostStatusChange={setBoostStatus}
               onTriggerStatusChange={setTriggerStatus}
               onNotify={showToast}
             />
