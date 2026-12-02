@@ -46,7 +46,12 @@ $manifest = [ordered]@{
     }
 }
 
-$manifest | ConvertTo-Json -Depth 5 | Set-Content -Path $latestJsonPath -Encoding UTF8
+$jsonContent = $manifest | ConvertTo-Json -Depth 5
+[System.IO.File]::WriteAllText(
+    (Resolve-Path -Path $nsisDir).Path + "\latest.json",
+    $jsonContent,
+    [System.Text.UTF8Encoding]::new($false)
+)
 
 Write-Host "A publicar Release $tag no GitHub..." -ForegroundColor Green
 gh release create $tag $installerPath $sigPath $latestJsonPath `
