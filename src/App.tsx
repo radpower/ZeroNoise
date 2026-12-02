@@ -216,7 +216,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "0.7.0",
+    version: "0.7.1",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -389,8 +389,11 @@ export default function App() {
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  // Auto-updater state (GitHub Releases)
+  // Auto-updater state (GitHub Releases — manual + automatic live detection)
   const pendingUpdateRef = useRef<Update | null>(null);
+  const checkingUpdateRef = useRef(false);
+  const lastUpdateCheckRef = useRef(0);
+  const lastNotifiedVersionRef = useRef<string | null>(null);
   const [availableUpdate, setAvailableUpdate] =
     useState<AvailableUpdateInfo | null>(null);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
@@ -422,7 +425,9 @@ export default function App() {
 
   const checkForAppUpdates = useCallback(
     async (silent: boolean) => {
-      if (!isTauriRuntime() || checkingUpdate) return;
+      if (!isTauriRuntime() || checkingUpdateRef.current) return;
+      checkingUpdateRef.current = true;
+      lastUpdateCheckRef.current = Date.now();
       setCheckingUpdate(true);
       try {
         const update = await check();
@@ -432,7 +437,8 @@ export default function App() {
             version: update.version,
             body: update.body ?? undefined,
           });
-          if (!silent) {
+          if (!silent || lastNotifiedVersionRef.current !== update.version) {
+            lastNotifiedVersionRef.current = update.version;
             showToast(
               "info",
               `New version v${update.version} available on GitHub!`
@@ -453,11 +459,41 @@ export default function App() {
           );
         }
       } finally {
+        checkingUpdateRef.current = false;
         setCheckingUpdate(false);
       }
     },
-    [checkingUpdate, showToast]
+    [showToast]
   );
+
+  // Automatic GitHub release detection:
+  // - Checks every 5 minutes while the window is open (0 wakeups when hidden in Tray!)
+  // - Checks automatically when the window regains focus / reopens from Tray (if >= 2 min since last check)
+  useEffect(() => {
+    if (!isTauriRuntime() || !polling.active) return;
+
+    const AUTO_POLL_MS = 5 * 60 * 1000;
+    const FOCUS_COOLDOWN_MS = 2 * 60 * 1000;
+
+    const onFocusOrVisible = () => {
+      if (Date.now() - lastUpdateCheckRef.current >= FOCUS_COOLDOWN_MS) {
+        checkForAppUpdates(true);
+      }
+    };
+
+    // Check immediately when reopened from System Tray (respecting 2-min cooldown)
+    onFocusOrVisible();
+
+    const timerId = window.setInterval(() => {
+      checkForAppUpdates(true);
+    }, AUTO_POLL_MS);
+
+    window.addEventListener("focus", onFocusOrVisible);
+    return () => {
+      window.clearInterval(timerId);
+      window.removeEventListener("focus", onFocusOrVisible);
+    };
+  }, [polling.active, checkForAppUpdates]);
 
   const handleInstallUpdate = useCallback(async () => {
     const update = pendingUpdateRef.current;
@@ -730,13 +766,15 @@ export default function App() {
   const handleQuickToggleFocus = useCallback(async () => {
     if (!isTauriRuntime()) return;
     try {
-      const res = await invoke<FocusToggleResult>("toggle_focus_mode");
+      const res = await invoke<FocusToggleResult>("toggle_focus_mode", {
+        enable: !focusStatus?.active,
+      });
       setFocusStatus(res.status);
       showToast("success", res.message);
     } catch (err) {
       showToast("error", typeof err === "string" ? err : "Failed to toggle Focus Mode.");
     }
-  }, [showToast]);
+  }, [focusStatus?.active, showToast]);
 
   const handleQuickTrimRam = useCallback(async () => {
     if (!isTauriRuntime()) return;

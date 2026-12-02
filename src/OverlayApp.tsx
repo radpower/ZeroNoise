@@ -127,7 +127,9 @@ export function OverlayApp() {
     if (!isTauriRuntime() || togglingFocus) return;
     setTogglingFocus(true);
     try {
-      const res = await invoke<FocusToggleResult>("toggle_focus_mode");
+      const res = await invoke<FocusToggleResult>("toggle_focus_mode", {
+        enable: !focus?.active,
+      });
       setFocus(res.status);
       showFlash(res.active ? "Focus ON" : "Focus OFF");
     } finally {

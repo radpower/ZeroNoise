@@ -140,7 +140,7 @@ export function Sidebar({
                 ? "Checking..."
                 : availableUpdateVersion
                 ? `Update v${availableUpdateVersion}`
-                : "Updates"}
+                : "Check for Updates"}
             </span>
           </span>
           {availableUpdateVersion && (
