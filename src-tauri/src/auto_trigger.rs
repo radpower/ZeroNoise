@@ -13,10 +13,11 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
 const TRIGGER_SCAN_INTERVAL_MS: u64 = 3000;
+const LAUNCH_GRACE_SECS: u64 = 60;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -53,13 +54,16 @@ struct AutoTriggerInner {
     enabled: bool,
     shutdown: bool,
     active_trigger: Option<String>,
+    /// Tracks a game launched directly from ZeroNoise (waits up to 60s for process spawn, then auto-restores on exit)
+    launched_grace_until: Option<Instant>,
+    launched_seen_running: bool,
     triggers: Vec<AutoTriggerEntry>,
     config_path: Option<PathBuf>,
 }
 
 impl AutoTriggerInner {
     fn is_watching(&self) -> bool {
-        self.enabled && self.triggers.iter().any(|t| t.enabled)
+        self.active_trigger.is_some() || (self.enabled && self.triggers.iter().any(|t| t.enabled))
     }
 
     fn status(&self) -> AutoTriggerStatus {
@@ -165,6 +169,8 @@ impl AutoTriggerController {
                 enabled,
                 shutdown: false,
                 active_trigger: None,
+                launched_grace_until: None,
+                launched_seen_running: false,
                 triggers,
                 config_path,
             }),
@@ -202,6 +208,22 @@ impl AutoTriggerController {
     pub fn clear_active_trigger(&self) -> AutoTriggerStatus {
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         guard.active_trigger = None;
+        guard.launched_grace_until = None;
+        guard.launched_seen_running = false;
+        guard.status()
+    }
+
+    /// Arms monitoring for a game launched directly from the ZeroNoise Game Library.
+    /// Waits up to 60s for the executable to appear (e.g. Steam/Epic startup), then auto-restores when it closes.
+    pub fn arm_launched_game(&self, exe_name: &str) -> AutoTriggerStatus {
+        let norm = normalize_process_name(exe_name);
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if !norm.is_empty() {
+            guard.active_trigger = Some(norm);
+            guard.launched_grace_until = Some(Instant::now() + Duration::from_secs(LAUNCH_GRACE_SECS));
+            guard.launched_seen_running = false;
+            self.wakeup.notify_all();
+        }
         guard.status()
     }
 
@@ -425,8 +447,31 @@ pub fn start_auto_trigger_watcher(
                     }
                 }
                 Some(active_exe) => {
-                    // If the triggered game/app has exited, automatically restore suspended processes & boosts
-                    if !running.contains(&active_exe) {
+                    let is_running_now = running.contains(&active_exe);
+
+                    let should_restore = {
+                        let mut guard =
+                            controller.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        if is_running_now {
+                            guard.launched_seen_running = true;
+                            guard.launched_grace_until = None;
+                            false
+                        } else if let Some(deadline) = guard.launched_grace_until {
+                            // Still within launch grace period waiting for Steam/Epic to start the game
+                            if Instant::now() < deadline && !guard.launched_seen_running {
+                                false
+                            } else {
+                                // Grace expired without seeing process; keep manual state or clear tracking
+                                guard.launched_grace_until = None;
+                                guard.launched_seen_running
+                            }
+                        } else {
+                            true
+                        }
+                    };
+
+                    // If the triggered/launched game has exited, automatically restore suspended processes & boosts
+                    if should_restore {
                         let deactivated_status = {
                             let mut mgr = focus.lock().unwrap_or_else(|e| e.into_inner());
                             if mgr.is_active() {
@@ -446,6 +491,8 @@ pub fn start_auto_trigger_watcher(
                             let mut guard =
                                 controller.inner.lock().unwrap_or_else(|e| e.into_inner());
                             guard.active_trigger = None;
+                            guard.launched_grace_until = None;
+                            guard.launched_seen_running = false;
                             guard.status()
                         };
 

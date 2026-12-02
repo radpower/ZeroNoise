@@ -1,0 +1,580 @@
+//! Game Library & Anti-Cheat Safe Game Launcher for ZeroNoise.
+//!
+//! - Auto-detects installed Steam (via `libraryfolders.vdf` + `appmanifest_*.acf`)
+//!   and Epic Games (via `ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item`) games.
+//! - Supports adding custom `.exe` games via native file picker.
+//! - Launches games via `explorer.exe` (standard user token, de-elevated) or native
+//!   store URIs (`steam://rungameid/...`, `com.epicgames.launcher://...`) so every
+//!   launcher & anti-cheat works seamlessly.
+
+use crate::safety::normalize_process_name;
+use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameEntry {
+    pub id: String,
+    pub name: String,
+    pub source: String,
+    pub launch_target: String,
+    pub process_name: String,
+    pub profile_id: Option<String>,
+    pub launch_count: u32,
+    pub last_played_at: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PickedGameExecutable {
+    pub full_path: String,
+    pub exe_name: String,
+    pub label: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScanGamesResult {
+    pub added_count: usize,
+    pub total_games: usize,
+    pub games: Vec<GameEntry>,
+}
+
+pub struct GameLibraryManager {
+    games: Vec<GameEntry>,
+    config_path: Option<PathBuf>,
+}
+
+impl GameLibraryManager {
+    pub fn new(config_dir: Option<PathBuf>) -> Self {
+        let config_path = config_dir.map(|d| d.join("games_library.json"));
+        let games = config_path
+            .as_ref()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|raw| serde_json::from_str::<Vec<GameEntry>>(&raw).ok())
+            .unwrap_or_default();
+
+        Self { games, config_path }
+    }
+
+    fn persist(&self) {
+        if let Some(path) = &self.config_path {
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Ok(json) = serde_json::to_string_pretty(&self.games) {
+                let _ = fs::write(path, json);
+            }
+        }
+    }
+
+    pub fn list(&self) -> Vec<GameEntry> {
+        let mut sorted = self.games.clone();
+        sorted.sort_by(|a, b| {
+            b.launch_count
+                .cmp(&a.launch_count)
+                .then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase()))
+        });
+        sorted
+    }
+
+    pub fn all_game_process_names(&self) -> HashSet<String> {
+        self.games
+            .iter()
+            .map(|g| normalize_process_name(&g.process_name))
+            .filter(|n| !n.is_empty())
+            .collect()
+    }
+
+    pub fn get(&self, id: &str) -> Option<GameEntry> {
+        self.games.iter().find(|g| g.id == id).cloned()
+    }
+
+    pub fn add_custom_game(
+        &mut self,
+        name: String,
+        launch_target: String,
+        process_name: Option<String>,
+        profile_id: Option<String>,
+    ) -> Result<Vec<GameEntry>, String> {
+        let clean_name = name.trim().to_string();
+        let clean_target = launch_target.trim().to_string();
+        if clean_name.is_empty() || clean_target.is_empty() {
+            return Err("Indica o nome e o executável/URI do jogo.".to_string());
+        }
+
+        let proc_name = process_name
+            .map(|p| normalize_process_name(&p))
+            .filter(|p| !p.is_empty())
+            .unwrap_or_else(|| {
+                Path::new(&clean_target)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .map(normalize_process_name)
+                    .unwrap_or_default()
+            });
+
+        let id = format!(
+            "custom-{}",
+            clean_name
+                .to_ascii_lowercase()
+                .chars()
+                .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+                .collect::<String>()
+        );
+
+        let final_id = if self.games.iter().any(|g| g.id == id) {
+            format!("{id}-{}", self.games.len() + 1)
+        } else {
+            id
+        };
+
+        self.games.push(GameEntry {
+            id: final_id,
+            name: clean_name,
+            source: "custom".into(),
+            launch_target: clean_target,
+            process_name: proc_name,
+            profile_id,
+            launch_count: 0,
+            last_played_at: None,
+        });
+
+        self.persist();
+        Ok(self.list())
+    }
+
+    pub fn update_game(
+        &mut self,
+        id: &str,
+        profile_id: Option<String>,
+        process_name: Option<String>,
+    ) -> Result<Vec<GameEntry>, String> {
+        let game = self
+            .games
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or_else(|| format!("Jogo '{id}' não encontrado."))?;
+
+        game.profile_id = profile_id.filter(|p| !p.trim().is_empty());
+        if let Some(p) = process_name {
+            game.process_name = normalize_process_name(&p);
+        }
+
+        self.persist();
+        Ok(self.list())
+    }
+
+    pub fn remove_game(&mut self, id: &str) -> Result<Vec<GameEntry>, String> {
+        let before = self.games.len();
+        self.games.retain(|g| g.id != id);
+        if self.games.len() == before {
+            return Err(format!("Jogo '{id}' não encontrado."));
+        }
+        self.persist();
+        Ok(self.list())
+    }
+
+    pub fn record_launch(&mut self, id: &str) -> Option<GameEntry> {
+        let game = self.games.iter_mut().find(|g| g.id == id)?;
+        game.launch_count = game.launch_count.saturating_add(1);
+        game.last_played_at = Some(now_iso_utc());
+        let cloned = game.clone();
+        self.persist();
+        Some(cloned)
+    }
+
+    pub fn scan_and_merge(&mut self) -> ScanGamesResult {
+        let detected = win_games::scan_installed_games();
+        let existing_ids: HashSet<String> = self.games.iter().map(|g| g.id.clone()).collect();
+        let mut added_count = 0usize;
+
+        for game in detected {
+            if !existing_ids.contains(&game.id) {
+                self.games.push(game);
+                added_count += 1;
+            }
+        }
+
+        if added_count > 0 {
+            self.persist();
+        }
+
+        let list = self.list();
+        ScanGamesResult {
+            added_count,
+            total_games: list.len(),
+            games: list,
+        }
+    }
+}
+
+fn now_iso_utc() -> String {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    format!("{secs}")
+}
+
+pub fn launch_target_as_user(target: &str) -> Result<(), String> {
+    win_games::launch_target_as_user(target)
+}
+
+pub fn pick_game_executable() -> Result<Option<PickedGameExecutable>, String> {
+    win_games::pick_game_executable()
+}
+
+// ---------------------------------------------------------------------------
+// Windows Implementation (Steam + Epic manifest scanner & Explorer launcher)
+// ---------------------------------------------------------------------------
+
+#[cfg(windows)]
+mod win_games {
+    use super::*;
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fn extract_vdf_value(content: &str, key: &str) -> Option<String> {
+        let needle = format!("\"{}\"", key.to_ascii_lowercase());
+        for line in content.lines() {
+            let trimmed = line.trim();
+            if trimmed.to_ascii_lowercase().starts_with(&needle) {
+                let parts: Vec<&str> = trimmed.split('"').collect();
+                if parts.len() >= 4 {
+                    return Some(parts[3].replace("\\\\", "\\"));
+                }
+            }
+        }
+        None
+    }
+
+    fn is_ignored_helper_exe(lower_name: &str) -> bool {
+        let bad_tokens = [
+            "unins",
+            "crash",
+            "redist",
+            "vcredist",
+            "dxsetup",
+            "dotnet",
+            "setup",
+            "installer",
+            "updater",
+            "easyanticheat",
+            "battleye",
+            "beclient",
+            "beservice",
+            "anticheat",
+            "cefprocess",
+            "webhelper",
+            "report",
+            "ueprereq",
+        ];
+        bad_tokens.iter().any(|tok| lower_name.contains(tok))
+    }
+
+    /// Best-effort heuristic to find the main game executable name inside an install directory.
+    fn guess_main_exe(install_dir: &Path) -> String {
+        let mut best: Option<(u64, String)> = None;
+        let mut stack: Vec<(PathBuf, usize)> = vec![(install_dir.to_path_buf(), 0)];
+
+        while let Some((dir, depth)) = stack.pop() {
+            if depth > 3 {
+                continue;
+            }
+            let Ok(entries) = fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                        let lower = name.to_ascii_lowercase();
+                        if !lower.contains("redist") && !lower.contains("directx") {
+                            stack.push((path, depth + 1));
+                        }
+                    }
+                } else if path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| e.eq_ignore_ascii_case("exe"))
+                    .unwrap_or(false)
+                {
+                    if let Some(fname) = path.file_name().and_then(|n| n.to_str()) {
+                        let lower = fname.to_ascii_lowercase();
+                        if is_ignored_helper_exe(&lower) {
+                            continue;
+                        }
+                        let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
+                        // Prefer executables containing "shipping" (Unreal Engine) or largest binary
+                        let score = if lower.contains("shipping") {
+                            size.saturating_add(500_000_000)
+                        } else {
+                            size
+                        };
+                        if best.as_ref().map(|(s, _)| score > *s).unwrap_or(true) {
+                            best = Some((score, lower));
+                        }
+                    }
+                }
+            }
+        }
+
+        best.map(|(_, name)| name).unwrap_or_default()
+    }
+
+    fn scan_steam_games() -> Vec<GameEntry> {
+        let mut games = Vec::new();
+        let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+        let steam_root = hkcu
+            .open_subkey(r"SOFTWARE\Valve\Steam")
+            .ok()
+            .and_then(|k| k.get_value::<String, _>("SteamPath").ok())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from(r"C:\Program Files (x86)\Steam"));
+
+        let mut library_paths: Vec<PathBuf> = vec![steam_root.clone()];
+
+        let vdf_path = steam_root.join("steamapps").join("libraryfolders.vdf");
+        if let Ok(vdf) = fs::read_to_string(&vdf_path) {
+            for line in vdf.lines() {
+                let trimmed = line.trim();
+                if trimmed.to_ascii_lowercase().starts_with("\"path\"") {
+                    let parts: Vec<&str> = trimmed.split('"').collect();
+                    if parts.len() >= 4 {
+                        let p = PathBuf::from(parts[3].replace("\\\\", "\\"));
+                        if !library_paths.contains(&p) {
+                            library_paths.push(p);
+                        }
+                    }
+                }
+            }
+        }
+
+        let ignored_appids: HashSet<&str> = ["228980", "1070560", "1391110", "1628350"]
+            .into_iter()
+            .collect();
+
+        for lib in library_paths {
+            let steamapps = lib.join("steamapps");
+            let Ok(entries) = fs::read_dir(&steamapps) else {
+                continue;
+            };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let Some(fname) = path.file_name().and_then(|n| n.to_str()) else {
+                    continue;
+                };
+                if !fname.starts_with("appmanifest_") || !fname.ends_with(".acf") {
+                    continue;
+                }
+                let Ok(content) = fs::read_to_string(&path) else {
+                    continue;
+                };
+                let Some(appid) = extract_vdf_value(&content, "appid") else {
+                    continue;
+                };
+                if ignored_appids.contains(appid.as_str()) {
+                    continue;
+                }
+                let Some(name) = extract_vdf_value(&content, "name") else {
+                    continue;
+                };
+                let lower_name = name.to_ascii_lowercase();
+                if lower_name.contains("steamworks")
+                    || lower_name.contains("proton ")
+                    || lower_name.contains("steam linux runtime")
+                    || lower_name.contains("dedicated server")
+                {
+                    continue;
+                }
+
+                let install_dir_name = extract_vdf_value(&content, "installdir").unwrap_or_default();
+                let process_name = if !install_dir_name.is_empty() {
+                    let game_dir = steamapps.join("common").join(install_dir_name);
+                    guess_main_exe(&game_dir)
+                } else {
+                    String::new()
+                };
+
+                games.push(GameEntry {
+                    id: format!("steam-{appid}"),
+                    name,
+                    source: "steam".into(),
+                    launch_target: format!("steam://rungameid/{appid}"),
+                    process_name,
+                    profile_id: None,
+                    launch_count: 0,
+                    last_played_at: None,
+                });
+            }
+        }
+
+        games
+    }
+
+    #[derive(Deserialize)]
+    struct EpicManifest {
+        #[serde(rename = "DisplayName")]
+        display_name: Option<String>,
+        #[serde(rename = "LaunchExecutable")]
+        launch_executable: Option<String>,
+        #[serde(rename = "CatalogNamespace")]
+        catalog_namespace: Option<String>,
+        #[serde(rename = "CatalogItemId")]
+        catalog_item_id: Option<String>,
+        #[serde(rename = "AppName")]
+        app_name: Option<String>,
+        #[serde(rename = "bIsIncompleteInstall")]
+        is_incomplete: Option<bool>,
+    }
+
+    fn scan_epic_games() -> Vec<GameEntry> {
+        let mut games = Vec::new();
+        let manifests_dir = PathBuf::from(r"C:\ProgramData\Epic\EpicGamesLauncher\Data\Manifests");
+        let Ok(entries) = fs::read_dir(&manifests_dir) else {
+            return games;
+        };
+
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("item") {
+                continue;
+            }
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let Ok(m) = serde_json::from_str::<EpicManifest>(&raw) else {
+                continue;
+            };
+            if m.is_incomplete == Some(true) {
+                continue;
+            }
+
+            let (Some(name), Some(ns), Some(item_id), Some(app_name)) = (
+                m.display_name,
+                m.catalog_namespace,
+                m.catalog_item_id,
+                m.app_name,
+            ) else {
+                continue;
+            };
+
+            let process_name = m
+                .launch_executable
+                .as_deref()
+                .and_then(|p| Path::new(p).file_name())
+                .and_then(|n| n.to_str())
+                .map(normalize_process_name)
+                .unwrap_or_default();
+
+            games.push(GameEntry {
+                id: format!("epic-{app_name}"),
+                name,
+                source: "epic".into(),
+                launch_target: format!(
+                    "com.epicgames.launcher://apps/{ns}%3A{item_id}%3A{app_name}?action=launch&silent=true"
+                ),
+                process_name,
+                profile_id: None,
+                launch_count: 0,
+                last_played_at: None,
+            });
+        }
+
+        games
+    }
+
+    pub fn scan_installed_games() -> Vec<GameEntry> {
+        let mut all = scan_steam_games();
+        all.extend(scan_epic_games());
+        all
+    }
+
+    /// Launches a game executable or Store URI through `explorer.exe`, ensuring it runs
+    /// with the standard desktop user token (not elevated UAC) for full Anti-Cheat compatibility.
+    pub fn launch_target_as_user(target: &str) -> Result<(), String> {
+        Command::new("explorer.exe")
+            .arg(target)
+            .spawn()
+            .map_err(|e| format!("Não foi possível iniciar o jogo: {e}"))?;
+        Ok(())
+    }
+
+    pub fn pick_game_executable() -> Result<Option<PickedGameExecutable>, String> {
+        let script = r#"
+Add-Type -AssemblyName System.Windows.Forms
+$dlg = New-Object System.Windows.Forms.OpenFileDialog
+$dlg.Title = 'ZeroNoise — Escolher executável (.exe) do Jogo'
+$dlg.Filter = 'Executáveis (*.exe)|*.exe'
+$dlg.CheckFileExists = $true
+$dlg.Multiselect = $false
+if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+    Write-Output $dlg.FileName
+}
+"#;
+
+        let out = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-STA",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Não foi possível abrir o seletor de ficheiros: {e}"))?;
+
+        if !out.status.success() {
+            return Err("O seletor de ficheiros foi interrompido.".to_string());
+        }
+
+        let selected = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if selected.is_empty() {
+            return Ok(None);
+        }
+
+        let path = Path::new(&selected);
+        let exe_name = path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .ok_or_else(|| "Ficheiro selecionado inválido.".to_string())?
+            .to_ascii_lowercase();
+
+        let label = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or(&exe_name)
+            .to_string();
+
+        Ok(Some(PickedGameExecutable {
+            full_path: selected,
+            exe_name,
+            label,
+        }))
+    }
+}
+
+#[cfg(not(windows))]
+mod win_games {
+    use super::*;
+
+    pub fn scan_installed_games() -> Vec<GameEntry> {
+        Vec::new()
+    }
+    pub fn launch_target_as_user(_target: &str) -> Result<(), String> {
+        Err("Lançamento de jogos apenas disponível no Windows.".to_string())
+    }
+    pub fn pick_game_executable() -> Result<Option<PickedGameExecutable>, String> {
+        Ok(None)
+    }
+}

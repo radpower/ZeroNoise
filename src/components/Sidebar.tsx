@@ -2,19 +2,23 @@ import {
   Activity,
   DownloadCloud,
   Gamepad2,
+  Layers,
+  Library,
   Loader2,
   Power,
   Shield,
-  VolumeX,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
-import type { NavTab } from "../types/system";
+import type { NavTab, UserProfile } from "../types/system";
 
 interface SidebarProps {
   activeTab: NavTab;
   onSelectTab: (tab: NavTab) => void;
   focusActive: boolean;
   activeTrigger: string | null;
+  profiles: UserProfile[];
+  activeProfileId: string;
+  onQuickSwitchProfile: (profileId: string) => void;
   checkingUpdate: boolean;
   availableUpdateVersion: string | null;
   onCheckUpdates: () => void;
@@ -35,18 +39,32 @@ const NAV_ITEMS: {
     icon: Activity,
   },
   {
+    id: "games",
+    label: "Jogos",
+    subtitle: "Biblioteca & Launcher",
+    shortcut: "Ctrl+2",
+    icon: Library,
+  },
+  {
     id: "focus",
     label: "Game / Focus Mode",
     subtitle: "Boost, EcoQoS & Triggers",
-    shortcut: "Ctrl+2",
+    shortcut: "Ctrl+3",
     icon: Gamepad2,
   },
   {
     id: "debloat",
     label: "Gaming & Debloat",
-    subtitle: "Registo & Appx Seguros",
-    shortcut: "Ctrl+3",
+    subtitle: "16 Tweaks & Appx",
+    shortcut: "Ctrl+4",
     icon: Shield,
+  },
+  {
+    id: "profiles",
+    label: "Perfis & Definições",
+    subtitle: "Perfis Locais & App",
+    shortcut: "Ctrl+5",
+    icon: Layers,
   },
 ];
 
@@ -58,6 +76,9 @@ export function Sidebar({
   onSelectTab,
   focusActive,
   activeTrigger,
+  profiles,
+  activeProfileId,
+  onQuickSwitchProfile,
   checkingUpdate,
   availableUpdateVersion,
   onCheckUpdates,
@@ -69,78 +90,92 @@ export function Sidebar({
 
   return (
     <aside className="w-60 shrink-0 border-r border-white/[0.06] bg-[#09090B] flex flex-col justify-between p-3">
-      {/* Navigation Links */}
-      <nav className="space-y-1.5">
-        <div className="px-2.5 pt-1 pb-2">
-          <p className="text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
-            Módulos
-          </p>
-        </div>
-
-        {NAV_ITEMS.map((item) => {
-          const Icon = item.icon;
-          const isActive = activeTab === item.id;
-          const showFocusDot = item.id === "focus" && focusActive;
-
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectTab(item.id)}
-              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-all duration-150 cursor-pointer border ${
-                isActive
-                  ? "bg-white/[0.06] border-white/[0.1] text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
-                  : "bg-transparent border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]"
-              }`}
+      {/* Top: Quick Active Profile Switcher + Nav Links */}
+      <div className="space-y-3 min-h-0 overflow-y-auto">
+        {profiles.length > 0 && (
+          <div className="glass-panel rounded-xl p-2.5 space-y-1.5">
+            <div className="flex items-center justify-between px-0.5">
+              <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500">
+                Perfil Ativo
+              </span>
+              <button
+                type="button"
+                onClick={() => onSelectTab("profiles")}
+                className="text-[10px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
+              >
+                Gerir
+              </button>
+            </div>
+            <select
+              value={activeProfileId}
+              onChange={(e) => onQuickSwitchProfile(e.target.value)}
+              aria-label="Selecionar perfil ativo"
+              className="w-full px-2 py-1.5 rounded-lg bg-zinc-950 border border-white/[0.08] text-[12px] font-medium text-zinc-100 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
             >
-              <div
-                className={`w-8 h-8 rounded-lg flex items-center justify-center transition-colors relative ${
+              {profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        <nav className="space-y-1">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = activeTab === item.id;
+            const showFocusDot = item.id === "focus" && focusActive;
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-left transition-all duration-150 cursor-pointer border ${
                   isActive
-                    ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/25"
-                    : "bg-white/[0.03] text-zinc-500 border border-white/[0.04]"
+                    ? "bg-white/[0.06] border-white/[0.1] text-zinc-100 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]"
+                    : "bg-transparent border-transparent text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]"
                 }`}
               >
-                <Icon className="w-4 h-4" />
-                {showFocusDot && (
-                  <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse" />
-                )}
-              </div>
-
-              <div className="min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-[13px] font-medium leading-tight truncate">
-                    {item.label}
-                  </span>
-                  <span className="text-[9.5px] font-mono text-zinc-600 shrink-0">
-                    {item.shortcut}
-                  </span>
+                <div
+                  className={`w-7.5 h-7.5 rounded-lg flex items-center justify-center transition-colors relative shrink-0 ${
+                    isActive
+                      ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/25"
+                      : "bg-white/[0.03] text-zinc-500 border border-white/[0.04]"
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {showFocusDot && (
+                    <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse" />
+                  )}
                 </div>
-                <div className="text-[11px] text-zinc-500 leading-tight mt-0.5 truncate">
-                  {showFocusDot
-                    ? activeTrigger
-                      ? `Auto: ${activeTrigger}`
-                      : "Ativo agora"
-                    : item.subtitle}
-                </div>
-              </div>
-            </button>
-          );
-        })}
-      </nav>
 
-      {/* Bottom: Zero-Footprint Status, Updater & Quit */}
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-1">
+                    <span className="text-[12.5px] font-medium leading-tight truncate">
+                      {item.label}
+                    </span>
+                    <span className="text-[9px] font-mono text-zinc-600 shrink-0">
+                      {item.shortcut}
+                    </span>
+                  </div>
+                  <div className="text-[10.5px] text-zinc-500 leading-tight mt-0.5 truncate">
+                    {showFocusDot
+                      ? activeTrigger
+                        ? `Auto: ${activeTrigger}`
+                        : "Ativo agora"
+                      : item.subtitle}
+                  </div>
+                </div>
+              </button>
+            );
+          })}
+        </nav>
+      </div>
+
+      {/* Bottom: Updater & Quit */}
       <div className="space-y-2 pt-3 border-t border-white/[0.06]">
-        <div className="glass-panel rounded-xl p-3">
-          <div className="flex items-center gap-2 text-emerald-400">
-            <VolumeX className="w-3.5 h-3.5 shrink-0" />
-            <span className="text-[11.5px] font-medium">Modo Silencioso</span>
-          </div>
-          <p className="text-[11px] text-zinc-500 mt-1 leading-relaxed">
-            Fechar a janela envia o ZeroNoise para a{" "}
-            <span className="text-zinc-300">System Tray</span> (~0% CPU).
-          </p>
-        </div>
-
         <button
           type="button"
           onClick={onCheckUpdates}

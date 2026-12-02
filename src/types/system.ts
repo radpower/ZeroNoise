@@ -1,4 +1,4 @@
-export type NavTab = "dashboard" | "focus" | "debloat";
+export type NavTab = "dashboard" | "games" | "focus" | "debloat" | "profiles";
 
 export type TargetActionMode = "suspend" | "ecoQos";
 
@@ -155,4 +155,56 @@ export interface ToastMessage {
   id: number;
   kind: "success" | "info" | "error";
   text: string;
+}
+
+export interface AppPreferences {
+  pollingIntervalMs: number;
+  startWithWindows: boolean;
+  startMinimized: boolean;
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  description: string;
+  accent: string;
+  targets: FocusTarget[];
+  boostConfig: GamingBoostConfig;
+}
+
+export interface ProfilesStateSnapshot {
+  activeProfileId: string;
+  profiles: UserProfile[];
+  preferences: AppPreferences;
+}
+
+export interface GameEntry {
+  id: string;
+  name: string;
+  source: "steam" | "epic" | "custom" | string;
+  launchTarget: string;
+  processName: string;
+  profileId: string | null;
+  launchCount: number;
+  lastPlayedAt: string | null;
+}
+
+export interface PickedGameExecutable {
+  fullPath: string;
+  exeName: string;
+  label: string;
+}
+
+export interface ScanGamesResult {
+  addedCount: number;
+  totalGames: number;
+  games: GameEntry[];
+}
+
+export interface LaunchGameResult {
+  game: GameEntry;
+  appliedProfile: string | null;
+  message: string;
+  focusStatus: FocusModeStatus;
+  boostStatus: GamingBoostStatus;
 }

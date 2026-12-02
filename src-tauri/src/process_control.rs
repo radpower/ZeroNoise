@@ -194,7 +194,7 @@ pub struct FocusModeManager {
     config_path: Option<PathBuf>,
 }
 
-fn default_targets() -> Vec<FocusTarget> {
+pub fn default_targets() -> Vec<FocusTarget> {
     vec![
         FocusTarget {
             exe_name: "chrome.exe".into(),
@@ -341,6 +341,19 @@ impl FocusModeManager {
 
     pub fn is_active(&self) -> bool {
         self.active
+    }
+
+    pub fn current_targets(&self) -> Vec<FocusTarget> {
+        self.targets.clone()
+    }
+
+    pub fn apply_profile_targets(&mut self, targets: Vec<FocusTarget>) -> FocusModeStatus {
+        self.targets = targets
+            .into_iter()
+            .filter(|t| !is_protected_process(&t.exe_name, None))
+            .collect();
+        self.persist_targets();
+        self.status()
     }
 
     pub fn status(&self) -> FocusModeStatus {

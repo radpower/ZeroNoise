@@ -6,10 +6,15 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { DashboardView } from "./components/DashboardView";
+import { GamesView } from "./components/GamesView";
 import { FocusModeView } from "./components/FocusModeView";
 import { DebloatView } from "./components/DebloatView";
+import { ProfilesView } from "./components/ProfilesView";
 import { Toast } from "./components/Toast";
-import { UpdateBanner, type AvailableUpdateInfo } from "./components/UpdateBanner";
+import {
+  UpdateBanner,
+  type AvailableUpdateInfo,
+} from "./components/UpdateBanner";
 import type {
   AppEnvironmentInfo,
   AutoTriggerStatus,
@@ -18,6 +23,7 @@ import type {
   MetricsDelta,
   NavTab,
   PollingStatusPayload,
+  ProfilesStateSnapshot,
   RamTrimResult,
   SystemSnapshot,
   ToastMessage,
@@ -31,7 +37,7 @@ const isTauriRuntime = () =>
 export default function App() {
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "0.2.0",
+    version: "0.3.0",
     isElevated: false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -49,6 +55,8 @@ export default function App() {
   const [triggerStatus, setTriggerStatus] = useState<AutoTriggerStatus | null>(
     null
   );
+  const [profilesState, setProfilesState] =
+    useState<ProfilesStateSnapshot | null>(null);
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -145,24 +153,48 @@ export default function App() {
     }
   }, [downloadingUpdate, showToast]);
 
+  const handleQuickSwitchProfile = useCallback(
+    async (profileId: string) => {
+      if (!isTauriRuntime()) return;
+      try {
+        const snap = await invoke<ProfilesStateSnapshot>("switch_profile", {
+          profileId,
+        });
+        setProfilesState(snap);
+        const chosen = snap.profiles.find((p) => p.id === profileId);
+        showToast(
+          "success",
+          `Perfil '${chosen?.name ?? profileId}' ativado.`
+        );
+      } catch (err) {
+        showToast(
+          "error",
+          typeof err === "string" ? err : "Erro ao mudar de perfil."
+        );
+      }
+    },
+    [showToast]
+  );
+
   const pushHistory = useCallback((cpu: number, ram: number) => {
     setCpuHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), cpu]);
     setRamHistory((prev) => [...prev.slice(-(HISTORY_LIMIT - 1)), ram]);
   }, []);
 
-  // Keyboard shortcuts: Ctrl+1 / Ctrl+2 / Ctrl+3
+  // Keyboard shortcuts: Ctrl+1..5
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (!e.ctrlKey || e.altKey || e.shiftKey) return;
-      if (e.key === "1") {
+      const map: Record<string, NavTab> = {
+        "1": "dashboard",
+        "2": "games",
+        "3": "focus",
+        "4": "debloat",
+        "5": "profiles",
+      };
+      if (map[e.key]) {
         e.preventDefault();
-        setActiveTab("dashboard");
-      } else if (e.key === "2") {
-        e.preventDefault();
-        setActiveTab("focus");
-      } else if (e.key === "3") {
-        e.preventDefault();
-        setActiveTab("debloat");
+        setActiveTab(map[e.key]);
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -177,14 +209,16 @@ export default function App() {
 
     const bootstrap = async () => {
       try {
-        const [env, status, snap, focus, boost, triggers] = await Promise.all([
-          invoke<AppEnvironmentInfo>("get_app_environment"),
-          invoke<PollingStatusPayload>("get_polling_status"),
-          invoke<SystemSnapshot>("get_system_snapshot"),
-          invoke<FocusModeStatus>("get_focus_status"),
-          invoke<GamingBoostStatus>("get_gaming_boost_status"),
-          invoke<AutoTriggerStatus>("get_auto_trigger_status"),
-        ]);
+        const [env, status, snap, focus, boost, triggers, profs] =
+          await Promise.all([
+            invoke<AppEnvironmentInfo>("get_app_environment"),
+            invoke<PollingStatusPayload>("get_polling_status"),
+            invoke<SystemSnapshot>("get_system_snapshot"),
+            invoke<FocusModeStatus>("get_focus_status"),
+            invoke<GamingBoostStatus>("get_gaming_boost_status"),
+            invoke<AutoTriggerStatus>("get_auto_trigger_status"),
+            invoke<ProfilesStateSnapshot>("get_profiles_state"),
+          ]);
         if (!mounted) return;
         setEnvInfo(env);
         setPolling(status);
@@ -192,12 +226,12 @@ export default function App() {
         setFocusStatus(focus);
         setBoostStatus(boost);
         setTriggerStatus(triggers);
+        setProfilesState(profs);
         pushHistory(snap.cpuPercent, snap.ramPercent);
       } catch {
         // Ignore outside Tauri context
       }
 
-      // Single lightweight silent check for GitHub updates on startup (zero polling)
       checkForAppUpdates(true);
 
       const unlistenStatus = await listen<PollingStatusPayload>(
@@ -249,6 +283,13 @@ export default function App() {
         }
       );
 
+      const unlistenProfiles = await listen<ProfilesStateSnapshot>(
+        "profiles-changed",
+        (event) => {
+          if (mounted) setProfilesState(event.payload);
+        }
+      );
+
       const unlistenTriggers = await listen<AutoTriggerStatus>(
         "auto-trigger-status",
         (event) => {
@@ -277,6 +318,7 @@ export default function App() {
         unlistenDelta,
         unlistenFocus,
         unlistenBoost,
+        unlistenProfiles,
         unlistenTriggers
       );
     };
@@ -348,6 +390,9 @@ export default function App() {
           onSelectTab={setActiveTab}
           focusActive={Boolean(focusStatus?.active)}
           activeTrigger={triggerStatus?.activeTrigger ?? null}
+          profiles={profilesState?.profiles ?? []}
+          activeProfileId={profilesState?.activeProfileId ?? ""}
+          onQuickSwitchProfile={handleQuickSwitchProfile}
           checkingUpdate={checkingUpdate}
           availableUpdateVersion={availableUpdate?.version ?? null}
           onCheckUpdates={() => checkForAppUpdates(false)}
@@ -368,6 +413,19 @@ export default function App() {
             />
           )}
 
+          {activeTab === "games" && (
+            <GamesView
+              profiles={profilesState?.profiles ?? []}
+              activeTrigger={triggerStatus?.activeTrigger ?? null}
+              onLaunched={(focus, boost, msg) => {
+                setFocusStatus(focus);
+                setBoostStatus(boost);
+                showToast("success", msg);
+              }}
+              onNotify={showToast}
+            />
+          )}
+
           {activeTab === "focus" && (
             <FocusModeView
               status={focusStatus}
@@ -382,6 +440,14 @@ export default function App() {
 
           {activeTab === "debloat" && (
             <DebloatView isElevated={envInfo.isElevated} />
+          )}
+
+          {activeTab === "profiles" && (
+            <ProfilesView
+              profilesState={profilesState}
+              onStateChange={setProfilesState}
+              onNotify={showToast}
+            />
           )}
         </main>
       </div>

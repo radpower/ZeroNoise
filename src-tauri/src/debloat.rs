@@ -282,7 +282,14 @@ mod win_impl {
     }
 
     fn is_widgets_copilot_disabled() -> bool {
-        let widgets_off = read_dword(
+        // Windows 11 24H2+ enforces Widgets via HKLM Policy `AllowNewsAndInterests`
+        let policy_widgets_off = read_dword(
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Policies\Microsoft\Dsh",
+            "AllowNewsAndInterests",
+        ) == Some(0);
+
+        let user_widgets_off = read_dword(
             HKEY_CURRENT_USER,
             r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
             "TaskbarDa",
@@ -294,27 +301,41 @@ mod win_impl {
             "ShowCopilotButton",
         ) == Some(0);
 
-        let copilot_policy_off = read_dword(
+        let copilot_hkcu_off = read_dword(
             HKEY_CURRENT_USER,
             r"SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot",
             "TurnOffWindowsCopilot",
         ) == Some(1);
 
-        widgets_off && (copilot_btn_off || copilot_policy_off)
+        let copilot_hklm_off = read_dword(
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot",
+            "TurnOffWindowsCopilot",
+        ) == Some(1);
+
+        (policy_widgets_off || user_widgets_off)
+            && (copilot_btn_off || copilot_hkcu_off || copilot_hklm_off)
     }
 
     fn set_widgets_copilot_disabled(disable: bool) -> Result<(), String> {
         let adv = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
         let copilot_policy = r"SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot";
+        let dsh_policy = r"SOFTWARE\Policies\Microsoft\Dsh";
 
         if disable {
-            write_dword(HKEY_CURRENT_USER, adv, "TaskbarDa", 0)?;
-            write_dword(HKEY_CURRENT_USER, adv, "ShowCopilotButton", 0)?;
+            // Official Windows 11 policy that Explorer does NOT overwrite
+            write_dword(HKEY_LOCAL_MACHINE, dsh_policy, "AllowNewsAndInterests", 0)?;
+            write_dword(HKEY_LOCAL_MACHINE, copilot_policy, "TurnOffWindowsCopilot", 1)?;
             write_dword(HKEY_CURRENT_USER, copilot_policy, "TurnOffWindowsCopilot", 1)?;
+            // Best-effort legacy/user taskbar keys (Windows 11 22H2/23H2)
+            let _ = write_dword(HKEY_CURRENT_USER, adv, "TaskbarDa", 0);
+            let _ = write_dword(HKEY_CURRENT_USER, adv, "ShowCopilotButton", 0);
         } else {
-            write_dword(HKEY_CURRENT_USER, adv, "TaskbarDa", 1)?;
-            write_dword(HKEY_CURRENT_USER, adv, "ShowCopilotButton", 1)?;
+            delete_value_if_exists(HKEY_LOCAL_MACHINE, dsh_policy, "AllowNewsAndInterests")?;
+            delete_value_if_exists(HKEY_LOCAL_MACHINE, copilot_policy, "TurnOffWindowsCopilot")?;
             delete_value_if_exists(HKEY_CURRENT_USER, copilot_policy, "TurnOffWindowsCopilot")?;
+            let _ = write_dword(HKEY_CURRENT_USER, adv, "TaskbarDa", 1);
+            let _ = write_dword(HKEY_CURRENT_USER, adv, "ShowCopilotButton", 1);
         }
         Ok(())
     }
@@ -658,6 +679,137 @@ mod win_impl {
         Ok(())
     }
 
+    // --- 6 Extra Safe & Reversible Gaming / Latency Tweaks ---
+
+    fn is_delivery_opt_p2p_disabled() -> bool {
+        read_dword(
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization",
+            "DODownloadMode",
+        ) == Some(0)
+    }
+
+    fn set_delivery_opt_p2p_disabled(disable: bool) -> Result<(), String> {
+        let key = r"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization";
+        if disable {
+            write_dword(HKEY_LOCAL_MACHINE, key, "DODownloadMode", 0)?;
+        } else {
+            delete_value_if_exists(HKEY_LOCAL_MACHINE, key, "DODownloadMode")?;
+        }
+        Ok(())
+    }
+
+    fn is_sticky_keys_disabled() -> bool {
+        read_string(
+            HKEY_CURRENT_USER,
+            r"Control Panel\Accessibility\StickyKeys",
+            "Flags",
+        )
+        .as_deref()
+            == Some("506")
+    }
+
+    fn set_sticky_keys_disabled(disable: bool) -> Result<(), String> {
+        let key = r"Control Panel\Accessibility\StickyKeys";
+        if disable {
+            write_string(HKEY_CURRENT_USER, key, "Flags", "506")?;
+        } else {
+            write_string(HKEY_CURRENT_USER, key, "Flags", "510")?;
+        }
+        Ok(())
+    }
+
+    fn is_audio_ducking_disabled() -> bool {
+        read_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Multimedia\Audio",
+            "UserDuckingPreference",
+        ) == Some(3)
+    }
+
+    fn set_audio_ducking_disabled(disable: bool) -> Result<(), String> {
+        let key = r"SOFTWARE\Microsoft\Multimedia\Audio";
+        if disable {
+            write_dword(HKEY_CURRENT_USER, key, "UserDuckingPreference", 3)?;
+        } else {
+            write_dword(HKEY_CURRENT_USER, key, "UserDuckingPreference", 1)?;
+        }
+        Ok(())
+    }
+
+    fn is_fse_tips_disabled() -> bool {
+        read_dword(
+            HKEY_CURRENT_USER,
+            r"System\GameConfigStore",
+            "GameDVR_FSEBehaviorMode",
+        ) == Some(2)
+            && read_dword(
+                HKEY_CURRENT_USER,
+                r"System\GameConfigStore",
+                "GameDVR_HonorUserFSEBehaviorMode",
+            ) == Some(1)
+    }
+
+    fn set_fse_tips_disabled(disable: bool) -> Result<(), String> {
+        let store = r"System\GameConfigStore";
+        let bar = r"SOFTWARE\Microsoft\GameBar";
+        if disable {
+            write_dword(HKEY_CURRENT_USER, store, "GameDVR_FSEBehaviorMode", 2)?;
+            write_dword(HKEY_CURRENT_USER, store, "GameDVR_HonorUserFSEBehaviorMode", 1)?;
+            write_dword(HKEY_CURRENT_USER, store, "GameDVR_DXGIHonorFSEWindowsCompatible", 1)?;
+            write_dword(HKEY_CURRENT_USER, bar, "ShowStartupPanel", 0)?;
+        } else {
+            delete_value_if_exists(HKEY_CURRENT_USER, store, "GameDVR_FSEBehaviorMode")?;
+            delete_value_if_exists(HKEY_CURRENT_USER, store, "GameDVR_HonorUserFSEBehaviorMode")?;
+            delete_value_if_exists(HKEY_CURRENT_USER, store, "GameDVR_DXGIHonorFSEWindowsCompatible")?;
+            write_dword(HKEY_CURRENT_USER, bar, "ShowStartupPanel", 1)?;
+        }
+        Ok(())
+    }
+
+    fn is_transparency_disabled() -> bool {
+        read_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            "EnableTransparency",
+        ) == Some(0)
+    }
+
+    fn set_transparency_disabled(disable: bool) -> Result<(), String> {
+        let key = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Themes\Personalize";
+        write_dword(HKEY_CURRENT_USER, key, "EnableTransparency", if disable { 0 } else { 1 })
+    }
+
+    fn is_window_animations_disabled() -> bool {
+        read_string(
+            HKEY_CURRENT_USER,
+            r"Control Panel\Desktop\WindowMetrics",
+            "MinAnimate",
+        )
+        .as_deref()
+            == Some("0")
+            && read_dword(
+                HKEY_CURRENT_USER,
+                r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+                "TaskbarAnimations",
+            ) == Some(0)
+    }
+
+    fn set_window_animations_disabled(disable: bool) -> Result<(), String> {
+        write_string(
+            HKEY_CURRENT_USER,
+            r"Control Panel\Desktop\WindowMetrics",
+            "MinAnimate",
+            if disable { "0" } else { "1" },
+        )?;
+        write_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced",
+            "TaskbarAnimations",
+            if disable { 0 } else { 1 },
+        )
+    }
+
     // --- Public API ---
 
     pub fn get_all_tweaks() -> Vec<DebloatTweakStatus> {
@@ -708,6 +860,42 @@ mod win_impl {
                 enabled: is_nagle_disabled(),
                 requires_admin: true,
             },
+            DebloatTweakStatus {
+                id: "disable_delivery_opt_p2p".into(),
+                category: "gaming".into(),
+                title: "Desativar Upload P2P do Windows Update (Ping Estável)".into(),
+                description: "Impede o Windows de usar a tua largura de banda de upload para enviar updates a outros PCs (mantém o Windows Update a funcionar normalmente).".into(),
+                registry_hint: r"HKLM\...\DeliveryOptimization\DODownloadMode = 0".into(),
+                enabled: is_delivery_opt_p2p_disabled(),
+                requires_admin: true,
+            },
+            DebloatTweakStatus {
+                id: "disable_sticky_keys".into(),
+                category: "gaming".into(),
+                title: "Desativar Teclas Presas (Sticky Keys / Shift 5x)".into(),
+                description: "Acaba com o popup do Windows que minimiza o jogo quando carregas 5 vezes seguidas na tecla Shift.".into(),
+                registry_hint: r"HKCU\Control Panel\Accessibility\StickyKeys\Flags = 506".into(),
+                enabled: is_sticky_keys_disabled(),
+                requires_admin: false,
+            },
+            DebloatTweakStatus {
+                id: "disable_audio_ducking".into(),
+                category: "gaming".into(),
+                title: "Impedir Redução de Volume em Calls (Audio Ducking)".into(),
+                description: "Impede o Windows de baixar 80% do volume dos jogos quando entras numa chamada no Discord ou Teams.".into(),
+                registry_hint: r"HKCU\...\Multimedia\Audio\UserDuckingPreference = 3".into(),
+                enabled: is_audio_ducking_disabled(),
+                requires_admin: false,
+            },
+            DebloatTweakStatus {
+                id: "disable_fse_tips".into(),
+                category: "gaming".into(),
+                title: "Otimizar Ecrã Inteiro & Desativar Dicas da Game Bar".into(),
+                description: "Desativa dicas de arranque da Game Bar e aplica comportamento FSE compatível para Alt-Tab mais limpo.".into(),
+                registry_hint: r"HKCU\System\GameConfigStore\GameDVR_FSEBehaviorMode = 2".into(),
+                enabled: is_fse_tips_disabled(),
+                requires_admin: false,
+            },
             // Privacy & System Debloat Tweaks
             DebloatTweakStatus {
                 id: "disable_telemetry".into(),
@@ -731,10 +919,10 @@ mod win_impl {
                 id: "disable_widgets_copilot".into(),
                 category: "privacy".into(),
                 title: "Desativar Widgets e Copilot na Barra de Tarefas".into(),
-                description: "Oculta o painel de Widgets e o botão/política do Copilot na barra de tarefas para libertar RAM e eliminar processos em segundo plano.".into(),
-                registry_hint: r"HKCU\...\Explorer\Advanced (TaskbarDa, ShowCopilotButton) = 0".into(),
+                description: "Aplica a política oficial do Windows 11 para desativar Widgets e Copilot sem o Explorer reverter a definição.".into(),
+                registry_hint: r"HKLM\...\Dsh\AllowNewsAndInterests = 0 & TurnOffWindowsCopilot = 1".into(),
                 enabled: is_widgets_copilot_disabled(),
-                requires_admin: false,
+                requires_admin: true,
             },
             DebloatTweakStatus {
                 id: "disable_background_apps".into(),
@@ -743,6 +931,24 @@ mod win_impl {
                 description: "Impede que aplicações UWP/Store corram silenciosamente em segundo plano quando não estão abertas.".into(),
                 registry_hint: r"HKCU\...\BackgroundAccessApplications\GlobalUserDisabled = 1".into(),
                 enabled: is_background_apps_disabled(),
+                requires_admin: false,
+            },
+            DebloatTweakStatus {
+                id: "disable_transparency".into(),
+                category: "privacy".into(),
+                title: "Desativar Efeitos de Transparência (Acrylic / Mica)".into(),
+                description: "Reduz a carga do compositor GPU (DWM) desligando efeitos de desfoque translúcido nas janelas do Windows.".into(),
+                registry_hint: r"HKCU\...\Themes\Personalize\EnableTransparency = 0".into(),
+                enabled: is_transparency_disabled(),
+                requires_admin: false,
+            },
+            DebloatTweakStatus {
+                id: "disable_window_animations".into(),
+                category: "privacy".into(),
+                title: "Desativar Animações de Janelas e Barra de Tarefas".into(),
+                description: "Torna o minimizar, abrir janelas e Alt-Tab instantâneos ao remover animações supérfluas do desktop.".into(),
+                registry_hint: r"MinAnimate = 0 & TaskbarAnimations = 0".into(),
+                enabled: is_window_animations_disabled(),
                 requires_admin: false,
             },
             DebloatTweakStatus {
@@ -764,10 +970,16 @@ mod win_impl {
             "disable_mouse_acceleration" => set_mouse_accel_disabled(enable)?,
             "enable_game_mode_hags" => set_game_mode_hags(enable)?,
             "disable_nagle_tcp" => set_nagle_disabled(enable)?,
+            "disable_delivery_opt_p2p" => set_delivery_opt_p2p_disabled(enable)?,
+            "disable_sticky_keys" => set_sticky_keys_disabled(enable)?,
+            "disable_audio_ducking" => set_audio_ducking_disabled(enable)?,
+            "disable_fse_tips" => set_fse_tips_disabled(enable)?,
             "disable_telemetry" => set_telemetry_disabled(enable)?,
             "disable_bing_start_ads" => set_bing_start_ads_disabled(enable)?,
             "disable_widgets_copilot" => set_widgets_copilot_disabled(enable)?,
             "disable_background_apps" => set_background_apps_disabled(enable)?,
+            "disable_transparency" => set_transparency_disabled(enable)?,
+            "disable_window_animations" => set_window_animations_disabled(enable)?,
             "ultimate_performance_plan" => set_ultimate_performance(enable)?,
             other => return Err(format!("Tweak desconhecido: '{other}'")),
         }

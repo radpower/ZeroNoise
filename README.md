@@ -54,7 +54,8 @@ O **ZeroNoise** é um utilitário nativo para Windows desenvolvido em **Rust + T
 - [x] **Fase 2:** Monitorização leve (`sysinfo` com delta), limpeza de RAM (`EmptyWorkingSet`) e Game/Focus Mode (`NtSuspendProcess` / `NtResumeProcess`) com safety lock.
 - [x] **Fase 3:** Módulo de Debloat Seguro (Ponto de Restauro + Registo via `winreg` + remoção segura de Appx).
 - [x] **Fase 4:** Polimento UI/UX (toasts, atalhos `Ctrl+1/2/3`), Auto-Trigger por `.exe` (`ToolHelp32` + seletor nativo) e configuração de build final otimizado (`--release` com LTO).
-- [x] **Fase 5 (v0.2.0):** Gaming Boost Pack 100% Anti-Cheat Safe (EcoQoS / E-Cores, Timer `0.5ms`, Auto Power Plan, Auto RAM Trim, pausa temporária `WSearch`/`SysMain`), Tweaks Gaming reversíveis no Registo (Game DVR, MMCSS, Mouse 1:1, Game Mode + HAGS, TCPNoDelay), instalador NSIS personalizado Dark OLED e Auto-Updater nativo in-app via GitHub Releases.
+- [x] **Fase 5 (v0.2.0):** Gaming Boost Pack 100% Anti-Cheat Safe (EcoQoS / E-Cores, Timer `0.5ms`, Auto Power Plan, Auto RAM Trim, pausa temporária `WSearch`/`SysMain`), Tweaks Gaming reversíveis no Registo, instalador NSIS personalizado Dark OLED e Auto-Updater nativo in-app via GitHub Releases.
+- [x] **v0.3.0:** Correção do toggle Widgets/Copilot no Windows 11 24H2+ (via política oficial `AllowNewsAndInterests`), Perfis Locais de utilizador (criar/trocar/exportar/importar JSON + Preferências da App), Biblioteca & Launcher de Jogos (auto-deteção Steam/Epic + lançamento anti-cheat safe com perfil associado) e 6 novos tweaks seguros (P2P Delivery Optimization, Sticky Keys, Audio Ducking, FSE/Game Bar Tips, Transparência e Animações).
 
 ---
 
