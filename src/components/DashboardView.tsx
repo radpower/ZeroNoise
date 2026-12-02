@@ -62,7 +62,7 @@ export function DashboardView({
       onRamTrimmed(result);
     } catch (err) {
       setTrimError(
-        typeof err === "string" ? err : "Não foi possível limpar a RAM em espera."
+        typeof err === "string" ? err : "Failed to trim standby RAM."
       );
     } finally {
       setTrimming(false);
@@ -85,12 +85,12 @@ export function DashboardView({
       {/* Header + Quick Standby RAM Trim Button */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-            Dashboard &amp; Monitorização
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">
+            Dashboard &amp; Telemetry
           </h1>
           <p className="text-[13px] text-zinc-400 mt-1">
-            Telemetria leve em Rust com atualizações apenas por delta e pausa
-            total na System Tray.
+            Lightweight Rust monitoring with delta-only updates and zero-CPU
+            standby in the System Tray.
           </p>
         </div>
 
@@ -98,28 +98,29 @@ export function DashboardView({
           type="button"
           onClick={handleTrimRam}
           disabled={trimming}
-          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[12.5px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 active:scale-[0.99] text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[12.5px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 active:scale-[0.98] text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
         >
           {trimming ? (
             <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" />
           ) : (
             <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
           )}
-          <span>{trimming ? "A limpar RAM..." : "Limpar RAM em Espera"}</span>
+          <span>{trimming ? "Trimming RAM..." : "Trim Standby RAM"}</span>
         </button>
       </div>
 
       {/* Feedback Banner for EmptyWorkingSet */}
       {trimResult && (
-        <div className="glass-panel rounded-xl px-4 py-3 border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+        <div className="glass-panel rounded-xl px-4 py-3 border-emerald-500/25 flex flex-wrap items-center justify-between gap-2 text-[12.5px] animate-view-enter">
           <div className="flex items-center gap-2.5 text-emerald-300">
             <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-400" />
             <span>
-              RAM otimizada via <code className="text-emerald-200">EmptyWorkingSet</code>:{" "}
-              <strong className="font-semibold text-zinc-100">
+              RAM trimmed via{" "}
+              <code className="text-emerald-200">EmptyWorkingSet</code>:{" "}
+              <strong className="font-semibold text-zinc-100 tabular-nums">
                 {trimResult.freedMb.toFixed(0)} MB
               </strong>{" "}
-              libertados em {trimResult.trimmedProcesses} processos elegíveis.
+              freed across {trimResult.trimmedProcesses} eligible processes.
             </span>
           </div>
           <button
@@ -127,7 +128,7 @@ export function DashboardView({
             onClick={() => setTrimResult(null)}
             className="text-[11px] text-zinc-500 hover:text-zinc-300 cursor-pointer"
           >
-            Fechar
+            Dismiss
           </button>
         </div>
       )}
@@ -145,13 +146,13 @@ export function DashboardView({
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[12px] font-medium text-zinc-400">
-                Uso de CPU
+                CPU Usage
               </span>
               <Cpu className="w-4 h-4 text-emerald-400" />
             </div>
 
             <div className="mt-2.5 flex items-baseline justify-between">
-              <span className="text-3xl font-semibold font-mono tracking-tight text-zinc-100">
+              <span className="text-3xl font-semibold font-mono tabular-nums tracking-tight text-zinc-100">
                 {metrics ? `${cpuPct.toFixed(1)}%` : "—"}
               </span>
               {metrics && (
@@ -183,13 +184,13 @@ export function DashboardView({
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[12px] font-medium text-zinc-400">
-                Memória RAM
+                Memory (RAM)
               </span>
               <MemoryStick className="w-4 h-4 text-cyan-400" />
             </div>
 
             <div className="mt-2.5 flex items-baseline justify-between">
-              <span className="text-3xl font-semibold font-mono tracking-tight text-zinc-100">
+              <span className="text-3xl font-semibold font-mono tabular-nums tracking-tight text-zinc-100">
                 {metrics ? `${metrics.ramUsedGb.toFixed(1)}` : "—"}
                 <span className="text-base font-normal text-zinc-500 ml-1">
                   {metrics ? `/ ${metrics.ramTotalGb.toFixed(1)} GB` : "GB"}
@@ -199,12 +200,12 @@ export function DashboardView({
 
             <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-400">
               <span>
-                Livre:{" "}
-                <strong className="font-mono text-cyan-300 font-medium">
+                Available:{" "}
+                <strong className="font-mono tabular-nums text-cyan-300 font-medium">
                   {metrics ? `${metrics.ramFreeGb.toFixed(1)} GB` : "—"}
                 </strong>
               </span>
-              <span className="font-mono text-zinc-500">
+              <span className="font-mono tabular-nums text-zinc-500">
                 {metrics ? `${ramPct.toFixed(1)}%` : "—"}
               </span>
             </div>
@@ -231,21 +232,21 @@ export function DashboardView({
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[12px] font-medium text-zinc-400">
-                Processos Ativos
+                Active Processes
               </span>
               <Layers className="w-4 h-4 text-zinc-400" />
             </div>
 
             <div className="mt-2.5 flex items-baseline gap-2">
-              <span className="text-3xl font-semibold font-mono tracking-tight text-zinc-100">
+              <span className="text-3xl font-semibold font-mono tabular-nums tracking-tight text-zinc-100">
                 {metrics ? metrics.processCount : "—"}
               </span>
-              <span className="text-[11px] text-zinc-500">em execução</span>
+              <span className="text-[11px] text-zinc-500">running</span>
             </div>
 
             <p className="text-[11.5px] text-zinc-500 mt-2 leading-relaxed">
-              Contagem atualizada a cada {(polling.intervalMs / 1000).toFixed(1)}s
-              sem leitura de disco ou rede.
+              Sampled every {(polling.intervalMs / 1000).toFixed(1)}s with zero
+              disk or network polling overhead.
             </p>
           </div>
 
@@ -261,8 +262,10 @@ export function DashboardView({
             <span className="flex items-center gap-2 font-medium">
               <Gamepad2 className="w-3.5 h-3.5" />
               {focusStatus?.active
-                ? `Focus Ativo (${focusStatus.suspendedPidCount} PIDs)`
-                : "Abrir Game / Focus Mode"}
+                ? `Focus Active (${
+                    focusStatus.suspendedPidCount + focusStatus.ecoPidCount
+                  } PIDs)`
+                : "Open Game / Focus Mode"}
             </span>
             <span className="text-[11px] opacity-75">→</span>
           </button>
@@ -275,16 +278,17 @@ export function DashboardView({
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <Activity className="w-4 h-4 text-emerald-400" />
-              <h2 className="text-[13.5px] font-semibold text-zinc-100">
-                Eficiência do Motor Rust
+              <h2 className="text-[14px] font-semibold text-zinc-100">
+                Rust Engine Efficiency
               </h2>
             </div>
             <p className="text-[12px] text-zinc-400">
-              Polling delta a cada{" "}
-              <span className="font-mono text-zinc-200">
+              Delta-only polling every{" "}
+              <span className="font-mono text-zinc-200 tabular-nums">
                 {polling.intervalMs} ms
               </span>{" "}
-              enquanto visível • pausa absoluta (0 wakeups/s) na System Tray.
+              while visible • full Condvar sleep (0 wakeups/s) in the System
+              Tray.
             </p>
           </div>
 
@@ -294,27 +298,27 @@ export function DashboardView({
             className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer"
           >
             <Minimize2 className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Enviar para a Tray</span>
+            <span>Hide to Tray</span>
           </button>
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mt-4 pt-4 border-t border-white/[0.06]">
           <div>
-            <p className="text-[11px] text-zinc-500">Polling</p>
+            <p className="text-[11px] text-zinc-500">Polling Mode</p>
             <p className="text-[12.5px] font-medium text-emerald-400 mt-0.5">
-              {polling.active ? "Ativo (Delta)" : "Standby (~0% CPU)"}
+              {polling.active ? "Active (Delta)" : "Standby (~0% CPU)"}
             </p>
           </div>
           <div>
-            <p className="text-[11px] text-zinc-500">Ciclos</p>
-            <p className="text-[12.5px] font-mono text-zinc-200 mt-0.5">
+            <p className="text-[11px] text-zinc-500">Cycles</p>
+            <p className="text-[12.5px] font-mono tabular-nums text-zinc-200 mt-0.5">
               #{polling.tickCount}
             </p>
           </div>
           <div>
-            <p className="text-[11px] text-zinc-500">Elevação UAC</p>
+            <p className="text-[11px] text-zinc-500">UAC Elevation</p>
             <p className="text-[12.5px] font-medium text-zinc-200 mt-0.5">
-              {envInfo.isElevated ? "Administrador" : "Padrão"}
+              {envInfo.isElevated ? "Administrator" : "Standard"}
             </p>
           </div>
           <div>
@@ -323,7 +327,7 @@ export function DashboardView({
               {triggerStatus?.activeTrigger
                 ? `Auto: ${triggerStatus.activeTrigger}`
                 : triggerStatus?.watching
-                ? `A vigiar (${
+                ? `Watching (${
                     triggerStatus.triggers.filter((t) => t.enabled).length
                   } .exe)`
                 : "Standby (0% CPU)"}

@@ -21,7 +21,7 @@ export function Sparkline({
         className="w-full flex items-end justify-center text-[10px] font-mono text-zinc-600"
         style={{ height }}
       >
-        A recolher telemetria...
+        Collecting telemetry...
       </div>
     );
   }

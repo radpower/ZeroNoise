@@ -57,47 +57,47 @@ const SAFE_APPX_ALLOWLIST: &[SafeAppxDef] = &[
     SafeAppxDef {
         package_name: "Clipchamp.Clipchamp",
         display_name: "Microsoft Clipchamp",
-        description: "Editor de vídeo pré-instalado no Windows 11.",
+        description: "Pre-installed Windows 11 video editor.",
     },
     SafeAppxDef {
         package_name: "Microsoft.BingNews",
         display_name: "Microsoft News (BingNews)",
-        description: "Agregador de notícias Bing pré-instalado.",
+        description: "Pre-installed Bing news feed aggregator.",
     },
     SafeAppxDef {
         package_name: "Microsoft.BingWeather",
-        display_name: "Meteorologia (BingWeather)",
-        description: "Aplicação de meteorologia Bing.",
+        display_name: "Microsoft Weather (BingWeather)",
+        description: "Bing weather forecast app.",
     },
     SafeAppxDef {
         package_name: "Microsoft.MicrosoftSolitaireCollection",
         display_name: "Microsoft Solitaire Collection",
-        description: "Pacote de jogos Solitaire com anúncios.",
+        description: "Ad-supported Solitaire card games bundle.",
     },
     SafeAppxDef {
         package_name: "Microsoft.549981C3F5F10",
         display_name: "Cortana",
-        description: "Assistente legado Cortana (descontinuado).",
+        description: "Discontinued legacy Cortana assistant.",
     },
     SafeAppxDef {
         package_name: "Microsoft.BingSearch",
         display_name: "Bing Search",
-        description: "Extensão de pesquisa web Bing para o sistema.",
+        description: "System Bing web search extension.",
     },
     SafeAppxDef {
         package_name: "Microsoft.Getstarted",
-        display_name: "Microsoft Tips (Dicas)",
-        description: "Guia de introdução e notificações de sugestões.",
+        display_name: "Microsoft Tips",
+        description: "Onboarding guide and suggestion notifications.",
     },
     SafeAppxDef {
         package_name: "Microsoft.WindowsFeedbackHub",
-        display_name: "Hub de Comentários",
-        description: "Aplicação de recolha de feedback da Microsoft.",
+        display_name: "Feedback Hub",
+        description: "Microsoft diagnostic feedback collection app.",
     },
     SafeAppxDef {
         package_name: "Microsoft.MicrosoftOfficeHub",
-        display_name: "Microsoft 365 (Hub Promocional)",
-        description: "Atalho promocional para subscrições Microsoft 365.",
+        display_name: "Microsoft 365 (Promo Hub)",
+        description: "Promotional shortcut for Microsoft 365 subscriptions.",
     },
 ];
 
@@ -814,12 +814,11 @@ mod win_impl {
 
     pub fn get_all_tweaks() -> Vec<DebloatTweakStatus> {
         vec![
-            // Gaming Tweaks (100% Anti-Cheat Safe)
             DebloatTweakStatus {
                 id: "disable_game_dvr".into(),
                 category: "gaming".into(),
-                title: "Desativar Xbox Game DVR (Gravação em Background)".into(),
-                description: "Desliga a captura contínua de vídeo em segundo plano pela GPU — reduz quedas de 1% lows e input lag mantendo a Store/Xbox intactas.".into(),
+                title: "Disable Xbox Game DVR (Background Capture)".into(),
+                description: "Turns off continuous background GPU video capture to reduce 1% low drops and input lag while keeping Store & Xbox intact.".into(),
                 registry_hint: r"GameDVR_Enabled = 0 & AppCaptureEnabled = 0".into(),
                 enabled: is_game_dvr_disabled(),
                 requires_admin: true,
@@ -827,8 +826,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "mmcss_gaming_priority".into(),
                 category: "gaming".into(),
-                title: "Prioridade MMCSS para Jogos + Sem Network Throttling".into(),
-                description: "Prioriza o agendador multimédia do Windows para jogos (GPU/CPU High) e remove o throttling de pacotes de rede.".into(),
+                title: "MMCSS Gaming Priority & Disable Network Throttling".into(),
+                description: "Prioritizes the Windows Multimedia Class Scheduler for games (High GPU/CPU priority) and removes network packet throttling.".into(),
                 registry_hint: r"HKLM\...\Multimedia\SystemProfile\Tasks\Games".into(),
                 enabled: is_mmcss_gaming_enabled(),
                 requires_admin: true,
@@ -836,8 +835,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_mouse_acceleration".into(),
                 category: "gaming".into(),
-                title: "Desativar Aceleração do Rato (1:1 Raw Feel)".into(),
-                description: "Remove a curva de aceleração ('Melhorar precisão do ponteiro') para mira consistente em FPS competitivos.".into(),
+                title: "Disable Mouse Acceleration (1:1 Raw Feel)".into(),
+                description: "Disables 'Enhance pointer precision' acceleration curve for consistent muscle memory in competitive FPS titles.".into(),
                 registry_hint: r"HKCU\Control Panel\Mouse (Speed/Threshold = 0)".into(),
                 enabled: is_mouse_accel_disabled(),
                 requires_admin: false,
@@ -845,8 +844,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "enable_game_mode_hags".into(),
                 category: "gaming".into(),
-                title: "Ativar Windows Game Mode + HAGS (GPU Scheduling)".into(),
-                description: "Garante o Modo de Jogo nativo do Windows e Hardware-Accelerated GPU Scheduling ativos (HAGS aplica após reiniciar o PC).".into(),
+                title: "Enable Windows Game Mode & HAGS (GPU Scheduling)".into(),
+                description: "Ensures native Windows Game Mode and Hardware-Accelerated GPU Scheduling are enabled (HAGS takes effect after reboot).".into(),
                 registry_hint: r"AutoGameModeEnabled = 1 & HwSchMode = 2".into(),
                 enabled: is_game_mode_hags_enabled(),
                 requires_admin: true,
@@ -854,8 +853,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_nagle_tcp".into(),
                 category: "gaming".into(),
-                title: "Desativar Nagle's Algorithm (TCPNoDelay)".into(),
-                description: "Envia pacotes TCP imediatamente sem esperar por buffer na placa de rede ativa — reduz latência em jogos TCP/MMOs.".into(),
+                title: "Disable Nagle's Algorithm (TCPNoDelay)".into(),
+                description: "Sends TCP packets immediately without buffering on active network adapters — lowers latency in TCP/MMO games.".into(),
                 registry_hint: r"HKLM\...\Tcpip\Interfaces (TCPNoDelay = 1)".into(),
                 enabled: is_nagle_disabled(),
                 requires_admin: true,
@@ -863,8 +862,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_delivery_opt_p2p".into(),
                 category: "gaming".into(),
-                title: "Desativar Upload P2P do Windows Update (Ping Estável)".into(),
-                description: "Impede o Windows de usar a tua largura de banda de upload para enviar updates a outros PCs (mantém o Windows Update a funcionar normalmente).".into(),
+                title: "Disable Windows Update P2P Upload (Stable Ping)".into(),
+                description: "Prevents Windows from uploading updates to other PCs using your bandwidth (keeps Windows Update working normally).".into(),
                 registry_hint: r"HKLM\...\DeliveryOptimization\DODownloadMode = 0".into(),
                 enabled: is_delivery_opt_p2p_disabled(),
                 requires_admin: true,
@@ -872,8 +871,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_sticky_keys".into(),
                 category: "gaming".into(),
-                title: "Desativar Teclas Presas (Sticky Keys / Shift 5x)".into(),
-                description: "Acaba com o popup do Windows que minimiza o jogo quando carregas 5 vezes seguidas na tecla Shift.".into(),
+                title: "Disable Sticky Keys Popup (Shift 5x)".into(),
+                description: "Stops the Windows Sticky Keys popup from minimizing your game when pressing Shift five times rapidly.".into(),
                 registry_hint: r"HKCU\Control Panel\Accessibility\StickyKeys\Flags = 506".into(),
                 enabled: is_sticky_keys_disabled(),
                 requires_admin: false,
@@ -881,8 +880,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_audio_ducking".into(),
                 category: "gaming".into(),
-                title: "Impedir Redução de Volume em Calls (Audio Ducking)".into(),
-                description: "Impede o Windows de baixar 80% do volume dos jogos quando entras numa chamada no Discord ou Teams.".into(),
+                title: "Disable Communications Audio Ducking".into(),
+                description: "Stops Windows from lowering your game volume by 80% whenever you join a Discord or voice call.".into(),
                 registry_hint: r"HKCU\...\Multimedia\Audio\UserDuckingPreference = 3".into(),
                 enabled: is_audio_ducking_disabled(),
                 requires_admin: false,
@@ -890,18 +889,17 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_fse_tips".into(),
                 category: "gaming".into(),
-                title: "Otimizar Ecrã Inteiro & Desativar Dicas da Game Bar".into(),
-                description: "Desativa dicas de arranque da Game Bar e aplica comportamento FSE compatível para Alt-Tab mais limpo.".into(),
+                title: "Optimize Fullscreen Behavior & Hide Game Bar Tips".into(),
+                description: "Disables Game Bar startup tips and configures clean FSE behavior for smoother Alt-Tab transitions.".into(),
                 registry_hint: r"HKCU\System\GameConfigStore\GameDVR_FSEBehaviorMode = 2".into(),
                 enabled: is_fse_tips_disabled(),
                 requires_admin: false,
             },
-            // Privacy & System Debloat Tweaks
             DebloatTweakStatus {
                 id: "disable_telemetry".into(),
                 category: "privacy".into(),
-                title: "Desativar Telemetria do Windows".into(),
-                description: "Reduz a recolha de dados de diagnóstico, experiências personalizadas e ID de publicidade (sem afetar o Windows Update nem o Defender).".into(),
+                title: "Disable Windows Telemetry".into(),
+                description: "Minimizes diagnostic telemetry, tailored experiences, and advertising ID without affecting Windows Update or Defender.".into(),
                 registry_hint: r"HKLM\...\DataCollection\AllowTelemetry = 0".into(),
                 enabled: is_telemetry_disabled(),
                 requires_admin: true,
@@ -909,8 +907,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_bing_start_ads".into(),
                 category: "privacy".into(),
-                title: "Desativar Pesquisa Bing e Anúncios no Menu Iniciar".into(),
-                description: "Remove resultados web do Bing e sugestões patrocinadas ao pesquisar no Menu Iniciar, deixando a pesquisa local mais rápida.".into(),
+                title: "Disable Bing Search & Start Menu Ads".into(),
+                description: "Removes Bing web results and sponsored suggestions from Start Menu search for instant local search.".into(),
                 registry_hint: r"HKCU\...\Explorer\DisableSearchBoxSuggestions = 1".into(),
                 enabled: is_bing_start_ads_disabled(),
                 requires_admin: false,
@@ -918,8 +916,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_widgets_copilot".into(),
                 category: "privacy".into(),
-                title: "Desativar Widgets e Copilot na Barra de Tarefas".into(),
-                description: "Aplica a política oficial do Windows 11 para desativar Widgets e Copilot sem o Explorer reverter a definição.".into(),
+                title: "Disable Taskbar Widgets & Copilot".into(),
+                description: "Applies official Windows 11 policies to disable Widgets and Copilot persistently without Explorer reverting them.".into(),
                 registry_hint: r"HKLM\...\Dsh\AllowNewsAndInterests = 0 & TurnOffWindowsCopilot = 1".into(),
                 enabled: is_widgets_copilot_disabled(),
                 requires_admin: true,
@@ -927,8 +925,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_background_apps".into(),
                 category: "privacy".into(),
-                title: "Desativar Apps em Background".into(),
-                description: "Impede que aplicações UWP/Store corram silenciosamente em segundo plano quando não estão abertas.".into(),
+                title: "Disable Background UWP Apps".into(),
+                description: "Prevents Microsoft Store / UWP apps from running silently in the background when closed.".into(),
                 registry_hint: r"HKCU\...\BackgroundAccessApplications\GlobalUserDisabled = 1".into(),
                 enabled: is_background_apps_disabled(),
                 requires_admin: false,
@@ -936,8 +934,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_transparency".into(),
                 category: "privacy".into(),
-                title: "Desativar Efeitos de Transparência (Acrylic / Mica)".into(),
-                description: "Reduz a carga do compositor GPU (DWM) desligando efeitos de desfoque translúcido nas janelas do Windows.".into(),
+                title: "Disable Windows Transparency Effects (Acrylic / Mica)".into(),
+                description: "Reduces Desktop Window Manager (DWM) GPU compositor overhead by disabling translucent blur effects.".into(),
                 registry_hint: r"HKCU\...\Themes\Personalize\EnableTransparency = 0".into(),
                 enabled: is_transparency_disabled(),
                 requires_admin: false,
@@ -945,8 +943,8 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "disable_window_animations".into(),
                 category: "privacy".into(),
-                title: "Desativar Animações de Janelas e Barra de Tarefas".into(),
-                description: "Torna o minimizar, abrir janelas e Alt-Tab instantâneos ao remover animações supérfluas do desktop.".into(),
+                title: "Disable Window & Taskbar Animations".into(),
+                description: "Makes minimizing, restoring windows, and Alt-Tab instant by removing decorative desktop animations.".into(),
                 registry_hint: r"MinAnimate = 0 & TaskbarAnimations = 0".into(),
                 enabled: is_window_animations_disabled(),
                 requires_admin: false,
@@ -954,9 +952,9 @@ mod win_impl {
             DebloatTweakStatus {
                 id: "ultimate_performance_plan".into(),
                 category: "privacy".into(),
-                title: "Ativar Plano de Energia Ultimate Performance (Permanente)".into(),
-                description: "Mantém o esquema de energia de latência mínima ativo permanentemente. Ao desativar, reverte para Equilibrado.".into(),
-                registry_hint: "powercfg (Ultimate Performance ↔ Equilibrado)".into(),
+                title: "Enable Ultimate Performance Power Plan (Always On)".into(),
+                description: "Keeps the lowest-latency Windows power plan active permanently. Toggling off reverts to Balanced.".into(),
+                registry_hint: "powercfg (Ultimate Performance ↔ Balanced)".into(),
                 enabled: is_ultimate_performance_active(),
                 requires_admin: true,
             },
@@ -1026,7 +1024,7 @@ mod win_impl {
                 success: true,
                 description: final_desc.clone(),
                 message: format!(
-                    "Ponto de Restauro '{final_desc}' criado com sucesso. Podes aplicar tweaks com tranquilidade."
+                    "Restore Point '{final_desc}' created successfully. You can apply tweaks safely."
                 ),
             })
         } else {
@@ -1037,15 +1035,15 @@ mod win_impl {
             let friendly = if combined.to_ascii_lowercase().contains("frequency")
                 || combined.contains("1440")
             {
-                "O Windows já criou um Ponto de Restauro nas últimas 24 horas (limite nativo do Windows). O teu sistema já tem um ponto recente guardado.".to_string()
+                "Windows already created a Restore Point within the last 24 hours (native Windows cooldown). Your system already has a recent backup.".to_string()
             } else if combined.to_ascii_lowercase().contains("access is denied")
                 || combined.to_ascii_lowercase().contains("acesso negado")
             {
-                "Privilégios de Administrador (UAC) necessários para criar um Ponto de Restauro.".to_string()
+                "Administrator (UAC) privileges are required to create a Windows Restore Point.".to_string()
             } else if combined.is_empty() {
-                "Não foi possível criar o Ponto de Restauro. Verifica se a Proteção do Sistema está ativa no disco C:.".to_string()
+                "Could not create Restore Point. Please verify System Protection is enabled on drive C:.".to_string()
             } else {
-                format!("Erro ao criar Ponto de Restauro: {combined}")
+                format!("Failed to create Restore Point: {combined}")
             };
 
             Err(friendly)
@@ -1139,23 +1137,20 @@ mod win_impl {
         }
 
         let message = if !removed.is_empty() && failed.is_empty() {
-            format!(
-                "{} aplicação(ões) de bloatware removida(s) com segurança.",
-                removed.len()
-            )
+            format!("Safely removed {} bloatware app(s).", removed.len())
         } else if !removed.is_empty() {
             format!(
-                "{} removida(s), {} com erro ao remover.",
+                "Removed {} app(s), {} failed to remove.",
                 removed.len(),
                 failed.len()
             )
         } else if !failed.is_empty() {
             format!(
-                "Não foi possível remover {} aplicação(ões). Verifica se o ZeroNoise tem privilégios de Administrador.",
+                "Could not remove {} app(s). Make sure ZeroNoise is running as Administrator.",
                 failed.len()
             )
         } else {
-            "Nenhuma das aplicações selecionadas estava instalada ou elegível.".to_string()
+            "None of the selected apps were installed or eligible.".to_string()
         };
 
         Ok(AppxRemovalResult {

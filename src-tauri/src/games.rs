@@ -1,11 +1,10 @@
 //! Game Library & Anti-Cheat Safe Game Launcher for ZeroNoise.
 //!
-//! - Auto-detects installed Steam (via `libraryfolders.vdf` + `appmanifest_*.acf`)
-//!   and Epic Games (via `ProgramData\Epic\EpicGamesLauncher\Data\Manifests\*.item`) games.
-//! - Supports adding custom `.exe` games via native file picker.
-//! - Launches games via `explorer.exe` (standard user token, de-elevated) or native
-//!   store URIs (`steam://rungameid/...`, `com.epicgames.launcher://...`) so every
-//!   launcher & anti-cheat works seamlessly.
+//! - Auto-detects installed Steam (`libraryfolders.vdf` + `appmanifest_*.acf`)
+//!   with official Steam header artwork URLs, and Epic Games manifests.
+//! - Supports adding custom `.exe` games & custom cover images.
+//! - Launches games de-elevated via `explorer.exe` / official store URIs
+//!   for 100% compatibility with all anti-cheats.
 
 use crate::safety::normalize_process_name;
 use serde::{Deserialize, Serialize};
@@ -22,6 +21,8 @@ pub struct GameEntry {
     pub launch_target: String,
     pub process_name: String,
     pub profile_id: Option<String>,
+    #[serde(default)]
+    pub cover_url: Option<String>,
     pub launch_count: u32,
     pub last_played_at: Option<String>,
 }
@@ -47,16 +48,35 @@ pub struct GameLibraryManager {
     config_path: Option<PathBuf>,
 }
 
+fn steam_header_url(appid: &str) -> String {
+    format!("https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/{appid}/header.jpg")
+}
+
 impl GameLibraryManager {
     pub fn new(config_dir: Option<PathBuf>) -> Self {
         let config_path = config_dir.map(|d| d.join("games_library.json"));
-        let games = config_path
+        let mut games = config_path
             .as_ref()
             .and_then(|p| fs::read_to_string(p).ok())
             .and_then(|raw| serde_json::from_str::<Vec<GameEntry>>(&raw).ok())
             .unwrap_or_default();
 
-        Self { games, config_path }
+        // Auto-populate official Steam cover URLs for any previously saved Steam entries
+        let mut migrated = false;
+        for g in &mut games {
+            if g.cover_url.is_none() {
+                if let Some(appid) = g.id.strip_prefix("steam-") {
+                    g.cover_url = Some(steam_header_url(appid));
+                    migrated = true;
+                }
+            }
+        }
+
+        let mgr = Self { games, config_path };
+        if migrated {
+            mgr.persist();
+        }
+        mgr
     }
 
     fn persist(&self) {
@@ -98,11 +118,12 @@ impl GameLibraryManager {
         launch_target: String,
         process_name: Option<String>,
         profile_id: Option<String>,
+        cover_url: Option<String>,
     ) -> Result<Vec<GameEntry>, String> {
         let clean_name = name.trim().to_string();
         let clean_target = launch_target.trim().to_string();
         if clean_name.is_empty() || clean_target.is_empty() {
-            return Err("Indica o nome e o executável/URI do jogo.".to_string());
+            return Err("Please provide both the game name and executable/URI.".to_string());
         }
 
         let proc_name = process_name
@@ -138,6 +159,7 @@ impl GameLibraryManager {
             launch_target: clean_target,
             process_name: proc_name,
             profile_id,
+            cover_url: cover_url.filter(|u| !u.trim().is_empty()),
             launch_count: 0,
             last_played_at: None,
         });
@@ -151,16 +173,24 @@ impl GameLibraryManager {
         id: &str,
         profile_id: Option<String>,
         process_name: Option<String>,
+        cover_url: Option<String>,
     ) -> Result<Vec<GameEntry>, String> {
         let game = self
             .games
             .iter_mut()
             .find(|g| g.id == id)
-            .ok_or_else(|| format!("Jogo '{id}' não encontrado."))?;
+            .ok_or_else(|| format!("Game '{id}' not found."))?;
 
         game.profile_id = profile_id.filter(|p| !p.trim().is_empty());
         if let Some(p) = process_name {
             game.process_name = normalize_process_name(&p);
+        }
+        if let Some(cover) = cover_url {
+            game.cover_url = if cover.trim().is_empty() {
+                None
+            } else {
+                Some(cover)
+            };
         }
 
         self.persist();
@@ -171,7 +201,7 @@ impl GameLibraryManager {
         let before = self.games.len();
         self.games.retain(|g| g.id != id);
         if self.games.len() == before {
-            return Err(format!("Jogo '{id}' não encontrado."));
+            return Err(format!("Game '{id}' not found."));
         }
         self.persist();
         Ok(self.list())
@@ -180,7 +210,7 @@ impl GameLibraryManager {
     pub fn record_launch(&mut self, id: &str) -> Option<GameEntry> {
         let game = self.games.iter_mut().find(|g| g.id == id)?;
         game.launch_count = game.launch_count.saturating_add(1);
-        game.last_played_at = Some(now_iso_utc());
+        game.last_played_at = Some(now_epoch_string());
         let cloned = game.clone();
         self.persist();
         Some(cloned)
@@ -211,7 +241,7 @@ impl GameLibraryManager {
     }
 }
 
-fn now_iso_utc() -> String {
+fn now_epoch_string() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -229,7 +259,7 @@ pub fn pick_game_executable() -> Result<Option<PickedGameExecutable>, String> {
 }
 
 // ---------------------------------------------------------------------------
-// Windows Implementation (Steam + Epic manifest scanner & Explorer launcher)
+// Windows Implementation
 // ---------------------------------------------------------------------------
 
 #[cfg(windows)]
@@ -280,7 +310,6 @@ mod win_games {
         bad_tokens.iter().any(|tok| lower_name.contains(tok))
     }
 
-    /// Best-effort heuristic to find the main game executable name inside an install directory.
     fn guess_main_exe(install_dir: &Path) -> String {
         let mut best: Option<(u64, String)> = None;
         let mut stack: Vec<(PathBuf, usize)> = vec![(install_dir.to_path_buf(), 0)];
@@ -313,7 +342,6 @@ mod win_games {
                             continue;
                         }
                         let size = entry.metadata().map(|m| m.len()).unwrap_or(0);
-                        // Prefer executables containing "shipping" (Unreal Engine) or largest binary
                         let score = if lower.contains("shipping") {
                             size.saturating_add(500_000_000)
                         } else {
@@ -411,6 +439,7 @@ mod win_games {
                     launch_target: format!("steam://rungameid/{appid}"),
                     process_name,
                     profile_id: None,
+                    cover_url: Some(steam_header_url(&appid)),
                     launch_count: 0,
                     last_played_at: None,
                 });
@@ -484,6 +513,7 @@ mod win_games {
                 ),
                 process_name,
                 profile_id: None,
+                cover_url: None,
                 launch_count: 0,
                 last_played_at: None,
             });
@@ -498,13 +528,11 @@ mod win_games {
         all
     }
 
-    /// Launches a game executable or Store URI through `explorer.exe`, ensuring it runs
-    /// with the standard desktop user token (not elevated UAC) for full Anti-Cheat compatibility.
     pub fn launch_target_as_user(target: &str) -> Result<(), String> {
         Command::new("explorer.exe")
             .arg(target)
             .spawn()
-            .map_err(|e| format!("Não foi possível iniciar o jogo: {e}"))?;
+            .map_err(|e| format!("Failed to launch game: {e}"))?;
         Ok(())
     }
 
@@ -512,8 +540,8 @@ mod win_games {
         let script = r#"
 Add-Type -AssemblyName System.Windows.Forms
 $dlg = New-Object System.Windows.Forms.OpenFileDialog
-$dlg.Title = 'ZeroNoise — Escolher executável (.exe) do Jogo'
-$dlg.Filter = 'Executáveis (*.exe)|*.exe'
+$dlg.Title = 'ZeroNoise — Select Game Executable (.exe)'
+$dlg.Filter = 'Executables (*.exe)|*.exe'
 $dlg.CheckFileExists = $true
 $dlg.Multiselect = $false
 if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
@@ -532,10 +560,10 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             ])
             .creation_flags(CREATE_NO_WINDOW)
             .output()
-            .map_err(|e| format!("Não foi possível abrir o seletor de ficheiros: {e}"))?;
+            .map_err(|e| format!("Could not open file picker: {e}"))?;
 
         if !out.status.success() {
-            return Err("O seletor de ficheiros foi interrompido.".to_string());
+            return Err("File picker was interrupted.".to_string());
         }
 
         let selected = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -547,7 +575,7 @@ if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
         let exe_name = path
             .file_name()
             .and_then(|n| n.to_str())
-            .ok_or_else(|| "Ficheiro selecionado inválido.".to_string())?
+            .ok_or_else(|| "Invalid executable selected.".to_string())?
             .to_ascii_lowercase();
 
         let label = path
@@ -572,7 +600,7 @@ mod win_games {
         Vec::new()
     }
     pub fn launch_target_as_user(_target: &str) -> Result<(), String> {
-        Err("Lançamento de jogos apenas disponível no Windows.".to_string())
+        Err("Game launcher is only available on Windows.".to_string())
     }
     pub fn pick_game_executable() -> Result<Option<PickedGameExecutable>, String> {
         Ok(None)

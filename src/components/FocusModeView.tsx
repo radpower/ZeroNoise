@@ -111,7 +111,7 @@ export function FocusModeView({
       const text =
         typeof err === "string"
           ? err
-          : "Erro ao alternar o Game / Focus Mode.";
+          : "Failed to toggle Game / Focus Mode.";
       setFeedback({ kind: "error", text });
       onNotify("error", text);
     } finally {
@@ -136,7 +136,7 @@ export function FocusModeView({
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao guardar opção de boost."
+        typeof err === "string" ? err : "Failed to save boost setting."
       );
     }
   };
@@ -156,7 +156,7 @@ export function FocusModeView({
     } catch (err) {
       setFeedback({
         kind: "error",
-        text: typeof err === "string" ? err : "Erro ao atualizar alvo.",
+        text: typeof err === "string" ? err : "Failed to update target.",
       });
     }
   };
@@ -175,7 +175,7 @@ export function FocusModeView({
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao alterar modo do alvo."
+        typeof err === "string" ? err : "Failed to switch target mode."
       );
     }
   };
@@ -201,13 +201,13 @@ export function FocusModeView({
       });
       onStatusChange(updated);
       setCustomExe("");
-      onNotify("success", `'${trimmed}' adicionado à lista do Focus Mode.`);
+      onNotify("success", `Added '${trimmed}' to Focus Mode targets.`);
       if (subTab === "running") {
         await loadRunningProcesses();
       }
     } catch (err) {
       const text =
-        typeof err === "string" ? err : "Não foi possível adicionar o alvo.";
+        typeof err === "string" ? err : "Could not add target process.";
       setFeedback({ kind: "error", text });
       onNotify("error", text);
     } finally {
@@ -226,12 +226,10 @@ export function FocusModeView({
     } catch (err) {
       setFeedback({
         kind: "error",
-        text: typeof err === "string" ? err : "Erro ao remover alvo.",
+        text: typeof err === "string" ? err : "Failed to remove target.",
       });
     }
   };
-
-  // --- Auto-Trigger Handlers ---
 
   const handleToggleAutoTriggerMaster = async () => {
     if (!isTauriRuntime() || !triggerStatus) return;
@@ -246,13 +244,13 @@ export function FocusModeView({
       onNotify(
         "info",
         updated.enabled
-          ? "Auto-Trigger ativado (monitorização leve a cada 3s)."
-          : "Auto-Trigger desativado (0% CPU em standby)."
+          ? "Auto-Trigger enabled (lightweight ToolHelp32 scan every 3s)."
+          : "Auto-Trigger disabled (0% CPU standby)."
       );
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao alterar Auto-Trigger."
+        typeof err === "string" ? err : "Failed to toggle Auto-Trigger."
       );
     }
   };
@@ -268,11 +266,11 @@ export function FocusModeView({
       });
       onTriggerStatusChange(updated);
       setCustomTriggerExe("");
-      onNotify("success", `Auto-Trigger configurado para '${trimmed}'.`);
+      onNotify("success", `Auto-Trigger added for '${trimmed}'.`);
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao adicionar Auto-Trigger."
+        typeof err === "string" ? err : "Failed to add Auto-Trigger."
       );
     }
   };
@@ -288,9 +286,7 @@ export function FocusModeView({
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string"
-          ? err
-          : "Não foi possível abrir o seletor de ficheiros."
+        typeof err === "string" ? err : "Could not open file picker."
       );
     } finally {
       setPickingExe(false);
@@ -314,7 +310,7 @@ export function FocusModeView({
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao atualizar Auto-Trigger."
+        typeof err === "string" ? err : "Failed to update Auto-Trigger."
       );
     }
   };
@@ -329,7 +325,7 @@ export function FocusModeView({
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao remover Auto-Trigger."
+        typeof err === "string" ? err : "Failed to remove Auto-Trigger."
       );
     }
   };
@@ -354,14 +350,14 @@ export function FocusModeView({
     >
       {/* Header */}
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
+        <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">
           Game / Focus Mode
         </h1>
         <p className="text-[13px] text-zinc-400 mt-1">
-          Prioriza o PC para gaming sem tocar em processos de jogos nem
-          anti-cheats — combinando suspensão,{" "}
-          <span className="text-cyan-300">EcoQoS (E-Cores)</span> e boosts
-          dinâmicos do Windows 100% reversíveis.
+          Prioritize your PC for gaming without touching game processes or
+          anti-cheats — combining process suspension,{" "}
+          <span className="text-cyan-300">EcoQoS (E-Cores)</span>, and
+          reversible dynamic boosts.
         </p>
       </div>
 
@@ -389,13 +385,13 @@ export function FocusModeView({
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-[15px] font-semibold text-zinc-100">
                   {status?.active
-                    ? "Game / Focus Mode Ativo"
-                    : "Game / Focus Mode em Espera"}
+                    ? "Game / Focus Mode Active"
+                    : "Game / Focus Mode Ready"}
                 </h2>
                 {status?.active && (
                   <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[10.5px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                    {status.suspendedPidCount} congelados • {status.ecoPidCount}{" "}
+                    {status.suspendedPidCount} frozen • {status.ecoPidCount}{" "}
                     EcoQoS
                   </span>
                 )}
@@ -410,9 +406,9 @@ export function FocusModeView({
               <p className="text-[12.5px] text-zinc-400 mt-1">
                 {status?.active
                   ? triggerStatus?.activeTrigger
-                    ? `Disparado automaticamente por ${triggerStatus.activeTrigger}. Tudo será revertido assim que fechar.`
-                    : "Apps de background otimizadas e boosts dinâmicos ativos. Clica para restaurar tudo."
-                  : `${enabledCount} alvo(s) configurados • ${activeTriggerCount} Auto-Trigger(s) prontos.`}
+                    ? `Triggered automatically by ${triggerStatus.activeTrigger}. Everything restores when it closes.`
+                    : "Background apps optimized and dynamic boosts active. Click to restore everything."
+                  : `${enabledCount} active target(s) • ${activeTriggerCount} Auto-Trigger(s) armed.`}
               </p>
             </div>
           </div>
@@ -435,7 +431,7 @@ export function FocusModeView({
               <PauseCircle className="w-4 h-4" />
             )}
             <span>
-              {status?.active ? "Desativar e Restaurar" : "Ativar Focus Mode"}
+              {status?.active ? "Disable & Restore All" : "Enable Focus Mode"}
             </span>
           </button>
         </div>
@@ -455,7 +451,7 @@ export function FocusModeView({
             )}
             {boostStatus && boostStatus.pausedServices.length > 0 && (
               <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/[0.1] text-[11px] font-mono text-zinc-200">
-                Serviços pausados: {boostStatus.pausedServices.join(", ")}
+                Paused services: {boostStatus.pausedServices.join(", ")}
               </span>
             )}
             {status.suspendedApps.map((app) => (
@@ -486,8 +482,8 @@ export function FocusModeView({
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <Flame className="w-4 h-4 text-emerald-400" />
-              <h3 className="text-[13px] font-semibold text-zinc-100">
-                Boosts Dinâmicos em Jogo (Revertem automaticamente ao sair)
+              <h3 className="text-[13.5px] font-semibold text-zinc-100">
+                Dynamic In-Game Boosts (Auto-reverted on exit)
               </h3>
             </div>
             <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 border border-emerald-500/20">
@@ -500,23 +496,23 @@ export function FocusModeView({
               [
                 {
                   key: "timerResolution05ms" as const,
-                  title: "Timer Resolution 0.5 ms",
-                  desc: "Estabiliza frametimes via NtSetTimerResolution só em jogo.",
+                  title: "0.5 ms Timer Resolution",
+                  desc: "Tightens frame-pacing via NtSetTimerResolution only while gaming.",
                 },
                 {
                   key: "autoPowerPlan" as const,
                   title: "Auto Ultimate Performance",
-                  desc: "Muda o plano de energia em jogo e restaura o anterior ao sair.",
+                  desc: "Switches power plan in-game and restores your previous plan on exit.",
                 },
                 {
                   key: "autoTrimRam" as const,
-                  title: "Limpar RAM ao Ativar",
-                  desc: "EmptyWorkingSet seguro em apps de background (salta jogos).",
+                  title: "Auto RAM Trim on Enable",
+                  desc: "Runs EmptyWorkingSet on background apps (skips games & anti-cheats).",
                 },
                 {
                   key: "pauseNoisyServices" as const,
-                  title: "Pausar WSearch e SysMain",
-                  desc: "Para indexação de disco durante o jogo e reinicia ao sair.",
+                  title: "Pause WSearch & SysMain",
+                  desc: "Stops disk indexing services during play and restarts them on exit.",
                 },
               ] as const
             ).map((opt) => {
@@ -584,7 +580,7 @@ export function FocusModeView({
             onClick={() => setFeedback(null)}
             className="text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
           >
-            Fechar
+            Dismiss
           </button>
         </div>
       )}
@@ -601,7 +597,7 @@ export function FocusModeView({
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            Alvos ({enabledCount}/{targets.length})
+            Targets ({enabledCount}/{targets.length})
           </button>
           <button
             type="button"
@@ -624,7 +620,7 @@ export function FocusModeView({
                 : "text-zinc-400 hover:text-zinc-200"
             }`}
           >
-            Em Execução
+            Running Processes
           </button>
         </div>
 
@@ -640,7 +636,7 @@ export function FocusModeView({
               type="text"
               value={customExe}
               onChange={(e) => setCustomExe(e.target.value)}
-              placeholder="Adicionar alvo (ex: obs64.exe)"
+              placeholder="Add target (e.g. obs64.exe)"
               className="w-52 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
             />
             <button
@@ -649,7 +645,7 @@ export function FocusModeView({
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-white/[0.07] hover:bg-white/[0.12] text-zinc-100 border border-white/[0.08] transition-colors cursor-pointer disabled:opacity-40"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Adicionar</span>
+              <span>Add</span>
             </button>
           </form>
         )}
@@ -667,7 +663,7 @@ export function FocusModeView({
               ) : (
                 <FolderOpen className="w-3.5 h-3.5" />
               )}
-              <span>Procurar .exe</span>
+              <span>Browse .exe</span>
             </button>
 
             <form
@@ -681,7 +677,7 @@ export function FocusModeView({
                 type="text"
                 value={customTriggerExe}
                 onChange={(e) => setCustomTriggerExe(e.target.value)}
-                placeholder="ex: eldenring.exe"
+                placeholder="e.g. eldenring.exe"
                 className="w-40 px-2.5 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-cyan-500/50"
               />
               <button
@@ -703,7 +699,7 @@ export function FocusModeView({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Filtrar processo..."
+                placeholder="Filter processes..."
                 className="w-48 pl-8 pr-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.08] text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
               />
             </div>
@@ -716,13 +712,13 @@ export function FocusModeView({
               <RefreshCw
                 className={`w-3.5 h-3.5 ${loadingProcs ? "animate-spin" : ""}`}
               />
-              <span>Atualizar</span>
+              <span>Refresh</span>
             </button>
           </div>
         )}
       </div>
 
-      {/* Tab 1: Configured Targets with Suspend vs EcoQoS selector */}
+      {/* Tab 1: Configured Targets with Freeze vs EcoQoS selector */}
       {subTab === "targets" && (
         <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
           {targets.map((target) => {
@@ -768,7 +764,7 @@ export function FocusModeView({
                         <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
                           {managedEntry.mode === "ecoQos"
                             ? `EcoQoS ×${managedEntry.pidCount}`
-                            : `Suspenso ×${managedEntry.pidCount}`}
+                            : `Frozen ×${managedEntry.pidCount}`}
                         </span>
                       )}
                     </div>
@@ -779,10 +775,9 @@ export function FocusModeView({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  {/* Action Mode Toggle: Congelar vs EcoQoS (E-Cores) */}
                   <div
                     className="inline-flex rounded-lg bg-white/[0.03] border border-white/[0.07] p-0.5"
-                    title="Congelar: suspende completamente (0% CPU). EcoQoS: empurra para E-Cores sem cortar áudio/chamadas."
+                    title="Freeze: completely suspends process (0% CPU). EcoQoS: moves app to E-Cores without cutting audio/voice calls."
                   >
                     <button
                       type="button"
@@ -796,7 +791,7 @@ export function FocusModeView({
                       }`}
                     >
                       <Snowflake className="w-3 h-3" />
-                      <span>Congelar</span>
+                      <span>Freeze</span>
                     </button>
                     <button
                       type="button"
@@ -817,7 +812,7 @@ export function FocusModeView({
                   <button
                     type="button"
                     onClick={() => handleRemoveTarget(target.exeName)}
-                    title="Remover da lista"
+                    title="Remove from targets"
                     className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -837,7 +832,7 @@ export function FocusModeView({
               <div className="flex items-center gap-2">
                 <Zap className="w-4 h-4 text-cyan-400" />
                 <span className="text-[13.5px] font-semibold text-zinc-100">
-                  Deteção Automática por Executável (.exe)
+                  Automatic Detection by Executable (.exe)
                 </span>
                 <span
                   className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
@@ -852,8 +847,8 @@ export function FocusModeView({
                 </span>
               </div>
               <p className="text-[12px] text-zinc-400">
-                Quando um destes jogos arranca, o ZeroNoise ativa o Focus Mode e
-                os boosts sem nunca abrir handles sobre o processo do jogo.
+                When a configured game launches, ZeroNoise enables Focus Mode
+                and restores everything automatically when the game exits.
               </p>
             </div>
 
@@ -879,9 +874,9 @@ export function FocusModeView({
           <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
             {triggers.length === 0 ? (
               <div className="p-8 text-center text-[12.5px] text-zinc-500">
-                Ainda não tens nenhum executável configurado. Usa{" "}
-                <strong className="text-zinc-300">Procurar .exe</strong> para
-                escolher um jogo ou aplicação.
+                No executables configured yet. Use{" "}
+                <strong className="text-zinc-300">Browse .exe</strong> to pick a
+                game or app.
               </div>
             ) : (
               triggers.map((item) => {
@@ -922,7 +917,7 @@ export function FocusModeView({
                           </span>
                           {isTriggeredNow && (
                             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/25">
-                              Em execução • Ativo
+                              Running • Active
                             </span>
                           )}
                         </div>
@@ -935,7 +930,7 @@ export function FocusModeView({
                     <button
                       type="button"
                       onClick={() => handleRemoveTrigger(item.exeName)}
-                      title="Remover Auto-Trigger"
+                      title="Remove Auto-Trigger"
                       className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -953,11 +948,11 @@ export function FocusModeView({
         <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden max-h-[380px] overflow-y-auto">
           {loadingProcs && runningProcs.length === 0 ? (
             <div className="p-8 text-center text-[12.5px] text-zinc-500">
-              A listar processos em execução...
+              Scanning running processes...
             </div>
           ) : filteredRunning.length === 0 ? (
             <div className="p-8 text-center text-[12.5px] text-zinc-500">
-              Nenhum processo encontrado.
+              No matching processes found.
             </div>
           ) : (
             filteredRunning.map((proc) => (
@@ -975,11 +970,11 @@ export function FocusModeView({
                     </span>
                     {proc.isSuspended && (
                       <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                        Ativo no Focus
+                        Managed
                       </span>
                     )}
                   </div>
-                  <p className="text-[11px] text-zinc-500 font-mono">
+                  <p className="text-[11px] text-zinc-500 font-mono tabular-nums">
                     {proc.memoryMb.toFixed(1)} MB RAM
                   </p>
                 </div>
@@ -987,20 +982,18 @@ export function FocusModeView({
                 <div className="shrink-0 flex items-center gap-1.5">
                   {proc.isProtected ? (
                     <span
-                      title={
-                        proc.protectionReason ?? "Protegido pelo Safety Lock"
-                      }
+                      title={proc.protectionReason ?? "Protected by Safety Lock"}
                       className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-zinc-900 border border-white/[0.06] text-[11px] text-zinc-500"
                     >
                       <Lock className="w-3 h-3 text-emerald-500/70" />
-                      <span>{proc.protectionReason ?? "Protegido"}</span>
+                      <span>{proc.protectionReason ?? "Protected"}</span>
                     </span>
                   ) : (
                     <>
                       <button
                         type="button"
                         onClick={() => handleAddAutoTrigger(proc.exeName)}
-                        title="Usar este processo como Auto-Trigger do Focus Mode"
+                        title="Use this executable as an Auto-Trigger"
                         className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white/[0.03] hover:bg-cyan-500/15 hover:text-cyan-300 hover:border-cyan-500/30 border border-white/[0.06] text-[11px] text-zinc-400 transition-colors cursor-pointer"
                       >
                         <Zap className="w-3 h-3" />
@@ -1010,7 +1003,7 @@ export function FocusModeView({
                       {proc.inTargets ? (
                         <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[11px] text-emerald-300">
                           <Check className="w-3 h-3" />
-                          <span>Alvo</span>
+                          <span>Target</span>
                         </span>
                       ) : (
                         <button
@@ -1019,7 +1012,7 @@ export function FocusModeView({
                           className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-emerald-500/15 hover:text-emerald-300 hover:border-emerald-500/30 border border-white/[0.08] text-[11.5px] text-zinc-300 transition-colors cursor-pointer"
                         >
                           <Plus className="w-3 h-3" />
-                          <span>Alvo</span>
+                          <span>Target</span>
                         </button>
                       )}
                     </>
@@ -1036,13 +1029,12 @@ export function FocusModeView({
         <Lock className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
         <p className="text-[12px] text-zinc-400 leading-relaxed">
           <strong className="text-zinc-200 font-medium">
-            Garantia Anti-Cheat &amp; Safety Lock:
+            Anti-Cheat Guarantee &amp; Safety Lock:
           </strong>{" "}
-          O ZeroNoise <strong>nunca abre handles</strong> para o processo do
-          jogo nem para sistemas anti-cheat (Vanguard, EAC, BattlEye, FACEIT,
-          Ricochet, EA AntiCheat), nem altera <code>bcdedit</code> ou segurança
-          do kernel. Todos os processos e boosts são revertidos automaticamente
-          ao desativar ou encerrar a app.
+          ZeroNoise <strong>never opens handles</strong> to game executables or
+          anti-cheat engines (Vanguard, EAC, BattlEye, FACEIT, Ricochet, EA
+          AntiCheat), and never modifies <code>bcdedit</code> or kernel security
+          features. All processes and boosts revert automatically on exit.
         </p>
       </div>
     </section>

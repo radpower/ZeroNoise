@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   FolderPlus,
   Gamepad2,
+  ImagePlus,
   Loader2,
   Play,
   Radar,
@@ -10,6 +11,7 @@ import {
   ShieldCheck,
   Trash2,
 } from "lucide-react";
+import { resizeImageFileToDataUrl } from "../utils/imageResize";
 import type {
   FocusModeStatus,
   GameEntry,
@@ -23,6 +25,7 @@ import type {
 interface GamesViewProps {
   profiles: UserProfile[];
   activeTrigger: string | null;
+  previewGames?: GameEntry[];
   onLaunched: (
     focus: FocusModeStatus,
     boost: GamingBoostStatus,
@@ -37,15 +40,19 @@ const isTauriRuntime = () =>
 export function GamesView({
   profiles,
   activeTrigger,
+  previewGames,
   onLaunched,
   onNotify,
 }: GamesViewProps) {
-  const [games, setGames] = useState<GameEntry[]>([]);
+  const [games, setGames] = useState<GameEntry[]>(previewGames ?? []);
   const [loading, setLoading] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [addingCustom, setAddingCustom] = useState(false);
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [failedCovers, setFailedCovers] = useState<Record<string, boolean>>({});
+  const coverInputRef = useRef<HTMLInputElement | null>(null);
+  const coverTargetGameIdRef = useRef<string | null>(null);
 
   const loadGames = useCallback(async () => {
     if (!isTauriRuntime()) return;
@@ -73,15 +80,15 @@ export function GamesView({
       onNotify(
         "success",
         res.addedCount > 0
-          ? `${res.addedCount} novo(s) jogo(s) detetados da Steam / Epic!`
-          : `Biblioteca atualizada (${res.totalGames} jogos no total).`
+          ? `Detected ${res.addedCount} new Steam / Epic game(s)!`
+          : `Library up to date (${res.totalGames} games total).`
       );
     } catch (err) {
       onNotify(
         "error",
         typeof err === "string"
           ? err
-          : "Não foi possível detetar jogos instalados."
+          : "Could not scan installed games."
       );
     } finally {
       setScanning(false);
@@ -101,16 +108,14 @@ export function GamesView({
         launchTarget: picked.fullPath,
         processName: picked.exeName,
         profileId: null,
+        coverUrl: null,
       });
       setGames(updated);
-      onNotify(
-        "success",
-        `'${picked.label}' adicionado à Biblioteca ZeroNoise.`
-      );
+      onNotify("success", `Added '${picked.label}' to your Game Library.`);
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao adicionar jogo."
+        typeof err === "string" ? err : "Failed to add custom game."
       );
     } finally {
       setAddingCustom(false);
@@ -124,13 +129,44 @@ export function GamesView({
         gameId,
         profileId: profileId === "" ? null : profileId,
         processName: null,
+        coverUrl: null,
       });
       setGames(updated);
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao associar perfil ao jogo."
+        typeof err === "string" ? err : "Failed to link profile to game."
       );
+    }
+  };
+
+  const handleTriggerCoverUpload = (gameId: string) => {
+    coverTargetGameIdRef.current = gameId;
+    coverInputRef.current?.click();
+  };
+
+  const handleCoverFileSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    const gameId = coverTargetGameIdRef.current;
+    e.target.value = "";
+    if (!file || !gameId || !isTauriRuntime()) return;
+
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file, 460, 215, 0.82);
+      const target = games.find((g) => g.id === gameId);
+      const updated = await invoke<GameEntry[]>("update_game_entry", {
+        gameId,
+        profileId: target?.profileId ?? null,
+        processName: null,
+        coverUrl: dataUrl,
+      });
+      setGames(updated);
+      setFailedCovers((prev) => ({ ...prev, [gameId]: false }));
+      onNotify("success", "Custom game cover updated.");
+    } catch {
+      onNotify("error", "Could not process selected cover image.");
     }
   };
 
@@ -144,7 +180,7 @@ export function GamesView({
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao remover jogo."
+        typeof err === "string" ? err : "Failed to remove game."
       );
     }
   };
@@ -163,7 +199,7 @@ export function GamesView({
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Falha ao iniciar o jogo."
+        typeof err === "string" ? err : "Failed to launch game."
       );
     } finally {
       setLaunchingId(null);
@@ -182,12 +218,12 @@ export function GamesView({
 
   const sourceBadge = (source: string) => {
     if (source === "steam") {
-      return "bg-sky-500/15 text-sky-300 border-sky-500/25";
+      return "bg-sky-500/20 text-sky-200 border-sky-400/30";
     }
     if (source === "epic") {
-      return "bg-violet-500/15 text-violet-300 border-violet-500/25";
+      return "bg-violet-500/20 text-violet-200 border-violet-400/30";
     }
-    return "bg-white/[0.05] text-zinc-300 border-white/[0.08]";
+    return "bg-black/60 text-zinc-200 border-white/15";
   };
 
   return (
@@ -195,15 +231,23 @@ export function GamesView({
       key="games"
       className="animate-view-enter max-w-4xl mx-auto space-y-5 pb-4"
     >
+      <input
+        ref={coverInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleCoverFileSelected}
+        className="hidden"
+      />
+
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-            Biblioteca &amp; Launcher de Jogos
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">
+            Game Library &amp; Launcher
           </h1>
           <p className="text-[13px] text-zinc-400 mt-1">
-            Inicia jogos diretamente pelo ZeroNoise: aplica o perfil escolhido,
-            ativa boosts e restaura tudo automaticamente quando o jogo fecha.
+            Launch titles directly through ZeroNoise: applies your chosen
+            profile, enables gaming boosts, and restores everything on exit.
           </p>
         </div>
 
@@ -212,28 +256,28 @@ export function GamesView({
             type="button"
             onClick={handleScanGames}
             disabled={scanning}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12.5px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition-colors cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12.5px] font-medium bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition-all cursor-pointer disabled:opacity-60"
           >
             {scanning ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Radar className="w-3.5 h-3.5" />
             )}
-            <span>{scanning ? "A detetar..." : "Detetar Steam / Epic"}</span>
+            <span>{scanning ? "Scanning..." : "Scan Steam / Epic"}</span>
           </button>
 
           <button
             type="button"
             onClick={handleAddCustomGame}
             disabled={addingCustom}
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12.5px] font-medium bg-white/[0.06] hover:bg-white/[0.11] text-zinc-100 border border-white/[0.09] transition-colors cursor-pointer disabled:opacity-60"
+            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12.5px] font-medium bg-white/[0.06] hover:bg-white/[0.11] text-zinc-100 border border-white/[0.09] transition-all cursor-pointer disabled:opacity-60"
           >
             {addingCustom ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <FolderPlus className="w-3.5 h-3.5" />
             )}
-            <span>Adicionar .exe</span>
+            <span>Add .exe</span>
           </button>
         </div>
       </div>
@@ -241,21 +285,21 @@ export function GamesView({
       {/* Search Bar */}
       {games.length > 0 && (
         <div className="relative">
-          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder={`Pesquisar entre ${games.length} jogo(s)...`}
-            className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+            placeholder={`Search across ${games.length} game(s)...`}
+            className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.07] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50 transition-colors"
           />
         </div>
       )}
 
-      {/* Games Grid */}
+      {/* Games Grid with Official Artwork & OLED Fade */}
       {loading && games.length === 0 ? (
         <div className="glass-panel rounded-2xl p-10 text-center text-[13px] text-zinc-500">
-          A carregar biblioteca de jogos...
+          Loading game library...
         </div>
       ) : filteredGames.length === 0 ? (
         <div className="glass-panel rounded-2xl p-10 text-center space-y-3">
@@ -263,95 +307,148 @@ export function GamesView({
             <Gamepad2 className="w-6 h-6" />
           </div>
           <div>
-            <h2 className="text-[14.5px] font-semibold text-zinc-100">
+            <h2 className="text-[15px] font-semibold text-zinc-100">
               {games.length === 0
-                ? "A tua biblioteca ainda está vazia"
-                : "Nenhum jogo corresponde à pesquisa"}
+                ? "Your Game Library is empty"
+                : "No games match your search"}
             </h2>
             <p className="text-[12.5px] text-zinc-400 mt-1 max-w-md mx-auto">
-              Clica em <strong>Detetar Steam / Epic</strong> para importar
-              automaticamente os jogos instalados no teu PC ou adiciona qualquer{" "}
-              <code>.exe</code> manualmente.
+              Click <strong>Scan Steam / Epic</strong> to import installed games
+              with their official artwork, or add any local <code>.exe</code>.
             </p>
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {filteredGames.map((game) => {
             const isRunning =
               Boolean(activeTrigger) &&
               game.processName.toLowerCase() === activeTrigger?.toLowerCase();
             const isLaunching = launchingId === game.id;
+            const hasCover = Boolean(game.coverUrl) && !failedCovers[game.id];
 
             return (
               <div
                 key={game.id}
-                className={`glass-panel glass-panel-hover rounded-2xl p-4 flex flex-col justify-between gap-3.5 ${
-                  isRunning ? "border-emerald-500/35" : ""
+                className={`group relative rounded-2xl overflow-hidden glass-panel glass-panel-hover flex flex-col justify-between min-h-[212px] ${
+                  isRunning
+                    ? "border-emerald-500/45 shadow-[0_0_28px_rgba(16,185,129,0.12)]"
+                    : ""
                 }`}
               >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <h3 className="text-[14px] font-semibold text-zinc-100 truncate">
-                        {game.name}
-                      </h3>
+                {/* Cinematic Artwork Layer with OLED Bottom Fade */}
+                <div className="absolute inset-0 pointer-events-none overflow-hidden">
+                  {hasCover ? (
+                    <img
+                      src={game.coverUrl!}
+                      alt={game.name}
+                      loading="lazy"
+                      onError={() =>
+                        setFailedCovers((prev) => ({
+                          ...prev,
+                          [game.id]: true,
+                        }))
+                      }
+                      className="w-full h-full object-cover object-center opacity-65 group-hover:opacity-80 group-hover:scale-105 transition-all duration-500 ease-out"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-gradient-to-br from-emerald-950/50 via-[#0E0E13] to-cyan-950/40 flex items-center justify-end pr-6 pb-8">
                       <span
-                        className={`text-[10px] font-medium uppercase px-1.5 py-0.5 rounded border shrink-0 ${sourceBadge(
-                          game.source
-                        )}`}
+                        className="text-7xl font-bold text-white/[0.04] select-none"
+                        style={{ fontFamily: "var(--font-display)" }}
                       >
-                        {game.source}
+                        {game.name.slice(0, 2).toUpperCase()}
                       </span>
                     </div>
-                    <p className="text-[11px] font-mono text-zinc-500 mt-0.5 truncate">
-                      {game.processName || "Processo não detetado"}
+                  )}
+
+                  {/* Multi-stop cinematic OLED fade */}
+                  <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-[#09090B]/80 to-[#09090B]/15" />
+                  <div className="absolute inset-0 bg-gradient-to-r from-[#09090B]/70 via-transparent to-transparent" />
+                </div>
+
+                {/* Top Overlay Bar: Source Badge + Quick Actions */}
+                <div className="relative z-10 flex items-center justify-between px-4 pt-3.5">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border backdrop-blur-md ${sourceBadge(
+                        game.source
+                      )}`}
+                    >
+                      {game.source}
+                    </span>
+                    {isRunning && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 backdrop-blur-md">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        Running
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                    <button
+                      type="button"
+                      onClick={() => handleTriggerCoverUpload(game.id)}
+                      title="Set custom cover image"
+                      className="p-1.5 rounded-lg bg-black/60 backdrop-blur-md text-zinc-300 hover:text-emerald-300 border border-white/10 transition-colors cursor-pointer"
+                    >
+                      <ImagePlus className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveGame(game.id)}
+                      title="Remove from library"
+                      className="p-1.5 rounded-lg bg-black/60 backdrop-blur-md text-zinc-300 hover:text-rose-300 border border-white/10 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+
+                {/* Bottom Content Overlay: Title + Profile Selector + Launch */}
+                <div className="relative z-10 px-4 pb-4 pt-12 space-y-3">
+                  <div className="min-w-0">
+                    <h3 className="text-[16px] font-semibold text-zinc-100 truncate drop-shadow">
+                      {game.name}
+                    </h3>
+                    <p className="text-[11px] font-mono text-zinc-400 mt-0.5 truncate">
+                      {game.processName || "Executable not detected"}
                       {game.launchCount > 0 &&
-                        ` • ${game.launchCount} sessão(ões)`}
+                        ` • ${game.launchCount} session(s)`}
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveGame(game.id)}
-                    title="Remover da biblioteca"
-                    className="p-1.5 rounded-lg text-zinc-600 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-white/[0.08]">
+                    <select
+                      value={game.profileId ?? ""}
+                      onChange={(e) =>
+                        handleAssignProfile(game.id, e.target.value)
+                      }
+                      title="ZeroNoise profile to apply when launching this game"
+                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#09090B]/90 backdrop-blur-md border border-white/[0.1] text-[11.5px] text-zinc-200 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
+                    >
+                      <option value="">Use active profile</option>
+                      {profiles.map((p) => (
+                        <option key={p.id} value={p.id}>
+                          Profile: {p.name}
+                        </option>
+                      ))}
+                    </select>
 
-                {/* Profile selector + Launch CTA */}
-                <div className="flex items-center justify-between gap-2 pt-3 border-t border-white/[0.06]">
-                  <select
-                    value={game.profileId ?? ""}
-                    onChange={(e) =>
-                      handleAssignProfile(game.id, e.target.value)
-                    }
-                    title="Perfil ZeroNoise a aplicar ao iniciar este jogo"
-                    className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-zinc-950 border border-white/[0.08] text-[11.5px] text-zinc-300 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
-                  >
-                    <option value="">Usar perfil ativo</option>
-                    {profiles.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        Perfil: {p.name}
-                      </option>
-                    ))}
-                  </select>
-
-                  <button
-                    type="button"
-                    onClick={() => handleLaunchGame(game.id)}
-                    disabled={isLaunching}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[12px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 transition-all cursor-pointer shrink-0 disabled:opacity-60"
-                  >
-                    {isLaunching ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                    )}
-                    <span>{isRunning ? "Em Jogo" : "Jogar"}</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => handleLaunchGame(game.id)}
+                      disabled={isLaunching}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-[12px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.97] text-zinc-950 shadow-[0_0_18px_rgba(16,185,129,0.3)] transition-all cursor-pointer shrink-0 disabled:opacity-60"
+                    >
+                      {isLaunching ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                      )}
+                      <span>{isRunning ? "Playing" : "Launch"}</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             );
@@ -364,11 +461,11 @@ export function GamesView({
         <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
         <p className="text-[12px] text-zinc-400 leading-relaxed">
           <strong className="text-zinc-200 font-medium">
-            Lançamento 100% compatível com Anti-Cheats:
+            100% Anti-Cheat Safe Launch:
           </strong>{" "}
-          Os jogos são iniciados no contexto normal de utilizador (via{" "}
-          <code>explorer.exe</code> / URI oficial Steam ou Epic) sem injeção nem
-          handles sobre o processo do jogo.
+          Games launch under your standard desktop user token (via{" "}
+          <code>explorer.exe</code> / official Steam or Epic URIs) with zero
+          injection and zero handles opened against the game process.
         </p>
       </div>
     </section>

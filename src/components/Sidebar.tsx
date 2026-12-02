@@ -34,14 +34,14 @@ const NAV_ITEMS: {
   {
     id: "dashboard",
     label: "Dashboard",
-    subtitle: "CPU, RAM & Estado",
+    subtitle: "CPU, RAM & Telemetry",
     shortcut: "Ctrl+1",
     icon: Activity,
   },
   {
     id: "games",
-    label: "Jogos",
-    subtitle: "Biblioteca & Launcher",
+    label: "Game Library",
+    subtitle: "Covers & 1-Click Launch",
     shortcut: "Ctrl+2",
     icon: Library,
   },
@@ -55,14 +55,14 @@ const NAV_ITEMS: {
   {
     id: "debloat",
     label: "Gaming & Debloat",
-    subtitle: "16 Tweaks & Appx",
+    subtitle: "16 Tweaks & Safe Appx",
     shortcut: "Ctrl+4",
     icon: Shield,
   },
   {
     id: "profiles",
-    label: "Perfis & Definições",
-    subtitle: "Perfis Locais & App",
+    label: "Profiles & Settings",
+    subtitle: "Identity, Presets & App",
     shortcut: "Ctrl+5",
     icon: Layers,
   },
@@ -96,20 +96,20 @@ export function Sidebar({
           <div className="glass-panel rounded-xl p-2.5 space-y-1.5">
             <div className="flex items-center justify-between px-0.5">
               <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500">
-                Perfil Ativo
+                Active Profile
               </span>
               <button
                 type="button"
                 onClick={() => onSelectTab("profiles")}
-                className="text-[10px] text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                className="text-[10px] text-emerald-400 hover:text-emerald-300 transition-colors cursor-pointer"
               >
-                Gerir
+                Manage
               </button>
             </div>
             <select
               value={activeProfileId}
               onChange={(e) => onQuickSwitchProfile(e.target.value)}
-              aria-label="Selecionar perfil ativo"
+              aria-label="Select active profile"
               className="w-full px-2 py-1.5 rounded-lg bg-zinc-950 border border-white/[0.08] text-[12px] font-medium text-zinc-100 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
             >
               {profiles.map((p) => (
@@ -139,9 +139,9 @@ export function Sidebar({
                 }`}
               >
                 <div
-                  className={`w-7.5 h-7.5 rounded-lg flex items-center justify-center transition-colors relative shrink-0 ${
+                  className={`w-7.5 h-7.5 rounded-lg flex items-center justify-center transition-all relative shrink-0 ${
                     isActive
-                      ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/25"
+                      ? "bg-emerald-500/15 text-emerald-400 border border-emerald-500/25 shadow-[0_0_10px_rgba(16,185,129,0.15)]"
                       : "bg-white/[0.03] text-zinc-500 border border-white/[0.04]"
                   }`}
                 >
@@ -164,7 +164,7 @@ export function Sidebar({
                     {showFocusDot
                       ? activeTrigger
                         ? `Auto: ${activeTrigger}`
-                        : "Ativo agora"
+                        : "Active now"
                       : item.subtitle}
                   </div>
                 </div>
@@ -194,10 +194,10 @@ export function Sidebar({
             )}
             <span>
               {checkingUpdate
-                ? "A verificar..."
+                ? "Checking..."
                 : availableUpdateVersion
-                ? `Atualizar v${availableUpdateVersion}`
-                : "Procurar atualizações"}
+                ? `Update to v${availableUpdateVersion}`
+                : "Check for Updates"}
             </span>
           </span>
           {availableUpdateVersion && (
@@ -211,7 +211,7 @@ export function Sidebar({
           className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-[12px] font-medium text-zinc-400 hover:text-rose-300 hover:bg-rose-500/10 border border-transparent hover:border-rose-500/20 transition-colors cursor-pointer"
         >
           <Power className="w-3.5 h-3.5" />
-          <span>Sair completamente</span>
+          <span>Quit Completely</span>
         </button>
       </div>
     </aside>

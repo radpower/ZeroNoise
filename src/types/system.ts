@@ -172,10 +172,16 @@ export interface UserProfile {
   boostConfig: GamingBoostConfig;
 }
 
+export interface UserIdentity {
+  username: string;
+  avatarDataUrl: string | null;
+}
+
 export interface ProfilesStateSnapshot {
   activeProfileId: string;
   profiles: UserProfile[];
   preferences: AppPreferences;
+  identity: UserIdentity;
 }
 
 export interface GameEntry {
@@ -185,6 +191,7 @@ export interface GameEntry {
   launchTarget: string;
   processName: string;
   profileId: string | null;
+  coverUrl: string | null;
   launchCount: number;
   lastPlayedAt: string | null;
 }

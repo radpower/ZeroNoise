@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  Camera,
   Check,
   Copy,
   Download,
@@ -9,7 +10,9 @@ import {
   Settings,
   Trash2,
   Upload,
+  User,
 } from "lucide-react";
+import { resizeImageFileToDataUrl } from "../utils/imageResize";
 import type {
   AppPreferences,
   ProfilesStateSnapshot,
@@ -37,6 +40,13 @@ export function ProfilesView({
   onStateChange,
   onNotify,
 }: ProfilesViewProps) {
+  const identity = profilesState?.identity;
+  const [usernameInput, setUsernameInput] = useState(
+    identity?.username ?? "Player"
+  );
+  const [savingIdentity, setSavingIdentity] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
+
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
   const [newAccent, setNewAccent] = useState("emerald");
@@ -46,6 +56,47 @@ export function ProfilesView({
   const profiles = profilesState?.profiles ?? [];
   const activeId = profilesState?.activeProfileId ?? "";
   const prefs = profilesState?.preferences;
+
+  const saveIdentity = async (
+    nextUsername: string,
+    nextAvatar: string | null
+  ) => {
+    if (!isTauriRuntime()) return;
+    setSavingIdentity(true);
+    try {
+      const snap = await invoke<ProfilesStateSnapshot>("update_user_identity", {
+        username: nextUsername,
+        avatarDataUrl: nextAvatar,
+      });
+      onStateChange(snap);
+      setUsernameInput(snap.identity.username);
+      onNotify("success", "User profile updated.");
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Failed to update user profile."
+      );
+    } finally {
+      setSavingIdentity(false);
+    }
+  };
+
+  const handleAvatarSelected = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    try {
+      const dataUrl = await resizeImageFileToDataUrl(file, 160, 160, 0.88);
+      await saveIdentity(
+        usernameInput.trim() || identity?.username || "Player",
+        dataUrl
+      );
+    } catch {
+      onNotify("error", "Could not process selected photo.");
+    }
+  };
 
   const handleSwitch = async (profileId: string) => {
     if (!isTauriRuntime() || profileId === activeId) return;
@@ -57,12 +108,12 @@ export function ProfilesView({
       const chosen = snap.profiles.find((p) => p.id === profileId);
       onNotify(
         "success",
-        `Perfil '${chosen?.name ?? profileId}' ativado e aplicado.`
+        `Profile '${chosen?.name ?? profileId}' activated.`
       );
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao mudar de perfil."
+        typeof err === "string" ? err : "Failed to switch profile."
       );
     }
   };
@@ -79,14 +130,11 @@ export function ProfilesView({
       onStateChange(snap);
       setNewName("");
       setNewDesc("");
-      onNotify(
-        "success",
-        "Novo perfil local criado com base nas tuas definições atuais!"
-      );
+      onNotify("success", "New local profile created from current settings!");
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao criar perfil local."
+        typeof err === "string" ? err : "Failed to create local profile."
       );
     }
   };
@@ -98,11 +146,11 @@ export function ProfilesView({
         profileId,
       });
       onStateChange(snap);
-      onNotify("info", `Perfil '${name}' removido.`);
+      onNotify("info", `Profile '${name}' deleted.`);
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Não foi possível apagar o perfil."
+        typeof err === "string" ? err : "Could not delete profile."
       );
     }
   };
@@ -112,14 +160,11 @@ export function ProfilesView({
     try {
       const json = await invoke<string>("export_profile_json", { profileId });
       await navigator.clipboard.writeText(json);
-      onNotify(
-        "success",
-        `JSON do perfil '${name}' copiado para a área de transferência!`
-      );
+      onNotify("success", `Copied '${name}' JSON to clipboard!`);
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao exportar perfil."
+        typeof err === "string" ? err : "Failed to export profile."
       );
     }
   };
@@ -133,11 +178,11 @@ export function ProfilesView({
       onStateChange(snap);
       setImportText("");
       setShowImport(false);
-      onNotify("success", "Perfil importado e ativado com sucesso!");
+      onNotify("success", "Profile imported and activated!");
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "JSON de perfil inválido."
+        typeof err === "string" ? err : "Invalid profile JSON."
       );
     }
   };
@@ -152,11 +197,11 @@ export function ProfilesView({
         }
       );
       onStateChange(snap);
-      onNotify("success", "Preferências do ZeroNoise guardadas.");
+      onNotify("success", "ZeroNoise preferences saved.");
     } catch (err) {
       onNotify(
         "error",
-        typeof err === "string" ? err : "Erro ao guardar preferências."
+        typeof err === "string" ? err : "Failed to save preferences."
       );
     }
   };
@@ -166,16 +211,23 @@ export function ProfilesView({
       key="profiles"
       className="animate-view-enter max-w-4xl mx-auto space-y-6 pb-4"
     >
+      <input
+        ref={avatarInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        onChange={handleAvatarSelected}
+        className="hidden"
+      />
+
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-            Perfis Locais &amp; Definições
+          <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">
+            Profiles &amp; Settings
           </h1>
           <p className="text-[13px] text-zinc-400 mt-1">
-            Cria perfis locais ilimitados para diferentes jogos ou modos de uso.
-            Todas as alterações em Alvos e Boosts são guardadas automaticamente
-            no perfil ativo.
+            Customize your local identity, manage unlimited gaming profiles, and
+            configure ZeroNoise startup behavior.
           </p>
         </div>
 
@@ -185,23 +237,107 @@ export function ProfilesView({
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium bg-white/[0.05] hover:bg-white/[0.09] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer"
         >
           <Upload className="w-3.5 h-3.5" />
-          <span>Importar Perfil (JSON)</span>
+          <span>Import Profile JSON</span>
         </button>
+      </div>
+
+      {/* User Identity Card (Avatar + Custom Username shown in TitleBar) */}
+      <div className="glass-panel rounded-2xl p-5">
+        <div className="flex flex-wrap items-center justify-between gap-5">
+          <div className="flex items-center gap-4">
+            <button
+              type="button"
+              onClick={() => avatarInputRef.current?.click()}
+              title="Click to upload a custom avatar photo"
+              className="group relative w-16 h-16 rounded-full overflow-hidden bg-gradient-to-br from-emerald-500/25 to-cyan-500/25 border-2 border-emerald-400/40 flex items-center justify-center shrink-0 cursor-pointer"
+            >
+              {identity?.avatarDataUrl ? (
+                <img
+                  src={identity.avatarDataUrl}
+                  alt={identity.username}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <User className="w-7 h-7 text-emerald-300" />
+              )}
+              <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                <Camera className="w-5 h-5 text-white" />
+              </div>
+            </button>
+
+            <div className="space-y-1">
+              <h2 className="text-[15px] font-semibold text-zinc-100">
+                User Profile
+              </h2>
+              <p className="text-[12px] text-zinc-400">
+                Displayed in the top bar. Stored 100% locally on your PC.
+              </p>
+              <div className="flex items-center gap-2 pt-0.5">
+                <button
+                  type="button"
+                  onClick={() => avatarInputRef.current?.click()}
+                  className="text-[11.5px] font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer"
+                >
+                  Change photo
+                </button>
+                {identity?.avatarDataUrl && (
+                  <>
+                    <span className="text-zinc-600">•</span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        saveIdentity(
+                          usernameInput.trim() || identity.username,
+                          null
+                        )
+                      }
+                      className="text-[11.5px] text-zinc-400 hover:text-rose-300 cursor-pointer"
+                    >
+                      Remove photo
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              saveIdentity(usernameInput, identity?.avatarDataUrl ?? null);
+            }}
+            className="flex items-center gap-2"
+          >
+            <input
+              type="text"
+              maxLength={28}
+              value={usernameInput}
+              onChange={(e) => setUsernameInput(e.target.value)}
+              placeholder="Your username"
+              className="w-48 px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.09] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
+            />
+            <button
+              type="submit"
+              disabled={savingIdentity || !usernameInput.trim()}
+              className="px-4 py-2 rounded-xl text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition-colors cursor-pointer disabled:opacity-40"
+            >
+              Save
+            </button>
+          </form>
+        </div>
       </div>
 
       {/* Optional Import Drawer */}
       {showImport && (
-        <div className="glass-panel rounded-2xl p-4 space-y-3 border-cyan-500/25">
-          <div className="flex items-center justify-between">
-            <span className="text-[13px] font-medium text-zinc-100">
-              Cola o JSON de um perfil exportado:
-            </span>
-          </div>
+        <div className="glass-panel rounded-2xl p-4 space-y-3 border-cyan-500/25 animate-view-enter">
+          <span className="text-[13px] font-medium text-zinc-100">
+            Paste exported profile JSON:
+          </span>
           <textarea
             value={importText}
             onChange={(e) => setImportText(e.target.value)}
             rows={4}
-            placeholder='{"name": "Meu Perfil FPS", ...}'
+            placeholder='{"name": "My FPS Profile", ...}'
             className="w-full p-3 rounded-xl bg-zinc-950 border border-white/[0.08] text-[12px] font-mono text-zinc-200 focus:outline-none focus:border-cyan-500/50"
           />
           <div className="flex justify-end gap-2">
@@ -210,7 +346,7 @@ export function ProfilesView({
               onClick={() => setShowImport(false)}
               className="px-3 py-1.5 rounded-lg text-[12px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
             >
-              Cancelar
+              Cancel
             </button>
             <button
               type="button"
@@ -219,18 +355,18 @@ export function ProfilesView({
               className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-[12px] font-semibold bg-cyan-500 hover:bg-cyan-400 text-zinc-950 cursor-pointer disabled:opacity-40"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Importar e Ativar</span>
+              <span>Import &amp; Activate</span>
             </button>
           </div>
         </div>
       )}
 
-      {/* Existing Profiles Grid */}
+      {/* Existing Local Profiles Grid */}
       <div className="space-y-3">
         <div className="flex items-center gap-2">
           <Layers className="w-4 h-4 text-emerald-400" />
-          <h2 className="text-[14px] font-semibold text-zinc-100">
-            Teus Perfis Locais ({profiles.length})
+          <h2 className="text-[14.5px] font-semibold text-zinc-100">
+            Local Presets &amp; Profiles ({profiles.length})
           </h2>
         </div>
 
@@ -249,10 +385,8 @@ export function ProfilesView({
             return (
               <div
                 key={prof.id}
-                className={`glass-panel rounded-2xl p-4 flex flex-col justify-between gap-3 transition-all ${
-                  isActive
-                    ? `${accentMeta.ring} bg-white/[0.04]`
-                    : "hover:border-white/[0.12]"
+                className={`glass-panel glass-panel-hover rounded-2xl p-4 flex flex-col justify-between gap-3 ${
+                  isActive ? `${accentMeta.ring} bg-white/[0.04]` : ""
                 }`}
               >
                 <div className="space-y-1.5">
@@ -266,7 +400,7 @@ export function ProfilesView({
                       </h3>
                       {isActive && (
                         <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                          Ativo
+                          Active
                         </span>
                       )}
                     </div>
@@ -275,7 +409,7 @@ export function ProfilesView({
                       <button
                         type="button"
                         onClick={() => handleExportCopy(prof.id, prof.name)}
-                        title="Copiar JSON deste perfil"
+                        title="Copy profile JSON"
                         className="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-200 hover:bg-white/[0.06] transition-colors cursor-pointer"
                       >
                         <Copy className="w-3.5 h-3.5" />
@@ -284,7 +418,7 @@ export function ProfilesView({
                         <button
                           type="button"
                           onClick={() => handleDelete(prof.id, prof.name)}
-                          title="Apagar perfil"
+                          title="Delete profile"
                           className="p-1.5 rounded-lg text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
@@ -299,7 +433,7 @@ export function ProfilesView({
 
                   <div className="flex flex-wrap gap-1.5 pt-1 text-[10.5px] font-mono text-zinc-400">
                     <span className="px-2 py-0.5 rounded bg-white/[0.04]">
-                      {suspendCount} Congelar
+                      {suspendCount} Freeze
                     </span>
                     <span className="px-2 py-0.5 rounded bg-white/[0.04]">
                       {ecoCount} EcoQoS
@@ -316,7 +450,7 @@ export function ProfilesView({
                     )}
                     {prof.boostConfig.pauseNoisyServices && (
                       <span className="px-2 py-0.5 rounded bg-amber-500/10 text-amber-300">
-                        Pausa Serviços
+                        Pause Services
                       </span>
                     )}
                   </div>
@@ -336,10 +470,10 @@ export function ProfilesView({
                     {isActive ? (
                       <>
                         <Check className="w-3.5 h-3.5" />
-                        <span>Perfil em Utilização</span>
+                        <span>Active Profile</span>
                       </>
                     ) : (
-                      <span>Ativar este Perfil</span>
+                      <span>Switch to Profile</span>
                     )}
                   </button>
                 </div>
@@ -355,12 +489,12 @@ export function ProfilesView({
         className="glass-panel rounded-2xl p-5 space-y-4"
       >
         <div>
-          <h3 className="text-[14px] font-semibold text-zinc-100">
-            Criar Novo Perfil Local
+          <h3 className="text-[14.5px] font-semibold text-zinc-100">
+            Create New Local Profile
           </h3>
           <p className="text-[12px] text-zinc-400 mt-0.5">
-            Guarda uma cópia das tuas definições atuais (Alvos + Gaming Boosts)
-            num novo perfil reutilizável e associável a jogos.
+            Saves a snapshot of your current Targets and Gaming Boosts into a
+            new reusable profile you can bind to specific games.
           </p>
         </div>
 
@@ -369,21 +503,21 @@ export function ProfilesView({
             type="text"
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            placeholder="Nome do perfil (ex: Valorant Tryhard)"
+            placeholder="Profile name (e.g. Valorant Tryhard)"
             className="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
           />
           <input
             type="text"
             value={newDesc}
             onChange={(e) => setNewDesc(e.target.value)}
-            placeholder="Descrição opcional..."
+            placeholder="Optional description..."
             className="px-3 py-2 rounded-xl bg-white/[0.04] border border-white/[0.08] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/50"
           />
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <span className="text-[11.5px] text-zinc-400">Cor:</span>
+            <span className="text-[11.5px] text-zinc-400">Accent:</span>
             {ACCENTS.map((a) => (
               <button
                 key={a.id}
@@ -406,7 +540,7 @@ export function ProfilesView({
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition-colors cursor-pointer disabled:opacity-40"
           >
             <Plus className="w-4 h-4" />
-            <span>Criar Perfil</span>
+            <span>Create Profile</span>
           </button>
         </div>
       </form>
@@ -416,21 +550,20 @@ export function ProfilesView({
         <div className="space-y-3">
           <div className="flex items-center gap-2">
             <Settings className="w-4 h-4 text-cyan-400" />
-            <h2 className="text-[14px] font-semibold text-zinc-100">
-              Preferências do ZeroNoise
+            <h2 className="text-[14.5px] font-semibold text-zinc-100">
+              Application Preferences
             </h2>
           </div>
 
           <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
-            {/* Start with Windows */}
             <div className="flex items-center justify-between gap-4 px-4 py-3.5">
               <div>
                 <div className="text-[13px] font-medium text-zinc-100">
-                  Iniciar com o Windows
+                  Launch on Windows Startup
                 </div>
                 <p className="text-[11.5px] text-zinc-400">
-                  Arranca o ZeroNoise automaticamente ao iniciar sessão no
-                  Windows (HKCU\...\Run).
+                  Automatically starts ZeroNoise when you sign into Windows
+                  (HKCU\...\Run).
                 </p>
               </div>
               <button
@@ -456,15 +589,14 @@ export function ProfilesView({
               </button>
             </div>
 
-            {/* Start Minimized in Tray */}
             <div className="flex items-center justify-between gap-4 px-4 py-3.5">
               <div>
                 <div className="text-[13px] font-medium text-zinc-100">
-                  Iniciar minimizado na System Tray (~0% CPU)
+                  Start Minimized to System Tray (~0% CPU)
                 </div>
                 <p className="text-[11.5px] text-zinc-400">
-                  Abre diretamente escondido na bandeja com polling pausado até
-                  clicares no ícone.
+                  Starts silently in the tray with sensor polling completely
+                  paused until opened.
                 </p>
               </div>
               <button
@@ -488,15 +620,14 @@ export function ProfilesView({
               </button>
             </div>
 
-            {/* Polling Interval */}
             <div className="flex flex-wrap items-center justify-between gap-4 px-4 py-3.5">
               <div>
                 <div className="text-[13px] font-medium text-zinc-100">
-                  Intervalo de Monitorização (Janela Aberta)
+                  Telemetry Polling Interval (Window Open)
                 </div>
                 <p className="text-[11.5px] text-zinc-400">
-                  Define a frequência do polling delta em Rust enquanto a janela
-                  está visível.
+                  Controls how often the Rust backend emits delta updates while
+                  the window is visible.
                 </p>
               </div>
               <div className="inline-flex rounded-lg bg-white/[0.03] border border-white/[0.08] p-0.5">

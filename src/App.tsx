@@ -18,7 +18,9 @@ import {
 import type {
   AppEnvironmentInfo,
   AutoTriggerStatus,
+  DebloatTweakStatus,
   FocusModeStatus,
+  GameEntry,
   GamingBoostStatus,
   MetricsDelta,
   NavTab,
@@ -34,29 +36,272 @@ const HISTORY_LIMIT = 30;
 const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
+// Browser-only preview fixtures (never used in native Tauri runtime)
+const BROWSER_PREVIEW_GAMES: GameEntry[] = [
+  {
+    id: "steam-730",
+    name: "Counter-Strike 2",
+    source: "steam",
+    launchTarget: "steam://rungameid/730",
+    processName: "cs2.exe",
+    profileId: "competitive-fps",
+    coverUrl:
+      "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/730/header.jpg",
+    launchCount: 42,
+    lastPlayedAt: null,
+  },
+  {
+    id: "steam-1091500",
+    name: "Cyberpunk 2077",
+    source: "steam",
+    launchTarget: "steam://rungameid/1091500",
+    processName: "cyberpunk2077.exe",
+    profileId: "balanced-gaming",
+    coverUrl:
+      "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1091500/header.jpg",
+    launchCount: 18,
+    lastPlayedAt: null,
+  },
+  {
+    id: "steam-1245620",
+    name: "ELDEN RING",
+    source: "steam",
+    launchTarget: "steam://rungameid/1245620",
+    processName: "eldenring.exe",
+    profileId: "balanced-gaming",
+    coverUrl:
+      "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1245620/header.jpg",
+    launchCount: 11,
+    lastPlayedAt: null,
+  },
+  {
+    id: "steam-1172470",
+    name: "Apex Legends",
+    source: "steam",
+    launchTarget: "steam://rungameid/1172470",
+    processName: "r5apex.exe",
+    profileId: "competitive-fps",
+    coverUrl:
+      "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1172470/header.jpg",
+    launchCount: 27,
+    lastPlayedAt: null,
+  },
+];
+
+const BROWSER_PREVIEW_TWEAKS: DebloatTweakStatus[] = [
+  {
+    id: "disable_game_dvr",
+    category: "gaming",
+    title: "Disable Xbox Game DVR (Background Capture)",
+    description:
+      "Turns off continuous background GPU video capture to reduce 1% low drops and input lag while keeping Store & Xbox intact.",
+    registryHint: "GameDVR_Enabled = 0 & AppCaptureEnabled = 0",
+    enabled: true,
+    requiresAdmin: true,
+  },
+  {
+    id: "mmcss_gaming_priority",
+    category: "gaming",
+    title: "MMCSS Gaming Priority & Disable Network Throttling",
+    description:
+      "Prioritizes the Windows Multimedia Class Scheduler for games (High GPU/CPU priority) and removes network packet throttling.",
+    registryHint: "HKLM\\...\\Multimedia\\SystemProfile\\Tasks\\Games",
+    enabled: true,
+    requiresAdmin: true,
+  },
+  {
+    id: "disable_mouse_acceleration",
+    category: "gaming",
+    title: "Disable Mouse Acceleration (1:1 Raw Feel)",
+    description:
+      "Disables 'Enhance pointer precision' acceleration curve for consistent muscle memory in competitive FPS titles.",
+    registryHint: "HKCU\\Control Panel\\Mouse (Speed/Threshold = 0)",
+    enabled: true,
+    requiresAdmin: false,
+  },
+  {
+    id: "disable_delivery_opt_p2p",
+    category: "gaming",
+    title: "Disable Windows Update P2P Upload (Stable Ping)",
+    description:
+      "Prevents Windows from uploading updates to other PCs using your bandwidth (keeps Windows Update working normally).",
+    registryHint: "HKLM\\...\\DeliveryOptimization\\DODownloadMode = 0",
+    enabled: true,
+    requiresAdmin: true,
+  },
+  {
+    id: "disable_widgets_copilot",
+    category: "privacy",
+    title: "Disable Taskbar Widgets & Copilot",
+    description:
+      "Applies official Windows 11 policies to disable Widgets and Copilot persistently without Explorer reverting them.",
+    registryHint:
+      "HKLM\\...\\Dsh\\AllowNewsAndInterests = 0 & TurnOffWindowsCopilot = 1",
+    enabled: true,
+    requiresAdmin: true,
+  },
+];
+
 export default function App() {
+  const isBrowserPreview = !isTauriRuntime();
+
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "0.3.0",
-    isElevated: false,
+    version: "0.4.0",
+    isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
   });
   const [polling, setPolling] = useState<PollingStatusPayload>({
     active: true,
     intervalMs: 1500,
-    tickCount: 0,
+    tickCount: isBrowserPreview ? 128 : 0,
   });
-  const [metrics, setMetrics] = useState<SystemSnapshot | null>(null);
-  const [cpuHistory, setCpuHistory] = useState<number[]>([]);
-  const [ramHistory, setRamHistory] = useState<number[]>([]);
-  const [focusStatus, setFocusStatus] = useState<FocusModeStatus | null>(null);
-  const [boostStatus, setBoostStatus] = useState<GamingBoostStatus | null>(null);
+  const [metrics, setMetrics] = useState<SystemSnapshot | null>(
+    isBrowserPreview
+      ? {
+          cpuPercent: 14.2,
+          ramUsedGb: 7.8,
+          ramFreeGb: 24.2,
+          ramTotalGb: 32.0,
+          ramPercent: 24.4,
+          processCount: 168,
+          cpuCores: 16,
+        }
+      : null
+  );
+  const [cpuHistory, setCpuHistory] = useState<number[]>(
+    isBrowserPreview
+      ? [18, 16, 22, 19, 15, 17, 14, 16, 13, 15, 14.2, 13.8, 14.2]
+      : []
+  );
+  const [ramHistory, setRamHistory] = useState<number[]>(
+    isBrowserPreview
+      ? [31, 30.8, 30.5, 29.9, 25.1, 24.8, 24.6, 24.5, 24.4, 24.4]
+      : []
+  );
+  const [focusStatus, setFocusStatus] = useState<FocusModeStatus | null>(
+    isBrowserPreview
+      ? {
+          active: true,
+          suspendedPidCount: 19,
+          ecoPidCount: 6,
+          suspendedApps: [
+            { exeName: "chrome.exe", pidCount: 14, mode: "suspend" },
+            { exeName: "epicgameslauncher.exe", pidCount: 5, mode: "suspend" },
+            { exeName: "discord.exe", pidCount: 4, mode: "ecoQos" },
+            { exeName: "spotify.exe", pidCount: 2, mode: "ecoQos" },
+          ],
+          targets: [
+            {
+              exeName: "chrome.exe",
+              label: "Google Chrome",
+              category: "Browser",
+              enabled: true,
+              mode: "suspend",
+            },
+            {
+              exeName: "discord.exe",
+              label: "Discord",
+              category: "Communication",
+              enabled: true,
+              mode: "ecoQos",
+            },
+            {
+              exeName: "spotify.exe",
+              label: "Spotify",
+              category: "Media",
+              enabled: true,
+              mode: "ecoQos",
+            },
+            {
+              exeName: "epicgameslauncher.exe",
+              label: "Epic Games Launcher",
+              category: "Launcher",
+              enabled: true,
+              mode: "suspend",
+            },
+          ],
+        }
+      : null
+  );
+  const [boostStatus, setBoostStatus] = useState<GamingBoostStatus | null>(
+    isBrowserPreview
+      ? {
+          config: {
+            timerResolution05ms: true,
+            autoPowerPlan: true,
+            autoTrimRam: true,
+            pauseNoisyServices: true,
+          },
+          timerActive: true,
+          powerPlanSwitched: true,
+          pausedServices: ["WSearch", "SysMain"],
+          lastTrimFreedMb: 842,
+        }
+      : null
+  );
   const [triggerStatus, setTriggerStatus] = useState<AutoTriggerStatus | null>(
-    null
+    isBrowserPreview
+      ? {
+          enabled: true,
+          watching: true,
+          activeTrigger: "cs2.exe",
+          triggers: [
+            { exeName: "cs2.exe", label: "Counter-Strike 2", enabled: true },
+            {
+              exeName: "valorant-win64-shipping.exe",
+              label: "VALORANT",
+              enabled: true,
+            },
+          ],
+        }
+      : null
   );
   const [profilesState, setProfilesState] =
-    useState<ProfilesStateSnapshot | null>(null);
+    useState<ProfilesStateSnapshot | null>(
+      isBrowserPreview
+        ? {
+            activeProfileId: "competitive-fps",
+            identity: { username: "radpower", avatarDataUrl: null },
+            preferences: {
+              pollingIntervalMs: 1500,
+              startWithWindows: true,
+              startMinimized: true,
+            },
+            profiles: [
+              {
+                id: "balanced-gaming",
+                name: "Balanced Gaming",
+                description:
+                  "Freezes browsers & launchers while keeping Discord/Spotify on EcoQoS.",
+                accent: "emerald",
+                targets: [],
+                boostConfig: {
+                  timerResolution05ms: true,
+                  autoPowerPlan: true,
+                  autoTrimRam: true,
+                  pauseNoisyServices: false,
+                },
+              },
+              {
+                id: "competitive-fps",
+                name: "Competitive FPS",
+                description:
+                  "Maximum 1% low consistency with 0.5ms timer, Ultimate Power & EcoQoS voice comms.",
+                accent: "cyan",
+                targets: [],
+                boostConfig: {
+                  timerResolution05ms: true,
+                  autoPowerPlan: true,
+                  autoTrimRam: true,
+                  pauseNoisyServices: true,
+                },
+              },
+            ],
+          }
+        : null
+    );
   const [toast, setToast] = useState<ToastMessage | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -96,21 +341,21 @@ export default function App() {
           if (!silent) {
             showToast(
               "info",
-              `Nova versão v${update.version} encontrada no GitHub!`
+              `New version v${update.version} available on GitHub!`
             );
           }
         } else {
           pendingUpdateRef.current = null;
           setAvailableUpdate(null);
           if (!silent) {
-            showToast("success", "O ZeroNoise já está na versão mais recente.");
+            showToast("success", "ZeroNoise is already up to date.");
           }
         }
       } catch {
         if (!silent) {
           showToast(
             "error",
-            "Não foi possível verificar atualizações no GitHub neste momento."
+            "Could not check GitHub for updates right now."
           );
         }
       } finally {
@@ -146,10 +391,7 @@ export default function App() {
       await relaunch();
     } catch {
       setDownloadingUpdate(false);
-      showToast(
-        "error",
-        "Falha ao descarregar ou instalar a atualização. Tenta novamente."
-      );
+      showToast("error", "Failed to download or install update. Please retry.");
     }
   }, [downloadingUpdate, showToast]);
 
@@ -162,14 +404,11 @@ export default function App() {
         });
         setProfilesState(snap);
         const chosen = snap.profiles.find((p) => p.id === profileId);
-        showToast(
-          "success",
-          `Perfil '${chosen?.name ?? profileId}' ativado.`
-        );
+        showToast("success", `Switched to '${chosen?.name ?? profileId}'.`);
       } catch (err) {
         showToast(
           "error",
-          typeof err === "string" ? err : "Erro ao mudar de perfil."
+          typeof err === "string" ? err : "Failed to switch profile."
         );
       }
     },
@@ -299,12 +538,12 @@ export default function App() {
             if (!prev?.activeTrigger && next.activeTrigger) {
               showToast(
                 "info",
-                `Auto-Trigger: Focus Mode + Gaming Boost ativados por ${next.activeTrigger}.`
+                `Auto-Trigger: Focus Mode & Gaming Boost enabled by ${next.activeTrigger}.`
               );
             } else if (prev?.activeTrigger && !next.activeTrigger) {
               showToast(
                 "success",
-                `Auto-Trigger: ${prev.activeTrigger} fechou — processos e boosts restaurados.`
+                `Auto-Trigger: ${prev.activeTrigger} exited — processes & boosts restored.`
               );
             }
             return next;
@@ -347,9 +586,9 @@ export default function App() {
       });
       showToast(
         "success",
-        `RAM otimizada: ${result.freedMb.toFixed(0)} MB libertados em ${
+        `RAM trimmed: freed ${result.freedMb.toFixed(0)} MB across ${
           result.trimmedProcesses
-        } processos.`
+        } processes.`
       );
     },
     [showToast]
@@ -362,16 +601,24 @@ export default function App() {
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 overflow-hidden"
       >
-        <div className="absolute -top-32 left-1/3 w-96 h-64 rounded-full bg-emerald-500/[0.04] blur-3xl" />
-        <div className="absolute -bottom-32 right-1/4 w-96 h-64 rounded-full bg-cyan-500/[0.03] blur-3xl" />
+        <div className="absolute -top-32 left-1/3 w-96 h-64 rounded-full bg-emerald-500/[0.045] blur-3xl" />
+        <div className="absolute -bottom-32 right-1/4 w-96 h-64 rounded-full bg-cyan-500/[0.035] blur-3xl" />
       </div>
 
-      {/* Custom Frameless Title Bar */}
+      {/* Custom Frameless Title Bar with User Profile Avatar & Popover */}
       <TitleBar
         version={envInfo.version}
         isElevated={envInfo.isElevated}
         pollingActive={polling.active}
         pollingIntervalMs={polling.intervalMs}
+        focusActive={Boolean(focusStatus?.active)}
+        identity={
+          profilesState?.identity ?? { username: "Player", avatarDataUrl: null }
+        }
+        profiles={profilesState?.profiles ?? []}
+        activeProfileId={profilesState?.activeProfileId ?? ""}
+        onQuickSwitchProfile={handleQuickSwitchProfile}
+        onNavigate={setActiveTab}
       />
 
       {/* In-App GitHub Auto-Updater Banner */}
@@ -417,6 +664,9 @@ export default function App() {
             <GamesView
               profiles={profilesState?.profiles ?? []}
               activeTrigger={triggerStatus?.activeTrigger ?? null}
+              previewGames={
+                isBrowserPreview ? BROWSER_PREVIEW_GAMES : undefined
+              }
               onLaunched={(focus, boost, msg) => {
                 setFocusStatus(focus);
                 setBoostStatus(boost);
@@ -439,7 +689,12 @@ export default function App() {
           )}
 
           {activeTab === "debloat" && (
-            <DebloatView isElevated={envInfo.isElevated} />
+            <DebloatView
+              isElevated={envInfo.isElevated}
+              previewTweaks={
+                isBrowserPreview ? BROWSER_PREVIEW_TWEAKS : undefined
+              }
+            />
           )}
 
           {activeTab === "profiles" && (

@@ -566,6 +566,21 @@ fn import_profile_json(
 }
 
 #[tauri::command]
+fn update_user_identity(
+    app: AppHandle,
+    profiles: State<'_, Arc<Mutex<ProfileManager>>>,
+    username: String,
+    avatar_data_url: Option<String>,
+) -> Result<ProfilesStateSnapshot, String> {
+    let snapshot = {
+        let mut pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
+        pm.update_identity(username, avatar_data_url)?
+    };
+    let _ = app.emit("profiles-changed", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
 fn update_app_preferences(
     app: AppHandle,
     profiles: State<'_, Arc<Mutex<ProfileManager>>>,
@@ -612,9 +627,10 @@ fn add_custom_game(
     launch_target: String,
     process_name: Option<String>,
     profile_id: Option<String>,
+    cover_url: Option<String>,
 ) -> Result<Vec<GameEntry>, String> {
     let mut lib = games.lock().unwrap_or_else(|e| e.into_inner());
-    lib.add_custom_game(name, launch_target, process_name, profile_id)
+    lib.add_custom_game(name, launch_target, process_name, profile_id, cover_url)
 }
 
 #[tauri::command]
@@ -623,9 +639,10 @@ fn update_game_entry(
     game_id: String,
     profile_id: Option<String>,
     process_name: Option<String>,
+    cover_url: Option<String>,
 ) -> Result<Vec<GameEntry>, String> {
     let mut lib = games.lock().unwrap_or_else(|e| e.into_inner());
-    lib.update_game(&game_id, profile_id, process_name)
+    lib.update_game(&game_id, profile_id, process_name, cover_url)
 }
 
 #[tauri::command]
@@ -722,10 +739,10 @@ async fn launch_game_with_zeronoise(
 
         let message = match &applied_profile_name {
             Some(pname) => format!(
-                "A iniciar {} com o perfil '{}' e boosts ativos!",
+                "Launching {} with '{}' profile & gaming boosts active!",
                 updated_game.name, pname
             ),
-            None => format!("A iniciar {} com Focus Mode e boosts ativos!", updated_game.name),
+            None => format!("Launching {} with Focus Mode & boosts active!", updated_game.name),
         };
 
         Ok(LaunchGameResult {
@@ -923,23 +940,23 @@ fn start_polling_loop(
 }
 
 fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
-    let open_item = MenuItem::with_id(app, "open", "Abrir ZeroNoise", true, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, "open", "Open ZeroNoise", true, None::<&str>)?;
     let toggle_focus_item = MenuItem::with_id(
         app,
         "toggle_focus",
-        "Alternar Game / Focus Mode",
+        "Toggle Game / Focus Mode",
         true,
         None::<&str>,
     )?;
     let status_item = MenuItem::with_id(
         app,
         "status",
-        "Modo Silencioso: Standby (~0% CPU)",
+        "Silent Mode: Standby (~0% CPU)",
         false,
         None::<&str>,
     )?;
     let separator = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, "quit", "Sair completamente", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit Completely", true, None::<&str>)?;
 
     let menu = Menu::with_items(
         app,
@@ -954,7 +971,7 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
 
     let mut tray_builder = TrayIconBuilder::with_id("zeronoise-tray")
         .menu(&menu)
-        .tooltip("ZeroNoise — Clique para abrir")
+        .tooltip("ZeroNoise — Click to open")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
@@ -1126,6 +1143,7 @@ pub fn run() {
             delete_profile,
             export_profile_json,
             import_profile_json,
+            update_user_identity,
             update_app_preferences,
             list_games,
             scan_installed_games,

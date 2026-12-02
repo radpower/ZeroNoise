@@ -1,8 +1,4 @@
-//! Local User Profiles & Application Preferences store.
-//!
-//! Allows the user to create, switch, duplicate, rename, delete, export, and import
-//! local profiles — each storing its own Focus Mode targets (Suspend vs EcoQoS)
-//! and Gaming Boost settings — plus global ZeroNoise preferences (autostart, tray start, polling).
+//! Local User Identity, Profiles & Application Preferences store.
 
 use crate::gaming_boost::GamingBoostConfig;
 use crate::process_control::{default_targets, FocusTarget, TargetActionMode};
@@ -10,6 +6,29 @@ use crate::safety::is_protected_process;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
+
+const MAX_AVATAR_DATA_URL_BYTES: usize = 400_000;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UserIdentity {
+    pub username: String,
+    pub avatar_data_url: Option<String>,
+}
+
+impl Default for UserIdentity {
+    fn default() -> Self {
+        let username = std::env::var("USERNAME")
+            .ok()
+            .map(|u| u.trim().to_string())
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| "Player".to_string());
+        Self {
+            username,
+            avatar_data_url: None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -47,6 +66,8 @@ struct PersistedProfilesData {
     profiles: Vec<UserProfile>,
     #[serde(default)]
     preferences: AppPreferences,
+    #[serde(default)]
+    identity: UserIdentity,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -55,12 +76,14 @@ pub struct ProfilesStateSnapshot {
     pub active_profile_id: String,
     pub profiles: Vec<UserProfile>,
     pub preferences: AppPreferences,
+    pub identity: UserIdentity,
 }
 
 pub struct ProfileManager {
     active_profile_id: String,
     profiles: Vec<UserProfile>,
     preferences: AppPreferences,
+    identity: UserIdentity,
     config_path: Option<PathBuf>,
 }
 
@@ -71,7 +94,6 @@ fn build_preset_profiles() -> Vec<UserProfile> {
         .into_iter()
         .map(|mut t| {
             t.enabled = true;
-            // Keep Discord on EcoQoS so voice comms never drop; freeze everything else
             if t.exe_name.eq_ignore_ascii_case("discord.exe") {
                 t.mode = TargetActionMode::EcoQos;
             } else {
@@ -84,10 +106,7 @@ fn build_preset_profiles() -> Vec<UserProfile> {
     let work_targets: Vec<FocusTarget> = default_targets()
         .into_iter()
         .map(|mut t| {
-            let is_distraction = matches!(
-                t.category.as_str(),
-                "Launcher" | "Multimédia"
-            );
+            let is_distraction = matches!(t.category.as_str(), "Launcher" | "Media");
             t.enabled = is_distraction;
             t.mode = TargetActionMode::Suspend;
             t
@@ -97,8 +116,8 @@ fn build_preset_profiles() -> Vec<UserProfile> {
     vec![
         UserProfile {
             id: "balanced-gaming".into(),
-            name: "Gaming Equilibrado".into(),
-            description: "Congela browsers/launchers, mantém Discord e Spotify em EcoQoS (E-Cores) com Timer 0.5ms e Auto Power Plan.".into(),
+            name: "Balanced Gaming".into(),
+            description: "Suspends heavy browsers & launchers while keeping Discord/Spotify on EcoQoS (E-Cores) with 0.5ms timer & Auto Power Plan.".into(),
             accent: "emerald".into(),
             targets: balanced_targets,
             boost_config: GamingBoostConfig {
@@ -110,8 +129,8 @@ fn build_preset_profiles() -> Vec<UserProfile> {
         },
         UserProfile {
             id: "competitive-fps".into(),
-            name: "Competitivo FPS".into(),
-            description: "Prioridade máxima para 1% lows: congela todas as apps de background (Discord em EcoQoS), Timer 0.5ms, Ultimate Power, RAM Trim e pausa WSearch/SysMain.".into(),
+            name: "Competitive FPS".into(),
+            description: "Maximum 1% low consistency: freezes background apps (Discord on EcoQoS), 0.5ms timer, Ultimate Performance, RAM trim & pauses WSearch/SysMain.".into(),
             accent: "cyan".into(),
             targets: competitive_targets,
             boost_config: GamingBoostConfig {
@@ -123,8 +142,8 @@ fn build_preset_profiles() -> Vec<UserProfile> {
         },
         UserProfile {
             id: "quiet-focus".into(),
-            name: "Trabalho & Foco".into(),
-            description: "Suspende launchers de jogos e multimédia sem alterar o plano de energia nem o timer do sistema.".into(),
+            name: "Work & Quiet Focus".into(),
+            description: "Suspends game launchers and media apps without changing your Windows power plan or system timer.".into(),
             accent: "violet".into(),
             targets: work_targets,
             boost_config: GamingBoostConfig {
@@ -147,7 +166,7 @@ fn slugify_id(name: &str, existing: &[UserProfile]) -> String {
         .to_string();
 
     let clean = if base.is_empty() {
-        "perfil".to_string()
+        "profile".to_string()
     } else {
         base
     };
@@ -174,9 +193,8 @@ impl ProfileManager {
             .and_then(|p| fs::read_to_string(p).ok())
             .and_then(|raw| serde_json::from_str::<PersistedProfilesData>(&raw).ok());
 
-        let (active_id, profiles, mut preferences) = match loaded {
+        let (active_id, profiles, mut preferences, identity) = match loaded {
             Some(mut data) if !data.profiles.is_empty() => {
-                // Sanitize targets against Safety Lock
                 for prof in &mut data.profiles {
                     prof.targets
                         .retain(|t| !is_protected_process(&t.exe_name, None));
@@ -190,7 +208,7 @@ impl ProfileManager {
                 } else {
                     data.profiles[0].id.clone()
                 };
-                (active, data.profiles, data.preferences)
+                (active, data.profiles, data.preferences, data.identity)
             }
             _ => {
                 let presets = build_preset_profiles();
@@ -198,11 +216,11 @@ impl ProfileManager {
                     presets[0].id.clone(),
                     presets,
                     AppPreferences::default(),
+                    UserIdentity::default(),
                 )
             }
         };
 
-        // Sync real Windows Startup registry state
         preferences.start_with_windows = read_windows_autostart();
         preferences.polling_interval_ms = preferences.polling_interval_ms.clamp(1000, 5000);
 
@@ -210,6 +228,7 @@ impl ProfileManager {
             active_profile_id: active_id,
             profiles,
             preferences,
+            identity,
             config_path,
         };
         mgr.persist();
@@ -225,6 +244,7 @@ impl ProfileManager {
                 active_profile_id: self.active_profile_id.clone(),
                 profiles: self.profiles.clone(),
                 preferences: self.preferences.clone(),
+                identity: self.identity.clone(),
             };
             if let Ok(json) = serde_json::to_string_pretty(&data) {
                 let _ = fs::write(path, json);
@@ -237,6 +257,7 @@ impl ProfileManager {
             active_profile_id: self.active_profile_id.clone(),
             profiles: self.profiles.clone(),
             preferences: self.preferences.clone(),
+            identity: self.identity.clone(),
         }
     }
 
@@ -246,6 +267,40 @@ impl ProfileManager {
 
     pub fn preferences(&self) -> AppPreferences {
         self.preferences.clone()
+    }
+
+    pub fn update_identity(
+        &mut self,
+        username: String,
+        avatar_data_url: Option<String>,
+    ) -> Result<ProfilesStateSnapshot, String> {
+        let clean_name = username.trim().to_string();
+        if clean_name.is_empty() {
+            return Err("Username cannot be empty.".to_string());
+        }
+        if clean_name.chars().count() > 28 {
+            return Err("Username must be 28 characters or fewer.".to_string());
+        }
+
+        let clean_avatar = match avatar_data_url {
+            Some(url) if !url.trim().is_empty() => {
+                if url.len() > MAX_AVATAR_DATA_URL_BYTES {
+                    return Err("Avatar image is too large. Please pick a smaller image.".to_string());
+                }
+                if !url.starts_with("data:image/") {
+                    return Err("Invalid avatar image format.".to_string());
+                }
+                Some(url)
+            }
+            _ => None,
+        };
+
+        self.identity = UserIdentity {
+            username: clean_name,
+            avatar_data_url: clean_avatar,
+        };
+        self.persist();
+        Ok(self.snapshot())
     }
 
     pub fn sync_active_profile_settings(
@@ -274,7 +329,7 @@ impl ProfileManager {
             .iter()
             .find(|p| p.id == profile_id)
             .cloned()
-            .ok_or_else(|| format!("Perfil '{profile_id}' não encontrado."))?;
+            .ok_or_else(|| format!("Profile '{profile_id}' not found."))?;
 
         self.active_profile_id = target.id.clone();
         self.persist();
@@ -291,7 +346,7 @@ impl ProfileManager {
     ) -> Result<UserProfile, String> {
         let clean_name = name.trim().to_string();
         if clean_name.is_empty() {
-            return Err("Indica um nome para o novo perfil.".to_string());
+            return Err("Please enter a name for the new profile.".to_string());
         }
 
         let id = slugify_id(&clean_name, &self.profiles);
@@ -301,7 +356,7 @@ impl ProfileManager {
             description: description
                 .map(|d| d.trim().to_string())
                 .filter(|d| !d.is_empty())
-                .unwrap_or_else(|| "Perfil local personalizado.".to_string()),
+                .unwrap_or_else(|| "Custom local profile.".to_string()),
             accent: accent
                 .filter(|a| matches!(a.as_str(), "emerald" | "cyan" | "amber" | "violet" | "rose"))
                 .unwrap_or_else(|| "emerald".to_string()),
@@ -324,14 +379,14 @@ impl ProfileManager {
     ) -> Result<ProfilesStateSnapshot, String> {
         let clean_name = name.trim().to_string();
         if clean_name.is_empty() {
-            return Err("O nome do perfil não pode estar vazio.".to_string());
+            return Err("Profile name cannot be empty.".to_string());
         }
 
         let prof = self
             .profiles
             .iter_mut()
             .find(|p| p.id == profile_id)
-            .ok_or_else(|| format!("Perfil '{profile_id}' não encontrado."))?;
+            .ok_or_else(|| format!("Profile '{profile_id}' not found."))?;
 
         prof.name = clean_name;
         prof.description = description.trim().to_string();
@@ -347,13 +402,13 @@ impl ProfileManager {
 
     pub fn delete_profile(&mut self, profile_id: &str) -> Result<UserProfile, String> {
         if self.profiles.len() <= 1 {
-            return Err("Tens de manter pelo menos um perfil local.".to_string());
+            return Err("You must keep at least one local profile.".to_string());
         }
 
         let before = self.profiles.len();
         self.profiles.retain(|p| p.id != profile_id);
         if self.profiles.len() == before {
-            return Err(format!("Perfil '{profile_id}' não encontrado."));
+            return Err(format!("Profile '{profile_id}' not found."));
         }
 
         if self.active_profile_id == profile_id {
@@ -371,16 +426,16 @@ impl ProfileManager {
             .profiles
             .iter()
             .find(|p| p.id == profile_id)
-            .ok_or_else(|| format!("Perfil '{profile_id}' não encontrado."))?;
-        serde_json::to_string_pretty(prof).map_err(|e| format!("Erro ao exportar perfil: {e}"))
+            .ok_or_else(|| format!("Profile '{profile_id}' not found."))?;
+        serde_json::to_string_pretty(prof).map_err(|e| format!("Failed to export profile: {e}"))
     }
 
     pub fn import_profile_json(&mut self, json_str: &str) -> Result<UserProfile, String> {
-        let mut parsed: UserProfile = serde_json::from_str(json_str)
-            .map_err(|e| format!("JSON de perfil inválido: {e}"))?;
+        let mut parsed: UserProfile =
+            serde_json::from_str(json_str).map_err(|e| format!("Invalid profile JSON: {e}"))?;
 
         if parsed.name.trim().is_empty() {
-            parsed.name = "Perfil Importado".to_string();
+            parsed.name = "Imported Profile".to_string();
         }
         parsed.id = slugify_id(&parsed.name, &self.profiles);
         parsed
@@ -425,7 +480,7 @@ fn set_windows_autostart(enable: bool, start_minimized: bool) -> Result<(), Stri
 
     if enable {
         let exe = std::env::current_exe()
-            .map_err(|e| format!("Não foi possível obter o caminho do ZeroNoise: {e}"))?;
+            .map_err(|e| format!("Could not resolve ZeroNoise executable path: {e}"))?;
         let value = if start_minimized {
             format!("\"{}\" --minimized", exe.display())
         } else {
@@ -433,14 +488,14 @@ fn set_windows_autostart(enable: bool, start_minimized: bool) -> Result<(), Stri
         };
         let (key, _) = hkcu
             .create_subkey(subkey)
-            .map_err(|e| format!("Erro ao abrir chave de arranque: {e}"))?;
+            .map_err(|e| format!("Failed to open startup Registry key: {e}"))?;
         key.set_value("ZeroNoise", &value)
-            .map_err(|e| format!("Erro ao configurar arranque com o Windows: {e}"))?;
+            .map_err(|e| format!("Failed to configure Windows startup: {e}"))?;
     } else if let Ok(key) = hkcu.open_subkey_with_flags(subkey, KEY_SET_VALUE) {
         match key.delete_value("ZeroNoise") {
             Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("Erro ao remover arranque com o Windows: {e}")),
+            Err(e) => return Err(format!("Failed to remove Windows startup entry: {e}")),
         }
     }
     Ok(())

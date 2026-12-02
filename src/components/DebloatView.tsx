@@ -23,13 +23,16 @@ import type {
 
 interface DebloatViewProps {
   isElevated: boolean;
+  previewTweaks?: DebloatTweakStatus[];
 }
 
 const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-export function DebloatView({ isElevated }: DebloatViewProps) {
-  const [tweaks, setTweaks] = useState<DebloatTweakStatus[]>([]);
+export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
+  const [tweaks, setTweaks] = useState<DebloatTweakStatus[]>(
+    previewTweaks ?? []
+  );
   const [loadingTweaks, setLoadingTweaks] = useState(false);
   const [busyTweakId, setBusyTweakId] = useState<string | null>(null);
 
@@ -63,7 +66,7 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         text:
           typeof err === "string"
             ? err
-            : "Erro ao ler o estado atual do Registo do Windows.",
+            : "Failed to read live Windows Registry state.",
       });
     } finally {
       setLoadingTweaks(false);
@@ -87,7 +90,7 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         text:
           typeof err === "string"
             ? err
-            : "Erro ao consultar pacotes Appx instalados.",
+            : "Failed to inspect installed Appx packages.",
       });
     } finally {
       setLoadingAppx(false);
@@ -115,7 +118,7 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         text:
           typeof err === "string"
             ? err
-            : "Não foi possível criar o Ponto de Restauro do Windows.",
+            : "Could not create a Windows Restore Point.",
       });
     } finally {
       setCreatingRestore(false);
@@ -136,14 +139,14 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
       setActionFeedback({
         kind: "success",
         text: nextEnable
-          ? `'${tweak.title}' aplicado com sucesso (100% reversível).`
-          : `'${tweak.title}' revertido para a definição padrão do Windows.`,
+          ? `'${tweak.title}' applied successfully (100% reversible).`
+          : `'${tweak.title}' reverted to Windows default.`,
       });
     } catch (err) {
       setActionFeedback({
         kind: "error",
         text:
-          typeof err === "string" ? err : `Erro ao alterar '${tweak.title}'.`,
+          typeof err === "string" ? err : `Failed to update '${tweak.title}'.`,
       });
     } finally {
       setBusyTweakId(null);
@@ -199,9 +202,7 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
       setActionFeedback({
         kind: "error",
         text:
-          typeof err === "string"
-            ? err
-            : "Erro ao remover aplicações selecionadas.",
+          typeof err === "string" ? err : "Failed to remove selected apps.",
       });
     } finally {
       setRemovingAppx(false);
@@ -224,15 +225,15 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
             </span>
             {tweak.enabled && (
               <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                Aplicado
+                Applied
               </span>
             )}
             {adminWarn && (
               <span
-                title="Requer executar o ZeroNoise como Administrador"
+                title="Requires running ZeroNoise as Administrator"
                 className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/25"
               >
-                Requer Admin
+                Admin Required
               </span>
             )}
           </div>
@@ -277,12 +278,12 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
     >
       {/* Header */}
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
-          Gaming Tweaks &amp; Debloat Seguro
+        <h1 className="text-2xl font-semibold tracking-tight text-zinc-100">
+          Gaming Tweaks &amp; Safe Debloat
         </h1>
         <p className="text-[13px] text-zinc-400 mt-1">
-          Otimizações de gaming e privacidade 100% reversíveis com leitura real
-          do Registo — sempre seguras para todos os anti-cheats.
+          100% reversible Registry optimizations with live state detection —
+          verified safe across all anti-cheats.
         </p>
       </div>
 
@@ -313,18 +314,18 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
             <div>
               <div className="flex items-center gap-2">
                 <h2 className="text-[14.5px] font-semibold text-zinc-100">
-                  Proteção Obrigatória — Ponto de Restauro
+                  Safety First — Windows Restore Point
                 </h2>
                 {restoreDone && (
                   <span className="text-[10.5px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/25">
-                    Backup criado
+                    Backup Created
                   </span>
                 )}
               </div>
               <p className="text-[12.5px] text-zinc-400 mt-1 max-w-xl leading-relaxed">
-                Cria um Ponto de Restauro do Windows (
+                Create a native Windows Restore Point (
                 <code className="text-zinc-300">Checkpoint-Computer</code>)
-                antes de alterar o Registo ou remover aplicações.
+                before modifying Registry keys or removing Appx packages.
               </p>
             </div>
           </div>
@@ -342,8 +343,8 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
             )}
             <span>
               {creatingRestore
-                ? "A criar Ponto de Restauro..."
-                : "Criar Ponto de Restauro"}
+                ? "Creating Restore Point..."
+                : "Create Restore Point"}
             </span>
           </button>
         </div>
@@ -388,18 +389,18 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
             onClick={() => setActionFeedback(null)}
             className="text-[11px] text-zinc-400 hover:text-zinc-200 cursor-pointer"
           >
-            Fechar
+            Dismiss
           </button>
         </div>
       )}
 
-      {/* Section 1: Gaming Registry Tweaks (Anti-Cheat Safe) */}
+      {/* Section 1: Gaming Registry Tweaks */}
       <div className="space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Gamepad2 className="w-4 h-4 text-emerald-400" />
-            <h2 className="text-[14px] font-semibold text-zinc-100">
-              Otimização Gaming (100% Anti-Cheat Safe)
+            <h2 className="text-[14.5px] font-semibold text-zinc-100">
+              Gaming Optimization (100% Anti-Cheat Safe)
             </h2>
           </div>
 
@@ -412,14 +413,14 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
             <RefreshCw
               className={`w-3 h-3 ${loadingTweaks ? "animate-spin" : ""}`}
             />
-            <span>Relê Registo</span>
+            <span>Reload Registry</span>
           </button>
         </div>
 
         <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
           {loadingTweaks && gamingTweaks.length === 0 ? (
             <div className="p-6 text-center text-[12.5px] text-zinc-500">
-              A ler chaves do Registo do Windows...
+              Reading Windows Registry keys...
             </div>
           ) : (
             gamingTweaks.map(renderTweakRow)
@@ -427,19 +428,19 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         </div>
       </div>
 
-      {/* Section 2: Privacy & System Debloat Toggles */}
+      {/* Section 2: Privacy & System Debloat */}
       <div className="space-y-3">
         <div className="flex items-center gap-2">
           <Sliders className="w-4 h-4 text-cyan-400" />
-          <h2 className="text-[14px] font-semibold text-zinc-100">
-            Privacidade &amp; Debloat do Sistema
+          <h2 className="text-[14.5px] font-semibold text-zinc-100">
+            Privacy &amp; System Debloat
           </h2>
         </div>
 
         <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
           {loadingTweaks && privacyTweaks.length === 0 ? (
             <div className="p-6 text-center text-[12.5px] text-zinc-500">
-              A ler chaves do Registo do Windows...
+              Reading Windows Registry keys...
             </div>
           ) : (
             privacyTweaks.map(renderTweakRow)
@@ -452,11 +453,11 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <PackageX className="w-4 h-4 text-cyan-400" />
-            <h2 className="text-[14px] font-semibold text-zinc-100">
-              Limpeza de Bloatware (Appx Seguros)
+            <h2 className="text-[14.5px] font-semibold text-zinc-100">
+              Safe Bloatware Cleanup (Allowlisted Appx)
             </h2>
             <span className="text-[11px] font-mono text-zinc-500">
-              {installedAppx.length} instalada(s)
+              {installedAppx.length} installed
             </span>
           </div>
 
@@ -468,8 +469,8 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
                 className="px-2.5 py-1 rounded-lg text-[11.5px] text-zinc-400 hover:text-zinc-100 bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] transition-colors cursor-pointer"
               >
                 {selectedAppx.length === installedAppx.length
-                  ? "Desmarcar todas"
-                  : "Selecionar instaladas"}
+                  ? "Deselect All"
+                  : "Select Installed"}
               </button>
             )}
 
@@ -482,7 +483,7 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
               <RefreshCw
                 className={`w-3 h-3 ${loadingAppx ? "animate-spin" : ""}`}
               />
-              <span>Verificar</span>
+              <span>Scan</span>
             </button>
 
             <button
@@ -502,10 +503,10 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
               )}
               <span>
                 {removingAppx
-                  ? "A remover..."
+                  ? "Removing..."
                   : confirmRemoveAppx
-                  ? `Confirmar remoção (${selectedAppx.length})`
-                  : `Remover selecionadas (${selectedAppx.length})`}
+                  ? `Confirm Removal (${selectedAppx.length})`
+                  : `Remove Selected (${selectedAppx.length})`}
               </span>
             </button>
           </div>
@@ -514,7 +515,7 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
           {loadingAppx && appxList.length === 0 ? (
             <div className="p-6 text-center text-[12.5px] text-zinc-500">
-              A verificar pacotes Appx instalados...
+              Checking installed Appx packages...
             </div>
           ) : (
             appxList.map((pkg) => {
@@ -571,7 +572,7 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
                         : "bg-emerald-500/10 text-emerald-400 border-emerald-500/20"
                     }`}
                   >
-                    {pkg.installed ? "Instalada" : "Não instalada"}
+                    {pkg.installed ? "Installed" : "Clean"}
                   </span>
                 </label>
               );
@@ -585,12 +586,12 @@ export function DebloatView({ isElevated }: DebloatViewProps) {
         <Shield className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
         <p className="text-[12px] text-zinc-400 leading-relaxed">
           <strong className="text-zinc-200 font-medium">
-            Regra restrita de integridade &amp; Anti-Cheat:
+            Strict Core Integrity &amp; Anti-Cheat Rule:
           </strong>{" "}
-          O ZeroNoise aplica uma <em>allowlist</em> fechada no backend e{" "}
-          <strong className="text-zinc-200 font-medium">nunca toca</strong> no
-          Windows Defender, Windows Update, Edge WebView2, serviços core da
-          Microsoft Store/Xbox, <code>bcdedit</code> nem em proteções de kernel.
+          ZeroNoise enforces a closed backend allowlist and{" "}
+          <strong className="text-zinc-200 font-medium">never touches</strong>{" "}
+          Windows Defender, Windows Update, Edge WebView2, core Microsoft Store
+          / Xbox services, <code>bcdedit</code>, or kernel security mitigations.
         </p>
       </div>
     </section>

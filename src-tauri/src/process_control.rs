@@ -269,35 +269,35 @@ pub fn default_targets() -> Vec<FocusTarget> {
         FocusTarget {
             exe_name: "discord.exe".into(),
             label: "Discord".into(),
-            category: "Comunicação".into(),
+            category: "Communication".into(),
             enabled: true,
             mode: TargetActionMode::EcoQos,
         },
         FocusTarget {
             exe_name: "spotify.exe".into(),
             label: "Spotify".into(),
-            category: "Multimédia".into(),
+            category: "Media".into(),
             enabled: true,
             mode: TargetActionMode::EcoQos,
         },
         FocusTarget {
             exe_name: "onedrive.exe".into(),
             label: "Microsoft OneDrive".into(),
-            category: "Sync / Atualizador".into(),
+            category: "Sync / Updater".into(),
             enabled: true,
             mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "teams.exe".into(),
             label: "Microsoft Teams".into(),
-            category: "Comunicação".into(),
+            category: "Communication".into(),
             enabled: true,
             mode: TargetActionMode::Suspend,
         },
         FocusTarget {
             exe_name: "slack.exe".into(),
             label: "Slack".into(),
-            category: "Comunicação".into(),
+            category: "Communication".into(),
             enabled: true,
             mode: TargetActionMode::Suspend,
         },
@@ -565,10 +565,10 @@ impl FocusModeManager {
         let affected_apps = affected_apps_set.len();
         let message = if affected_pids > 0 {
             format!(
-                "Focus Mode ativo: {affected_pids} processo(s) ({affected_apps} app(s)) otimizados com segurança."
+                "Focus Mode active: {affected_pids} process(es) ({affected_apps} app(s)) optimized safely."
             )
         } else {
-            "Focus Mode ativo: boosts de sistema aplicados (nenhuma app da lista estava em execução)."
+            "Focus Mode active: system boosts applied (no targeted background apps were running)."
                 .to_string()
         };
 
@@ -610,10 +610,10 @@ impl FocusModeManager {
         let affected_apps = restored_apps.len();
         let message = if restored_pids > 0 {
             format!(
-                "Focus Mode desativado: {restored_pids} processo(s) ({affected_apps} app(s)) e boosts restaurados."
+                "Focus Mode disabled: {restored_pids} process(es) ({affected_apps} app(s)) & boosts restored."
             )
         } else {
-            "Focus Mode desativado: boosts de sistema revertidos ao normal.".to_string()
+            "Focus Mode disabled: system boosts reverted to normal.".to_string()
         };
 
         FocusToggleResult {

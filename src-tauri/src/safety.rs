@@ -119,10 +119,10 @@ pub fn normalize_process_name(name: &str) -> String {
 pub fn protection_reason(name: &str, pid: Option<u32>) -> Option<&'static str> {
     if let Some(id) = pid {
         if id <= 4 {
-            return Some("Processo do Kernel do Windows");
+            return Some("Windows Kernel Process");
         }
         if id == std::process::id() {
-            return Some("Processo atual do ZeroNoise");
+            return Some("ZeroNoise Process");
         }
     }
 
@@ -132,25 +132,24 @@ pub fn protection_reason(name: &str, pid: Option<u32>) -> Option<&'static str> {
         return Some("ZeroNoise / WebView2 Runtime");
     }
     if WINDOWS_CORE_PROTECTED.contains(&normalized.as_str()) {
-        return Some("Processo crítico do Windows");
+        return Some("Critical Windows Process");
     }
     if SECURITY_PROTECTED.contains(&normalized.as_str()) {
-        return Some("Segurança / Windows Defender");
+        return Some("Security / Windows Defender");
     }
     if DRIVER_PROTECTED.contains(&normalized.as_str()) {
-        return Some("Serviço de driver de sistema");
+        return Some("System Driver Service");
     }
     if ANTICHEAT_PROTECTED.contains(&normalized.as_str()) {
-        return Some("Sistema Anti-Cheat protegido");
+        return Some("Protected Anti-Cheat Engine");
     }
 
-    // Heuristic catch-all for anti-cheat binaries not explicitly enumerated
     if normalized.contains("anticheat")
         || normalized.contains("vanguard")
         || normalized.contains("battleye")
         || normalized.contains("easyanticheat")
     {
-        return Some("Sistema Anti-Cheat protegido");
+        return Some("Protected Anti-Cheat Engine");
     }
 
     None
