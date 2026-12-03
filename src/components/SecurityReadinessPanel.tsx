@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
+  Bug,
   Check,
   CheckCircle2,
   Copy,
@@ -14,7 +15,10 @@ import {
   ShieldCheck,
   XCircle,
 } from "lucide-react";
-import type { SecurityReadinessReport } from "../types/system";
+import type {
+  CrashEventEntry,
+  SecurityReadinessReport,
+} from "../types/system";
 
 interface SecurityReadinessPanelProps {
   previewMode?: boolean;
@@ -144,6 +148,27 @@ export function SecurityReadinessPanel({
   const [loading, setLoading] = useState(false);
   const [revealIds, setRevealIds] = useState(false);
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [crashEvents, setCrashEvents] = useState<CrashEventEntry[]>([]);
+  const [loadingCrashes, setLoadingCrashes] = useState(false);
+  const [crashFilter, setCrashFilter] = useState<
+    "all" | "gpu_tdr" | "app_crash" | "bsod_power"
+  >("all");
+
+  const loadCrashes = useCallback(async () => {
+    if (!isTauriRuntime()) {
+      setCrashEvents([]);
+      return;
+    }
+    setLoadingCrashes(true);
+    try {
+      const list = await invoke<CrashEventEntry[]>("list_recent_crash_events");
+      setCrashEvents(list);
+    } catch {
+      // ignore read errors on restricted logs
+    } finally {
+      setLoadingCrashes(false);
+    }
+  }, []);
 
   const loadReport = useCallback(async () => {
     if (!isTauriRuntime()) {
@@ -152,9 +177,10 @@ export function SecurityReadinessPanel({
     }
     setLoading(true);
     try {
-      const data = await invoke<SecurityReadinessReport>(
-        "get_security_readiness"
-      );
+      const [data] = await Promise.all([
+        invoke<SecurityReadinessReport>("get_security_readiness"),
+        loadCrashes(),
+      ]);
       setReport(data);
     } catch (err) {
       onNotify(
@@ -166,7 +192,7 @@ export function SecurityReadinessPanel({
     } finally {
       setLoading(false);
     }
-  }, [onNotify]);
+  }, [onNotify, loadCrashes]);
 
   useEffect(() => {
     if (!report && !loading) {
@@ -468,6 +494,124 @@ export function SecurityReadinessPanel({
             </div>
           )}
         </div>
+      </div>
+
+      {/* Recent Game & GPU Crash Log (Windows Event Viewer Simplified) */}
+      <div className="glass-panel rounded-2xl p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <Bug className="w-4.5 h-4.5 text-rose-400" />
+            <div>
+              <h2 className="text-[14.5px] font-semibold text-zinc-100">
+                Recent Game &amp; GPU Crash Log (Last 14 Days)
+              </h2>
+              <p className="text-[12px] text-zinc-400">
+                Simplified read-only view of GPU driver resets (TDR 4101), app
+                crashes, and unexpected reboots.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: "all" as const, label: "All" },
+                { id: "gpu_tdr" as const, label: "GPU TDR" },
+                { id: "app_crash" as const, label: "App Crashes" },
+                { id: "bsod_power" as const, label: "BSOD / Power" },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setCrashFilter(f.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors cursor-pointer ${
+                  crashFilter === f.id
+                    ? "bg-white/[0.1] text-zinc-100"
+                    : "text-zinc-400 hover:text-zinc-200 bg-white/[0.02]"
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={loadCrashes}
+              disabled={loadingCrashes}
+              className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-300 cursor-pointer"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 ${loadingCrashes ? "animate-spin" : ""}`}
+              />
+            </button>
+          </div>
+        </div>
+
+        {(() => {
+          const filtered =
+            crashFilter === "all"
+              ? crashEvents
+              : crashEvents.filter((e) => e.category === crashFilter);
+          if (loadingCrashes && crashEvents.length === 0) {
+            return (
+              <div className="rounded-xl px-4 py-6 text-center text-[12.5px] text-zinc-500 bg-white/[0.02] border border-white/[0.05]">
+                Reading Windows Event Logs...
+              </div>
+            );
+          }
+          if (filtered.length === 0) {
+            return (
+              <div className="rounded-xl px-4 py-5 flex items-center justify-center gap-2 text-[12.5px] text-emerald-300/90 bg-emerald-500/[0.04] border border-emerald-500/20">
+                <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                <span>
+                  No matching crashes or GPU driver resets recorded in the last
+                  14 days!
+                </span>
+              </div>
+            );
+          }
+          return (
+            <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] divide-y divide-white/[0.05] max-h-[300px] overflow-y-auto">
+              {filtered.map((ev, idx) => (
+                <div
+                  key={`${ev.timestamp}-${ev.eventId}-${idx}`}
+                  className="px-4 py-3 space-y-1"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold border ${
+                          ev.category === "gpu_tdr"
+                            ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                            : ev.category === "bsod_power"
+                            ? "bg-rose-500/20 text-rose-300 border-rose-500/35"
+                            : "bg-red-500/12 text-red-300 border-red-500/25"
+                        }`}
+                      >
+                        {ev.category === "gpu_tdr"
+                          ? "GPU TDR"
+                          : ev.category === "bsod_power"
+                          ? "BSOD / Power"
+                          : `ID ${ev.eventId}`}
+                      </span>
+                      <span className="text-[12.5px] font-medium text-zinc-100 truncate">
+                        {ev.summary}
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-mono text-zinc-500 shrink-0">
+                      {ev.timestamp}
+                    </span>
+                  </div>
+                  {ev.detail && (
+                    <p className="text-[11px] text-zinc-400 leading-relaxed line-clamp-2">
+                      {ev.detail}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          );
+        })()}
       </div>
     </div>
   );

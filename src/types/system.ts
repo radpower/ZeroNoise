@@ -261,6 +261,28 @@ export interface GameEntry {
   totalPlaytimeSecs: number;
   lastSessionSecs: number;
   peakGpuTemp: number | null;
+  customResWidth?: number | null;
+  customResHeight?: number | null;
+  customResHz?: number | null;
+}
+
+export interface DisplayModePreset {
+  width: number;
+  height: number;
+  maxHz: number;
+  aspect: string;
+}
+
+export interface GameSessionRecord {
+  id: string;
+  gameId: string;
+  gameName: string;
+  launcher: string;
+  endedAt: string;
+  durationSecs: number;
+  peakGpuTemp: number | null;
+  peakRamPercent: number | null;
+  restoredResolution: string | null;
 }
 
 export interface FamousGameCatalogItem {
@@ -483,4 +505,42 @@ export interface SecurityReadinessReport {
   checks: SecurityCheckItem[];
   antiCheats: AntiCheatCompatItem[];
   hardwareIds: HardwareIdEntry[];
+}
+
+export interface CrashEventEntry {
+  timestamp: string;
+  category: "gpu_tdr" | "app_crash" | "bsod_power" | string;
+  source: string;
+  eventId: number;
+  level: "critical" | "error" | "warning" | string;
+  summary: string;
+  detail: string;
+}
+
+export interface ProcessBandwidthItem {
+  name: string;
+  pidCount: number;
+  diskReadKbs: number;
+  diskWriteKbs: number;
+  diskTotalKbs: number;
+  cpuPercent: number;
+  ramMb: number;
+  tcpConnections: number;
+  isProtected: boolean;
+}
+
+export interface PowerPlanInfo {
+  guid: string;
+  name: string;
+  active: boolean;
+  kind: string;
+}
+
+export interface PowerManagerState {
+  plans: PowerPlanInfo[];
+  activeGuid: string;
+  hasUltimatePlan: boolean;
+  cpuMinAcPercent: number;
+  cpuMaxAcPercent: number;
+  cpuProfile: "silent" | "balanced" | "max_performance" | string;
 }

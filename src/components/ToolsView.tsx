@@ -34,7 +34,11 @@ import {
   Wifi,
 } from "lucide-react";
 import { OoklaSpeedtestCard } from "./OoklaSpeedtestCard";
+import { BandwidthHogsCard } from "./BandwidthHogsCard";
+import { InputTestersPanel } from "./InputTestersPanel";
+import { MonitorTestModal } from "./MonitorTestModal";
 import { MousePollingTester } from "./MousePollingTester";
+import { PowerPlanCard } from "./PowerPlanCard";
 import { SecurityReadinessPanel } from "./SecurityReadinessPanel";
 import { Sparkline } from "./Sparkline";
 import type {
@@ -100,6 +104,7 @@ export function ToolsView({
 
   // Display, Audio Switcher & Per-App Volume Mixer state
   const [displays, setDisplays] = useState<DisplayMonitorInfo[]>([]);
+  const [monitorTestOpen, setMonitorTestOpen] = useState(false);
   const [loadingDisplays, setLoadingDisplays] = useState(false);
   const [busyDisplay, setBusyDisplay] = useState<string | null>(null);
   const [audioDevices, setAudioDevices] = useState<AudioDeviceInfo[]>([]);
@@ -569,7 +574,7 @@ export function ToolsView({
               { id: "network", label: "Network", icon: Wifi },
               { id: "display", label: "Audio & Display", icon: Monitor },
               { id: "storage", label: "Storage", icon: HardDrive },
-              { id: "startup", label: "Startup & Backups", icon: Power },
+              { id: "startup", label: "Power & Startup", icon: Power },
               { id: "security", label: "Security & HWID", icon: ShieldCheck },
             ] as const
           ).map((tab) => {
@@ -862,17 +867,20 @@ export function ToolsView({
               })}
             </div>
           </div>
+
+          {/* Background Disk & Network Bandwidth Hogs */}
+          <BandwidthHogsCard previewMode={previewMode} onNotify={onNotify} />
         </div>
       )}
 
       {/* =================================================================== */}
-      {/* TAB 2: AUDIO, PER-APP MIXER, DISPLAY HZ & MOUSE POLLING TESTER      */}
+      {/* TAB 2: AUDIO, PER-APP MIXER, DISPLAY HZ & INPUT TESTERS             */}
       {/* =================================================================== */}
       {subTab === "display" && (
         <div className="space-y-5 animate-view-enter">
           {/* Monitors & Refresh Rate Guard */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Monitor className="w-4.5 h-4.5 text-emerald-400" />
                 <div>
@@ -885,19 +893,29 @@ export function ToolsView({
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleLoadDisplayAudio}
-                disabled={loadingDisplays}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium bg-white/[0.04] hover:bg-white/[0.09] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${
-                    loadingDisplays ? "animate-spin" : ""
-                  }`}
-                />
-                <span>Refresh</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMonitorTestOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition-colors cursor-pointer"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Monitor Test Suite</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLoadDisplayAudio}
+                  disabled={loadingDisplays}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium bg-white/[0.04] hover:bg-white/[0.09] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      loadingDisplays ? "animate-spin" : ""
+                    }`}
+                  />
+                  <span>Refresh</span>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-3">
@@ -1131,6 +1149,9 @@ export function ToolsView({
 
           {/* Mouse Polling Rate (Hz) Tester */}
           <MousePollingTester />
+
+          {/* Visual Glowing Keyboard NKRO Tester & Mouse Double-Click Detector */}
+          <InputTestersPanel />
         </div>
       )}
 
@@ -1430,6 +1451,9 @@ export function ToolsView({
       {/* =================================================================== */}
       {subTab === "startup" && (
         <div className="space-y-6 animate-view-enter">
+          {/* Windows Power Plans & CPU Boost Manager */}
+          <PowerPlanCard previewMode={previewMode} onNotify={onNotify} />
+
           {/* Game Config & Save Backups (.zip snapshots) */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1631,6 +1655,10 @@ export function ToolsView({
           zero kernel drivers.
         </span>
       </div>
+      <MonitorTestModal
+        open={monitorTestOpen}
+        onClose={() => setMonitorTestOpen(false)}
+      />
     </section>
   );
 }

@@ -11,6 +11,7 @@ mod gpu;
 mod hotkeys;
 mod monitor;
 mod network;
+mod power;
 mod process_control;
 mod profiles;
 mod safety;
@@ -24,15 +25,16 @@ use auto_trigger::{
     start_auto_trigger_watcher, AutoTriggerController, AutoTriggerStatus, PickedExecutable,
 };
 use backups::ConfigBackupsOverview;
-use security::SecurityReadinessReport;
+use power::PowerManagerState;
+use security::{CrashEventEntry, SecurityReadinessReport};
 use cleaner::{CleanCategoryInfo, CleanExecutionResult};
 use debloat::{AppxPackageInfo, AppxRemovalResult, DebloatTweakStatus, RestorePointResult};
-use display::DisplayMonitorInfo;
+use display::{DisplayModePreset, DisplayMonitorInfo};
 use famous_games::FamousGameCatalogItem;
-use games::{GameEntry, GameLibraryManager, PickedGameExecutable, ScanGamesResult};
+use games::{GameEntry, GameLibraryManager, GameSessionRecord, PickedGameExecutable, ScanGamesResult};
 use gaming_boost::{GamingBoostConfig, GamingBoostManager, GamingBoostStatus};
 use hotkeys::{start_global_hotkeys, HOTKEY_TOGGLE_FOCUS, HOTKEY_TOGGLE_OVERLAY};
-use monitor::{MetricsDelta, RamTrimResult, SystemMonitor, SystemSnapshot};
+use monitor::{MetricsDelta, ProcessBandwidthItem, RamTrimResult, SystemMonitor, SystemSnapshot};
 use network::{DnsBenchmarkItem, GameServerPingItem, SpeedtestResult};
 use process_control::{
     FocusModeManager, FocusModeStatus, FocusToggleResult, RunningProcessGroup, TargetActionMode,
@@ -416,6 +418,7 @@ fn graceful_shutdown(app: &AppHandle) {
         let mut bm = boost_state.lock().unwrap_or_else(|e| e.into_inner());
         bm.revert_boost();
     }
+    let _ = display::restore_game_display_override();
     if let Some(controller) = app.try_state::<Arc<PollingController>>() {
         controller.shutdown();
     }
@@ -1058,6 +1061,14 @@ async fn launch_game_with_zeronoise(
             let _ = app_clone.emit("auto-trigger-status", trig_status);
         }
 
+        // Apply temporary per-game display resolution & Hz override if configured
+        let mut applied_res_note: Option<String> = None;
+        if let (Some(w), Some(h)) = (game.custom_res_width, game.custom_res_height) {
+            if let Ok(mode_label) = display::apply_game_display_override(w, h, game.custom_res_hz) {
+                applied_res_note = Some(mode_label);
+            }
+        }
+
         games::launch_target_as_user(&game.launch_target)?;
 
         let updated_game = {
@@ -1068,7 +1079,7 @@ async fn launch_game_with_zeronoise(
         let _ = app_clone.emit("focus-status-changed", &focus_status);
         let _ = app_clone.emit("gaming-boost-status", &boost_status);
 
-        let message = match &applied_profile_name {
+        let base_msg = match &applied_profile_name {
             Some(pname) => format!(
                 "Launching {} with '{}' profile & gaming boosts active!",
                 updated_game.name, pname
@@ -1077,6 +1088,10 @@ async fn launch_game_with_zeronoise(
                 "Launching {} with Focus Mode & boosts active!",
                 updated_game.name
             ),
+        };
+        let message = match applied_res_note {
+            Some(res_lbl) => format!("{base_msg} Display set to {res_lbl} (auto-restores on exit)."),
+            None => base_msg,
         };
 
         Ok(LaunchGameResult {
@@ -1170,6 +1185,90 @@ async fn set_display_refresh_rate(
     })
     .await
     .map_err(|e| format!("Failed to change monitor refresh rate: {e}"))?
+}
+
+#[tauri::command]
+async fn list_primary_display_modes() -> Result<Vec<DisplayModePreset>, String> {
+    tauri::async_runtime::spawn_blocking(display::list_primary_display_modes)
+        .await
+        .map_err(|e| format!("Failed to list display modes: {e}"))
+}
+
+#[tauri::command]
+fn set_game_display_override(
+    games: State<'_, Arc<Mutex<GameLibraryManager>>>,
+    game_id: String,
+    width: Option<u32>,
+    height: Option<u32>,
+    hz: Option<u32>,
+) -> Result<Vec<GameEntry>, String> {
+    let mut lib = games.lock().unwrap_or_else(|e| e.into_inner());
+    lib.set_display_override(&game_id, width, height, hz)
+}
+
+#[tauri::command]
+async fn restore_display_mode_now() -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(display::restore_game_display_override)
+        .await
+        .map_err(|e| format!("Failed to restore display mode: {e}"))
+}
+
+#[tauri::command]
+fn list_game_sessions(
+    games: State<'_, Arc<Mutex<GameLibraryManager>>>,
+) -> Vec<GameSessionRecord> {
+    let lib = games.lock().unwrap_or_else(|e| e.into_inner());
+    lib.list_sessions()
+}
+
+#[tauri::command]
+fn clear_game_sessions(
+    games: State<'_, Arc<Mutex<GameLibraryManager>>>,
+) -> Vec<GameSessionRecord> {
+    let mut lib = games.lock().unwrap_or_else(|e| e.into_inner());
+    lib.clear_sessions()
+}
+
+#[tauri::command]
+async fn scan_bandwidth_hogs() -> Result<Vec<ProcessBandwidthItem>, String> {
+    tauri::async_runtime::spawn_blocking(monitor::scan_bandwidth_hogs)
+        .await
+        .map_err(|e| format!("Failed to scan disk & network activity: {e}"))
+}
+
+#[tauri::command]
+async fn list_recent_crash_events() -> Result<Vec<CrashEventEntry>, String> {
+    tauri::async_runtime::spawn_blocking(security::list_recent_crash_events)
+        .await
+        .map_err(|e| format!("Failed to read Windows crash logs: {e}"))
+}
+
+#[tauri::command]
+async fn get_power_manager_state() -> Result<PowerManagerState, String> {
+    tauri::async_runtime::spawn_blocking(power::get_power_manager_state)
+        .await
+        .map_err(|e| format!("Failed to query power plans: {e}"))
+}
+
+#[tauri::command]
+async fn set_active_power_plan(guid: String) -> Result<PowerManagerState, String> {
+    tauri::async_runtime::spawn_blocking(move || power::set_active_power_plan(&guid))
+        .await
+        .map_err(|e| format!("Failed to switch power plan: {e}"))?
+}
+
+#[tauri::command]
+async fn unlock_ultimate_performance() -> Result<PowerManagerState, String> {
+    tauri::async_runtime::spawn_blocking(power::unlock_ultimate_performance)
+        .await
+        .map_err(|e| format!("Failed to unlock Ultimate Performance: {e}"))?
+}
+
+#[tauri::command]
+async fn set_cpu_power_profile(mode: String) -> Result<PowerManagerState, String> {
+    tauri::async_runtime::spawn_blocking(move || power::set_cpu_power_profile(&mode))
+        .await
+        .map_err(|e| format!("Failed to apply CPU power profile: {e}"))?
 }
 
 #[tauri::command]
@@ -1738,6 +1837,17 @@ pub fn run() {
             run_speedtest,
             list_displays,
             set_display_refresh_rate,
+            list_primary_display_modes,
+            set_game_display_override,
+            restore_display_mode_now,
+            list_game_sessions,
+            clear_game_sessions,
+            scan_bandwidth_hogs,
+            list_recent_crash_events,
+            get_power_manager_state,
+            set_active_power_plan,
+            unlock_ultimate_performance,
+            set_cpu_power_profile,
             list_audio_devices,
             set_default_audio_device,
             list_audio_sessions,

@@ -1,8 +1,9 @@
-//! Native Windows Display Refresh Rate (Hz) Detector & Switcher.
-//! Detects all active monitors, current resolution/Hz, max supported Hz at current resolution,
-//! warns if a high-refresh monitor is stuck at 60Hz, and switches Hz safely via Win32 GDI.
+//! Native Windows Display Refresh Rate (Hz) Detector, Switcher & Per-Game Auto-Resolution Guard.
+//! Detects all active monitors, current resolution/Hz, max supported Hz, supported resolution presets,
+//! applies temporary per-game resolutions via Win32 GDI, and automatically restores native resolution on exit.
 
 use serde::Serialize;
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -18,15 +19,65 @@ pub struct DisplayMonitorInfo {
     pub suboptimal_hz: bool,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DisplayModePreset {
+    pub width: u32,
+    pub height: u32,
+    pub max_hz: u32,
+    pub aspect: String,
+}
+
+#[derive(Debug, Clone)]
+struct SavedDisplayMode {
+    device_name: String,
+    width: u32,
+    height: u32,
+    hz: u32,
+}
+
+static SAVED_GAME_DISPLAY: OnceLock<Mutex<Option<SavedDisplayMode>>> = OnceLock::new();
+
+fn saved_display_slot() -> &'static Mutex<Option<SavedDisplayMode>> {
+    SAVED_GAME_DISPLAY.get_or_init(|| Mutex::new(None))
+}
+
+fn gcd(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        let t = b;
+        b = a % b;
+        a = t;
+    }
+    a.max(1)
+}
+
+fn aspect_label(w: u32, h: u32) -> String {
+    let g = gcd(w, h);
+    let rw = w / g;
+    let rh = h / g;
+    match (rw, rh) {
+        (16, 9) | (683, 384) => "16:9".into(),
+        (16, 10) | (8, 5) => "16:10".into(),
+        (4, 3) => "4:3".into(),
+        (5, 4) => "5:4".into(),
+        (21, 9) | (64, 27) | (43, 18) => "21:9".into(),
+        (32, 9) => "32:9".into(),
+        _ => format!("{rw}:{rh}"),
+    }
+}
+
 #[cfg(windows)]
 mod win_display {
-    use super::DisplayMonitorInfo;
-    use std::collections::BTreeSet;
+    use super::{
+        aspect_label, saved_display_slot, DisplayModePreset, DisplayMonitorInfo, SavedDisplayMode,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
     use windows::core::PCWSTR;
     use windows::Win32::Graphics::Gdi::{
-        ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, CDS_UPDATEREGISTRY,
-        DEVMODEW, DISPLAY_DEVICEW, DISP_CHANGE_SUCCESSFUL, DM_DISPLAYFREQUENCY,
-        ENUM_CURRENT_SETTINGS, ENUM_DISPLAY_SETTINGS_MODE,
+        ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, CDS_TYPE,
+        CDS_UPDATEREGISTRY, DEVMODEW, DISPLAY_DEVICEW, DISP_CHANGE_SUCCESSFUL,
+        DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH, ENUM_CURRENT_SETTINGS,
+        ENUM_DISPLAY_SETTINGS_MODE,
     };
 
     const DISPLAY_DEVICE_ACTIVE: u32 = 0x0000_0001;
@@ -64,7 +115,6 @@ mod win_display {
                 let is_primary = (adapter.StateFlags & DISPLAY_DEVICE_PRIMARY_DEVICE) != 0;
                 let wide_dev = to_wide(&device_name);
 
-                // Query friendly monitor name
                 let mut mon_dev = DISPLAY_DEVICEW {
                     cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
                     ..Default::default()
@@ -82,7 +132,6 @@ mod win_display {
                         utf16_slice_to_string(&adapter.DeviceString)
                     };
 
-                // Query current active display settings
                 let mut cur_mode = DEVMODEW {
                     dmSize: std::mem::size_of::<DEVMODEW>() as u16,
                     ..Default::default()
@@ -101,7 +150,6 @@ mod win_display {
                 let height = cur_mode.dmPelsHeight;
                 let current_hz = cur_mode.dmDisplayFrequency;
 
-                // Enumerate all supported refresh rates at this resolution
                 let mut hz_set = BTreeSet::new();
                 hz_set.insert(current_hz);
                 let mut mode_idx: u32 = 0;
@@ -152,6 +200,78 @@ mod win_display {
         monitors
     }
 
+    pub fn list_primary_display_modes() -> Vec<DisplayModePreset> {
+        let displays = list_displays();
+        let Some(primary) = displays.into_iter().next() else {
+            return Vec::new();
+        };
+        let wide_dev = to_wide(&primary.device_name);
+        let mut best_hz_by_res: BTreeMap<(u32, u32), u32> = BTreeMap::new();
+
+        unsafe {
+            let mut cur_mode = DEVMODEW {
+                dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            let target_bpp = if EnumDisplaySettingsW(
+                PCWSTR(wide_dev.as_ptr()),
+                ENUM_CURRENT_SETTINGS,
+                &mut cur_mode,
+            )
+            .as_bool()
+            {
+                cur_mode.dmBitsPerPel
+            } else {
+                32
+            };
+
+            let mut mode_idx: u32 = 0;
+            loop {
+                let mut mode = DEVMODEW {
+                    dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                    ..Default::default()
+                };
+                if !EnumDisplaySettingsW(
+                    PCWSTR(wide_dev.as_ptr()),
+                    ENUM_DISPLAY_SETTINGS_MODE(mode_idx),
+                    &mut mode,
+                )
+                .as_bool()
+                {
+                    break;
+                }
+                mode_idx += 1;
+
+                if mode.dmBitsPerPel == target_bpp
+                    && mode.dmPelsWidth >= 1024
+                    && mode.dmPelsHeight >= 720
+                    && mode.dmDisplayFrequency >= 50
+                {
+                    let entry = best_hz_by_res
+                        .entry((mode.dmPelsWidth, mode.dmPelsHeight))
+                        .or_insert(0);
+                    if mode.dmDisplayFrequency > *entry {
+                        *entry = mode.dmDisplayFrequency;
+                    }
+                }
+            }
+        }
+
+        let mut presets: Vec<DisplayModePreset> = best_hz_by_res
+            .into_iter()
+            .map(|((w, h), max_hz)| DisplayModePreset {
+                width: w,
+                height: h,
+                max_hz,
+                aspect: aspect_label(w, h),
+            })
+            .collect();
+
+        // Highest resolutions first
+        presets.sort_by(|a, b| (b.width * b.height).cmp(&(a.width * a.height)));
+        presets
+    }
+
     pub fn set_display_refresh_rate(
         device_name: &str,
         target_hz: u32,
@@ -189,13 +309,134 @@ mod win_display {
             }
         }
     }
+
+    /// Temporarily applies a per-game display resolution & max Hz on the primary monitor
+    /// (flags = 0 so it never persists across reboots) and stores the original mode for auto-restore.
+    pub fn apply_game_display_override(
+        target_width: u32,
+        target_height: u32,
+        target_hz: Option<u32>,
+    ) -> Result<String, String> {
+        let displays = list_displays();
+        let primary = displays
+            .into_iter()
+            .next()
+            .ok_or_else(|| "No active primary display found.".to_string())?;
+
+        // Find highest supported Hz for requested resolution if target_hz not provided
+        let resolved_hz = target_hz.unwrap_or_else(|| {
+            list_primary_display_modes()
+                .into_iter()
+                .find(|m| m.width == target_width && m.height == target_height)
+                .map(|m| m.max_hz)
+                .unwrap_or(primary.max_hz)
+        });
+
+        if primary.width == target_width
+            && primary.height == target_height
+            && primary.current_hz == resolved_hz
+        {
+            return Ok(format!("{target_width}x{target_height} @ {resolved_hz}Hz"));
+        }
+
+        // Save original mode only if not already overridden
+        {
+            let mut slot = saved_display_slot().lock().unwrap_or_else(|e| e.into_inner());
+            if slot.is_none() {
+                *slot = Some(SavedDisplayMode {
+                    device_name: primary.device_name.clone(),
+                    width: primary.width,
+                    height: primary.height,
+                    hz: primary.current_hz,
+                });
+            }
+        }
+
+        let wide_dev = to_wide(&primary.device_name);
+        unsafe {
+            let mut mode = DEVMODEW {
+                dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            if !EnumDisplaySettingsW(PCWSTR(wide_dev.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode)
+                .as_bool()
+            {
+                return Err("Could not read primary monitor mode.".to_string());
+            }
+
+            mode.dmPelsWidth = target_width;
+            mode.dmPelsHeight = target_height;
+            mode.dmDisplayFrequency = resolved_hz;
+            mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+
+            let res = ChangeDisplaySettingsExW(
+                PCWSTR(wide_dev.as_ptr()),
+                Some(&mode),
+                None,
+                CDS_TYPE(0),
+                None,
+            );
+
+            if res == DISP_CHANGE_SUCCESSFUL {
+                Ok(format!("{target_width}x{target_height} @ {resolved_hz}Hz"))
+            } else {
+                // Roll back saved slot on failure
+                let mut slot = saved_display_slot().lock().unwrap_or_else(|e| e.into_inner());
+                *slot = None;
+                Err(format!(
+                    "Windows rejected {target_width}x{target_height} @ {resolved_hz}Hz (code {}).",
+                    res.0
+                ))
+            }
+        }
+    }
+
+    /// Restores the previously saved primary display resolution & Hz if an override is active.
+    pub fn restore_game_display_override() -> Option<String> {
+        let saved = {
+            let mut slot = saved_display_slot().lock().unwrap_or_else(|e| e.into_inner());
+            slot.take()
+        }?;
+
+        let wide_dev = to_wide(&saved.device_name);
+        unsafe {
+            let mut mode = DEVMODEW {
+                dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            if EnumDisplaySettingsW(PCWSTR(wide_dev.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode)
+                .as_bool()
+            {
+                mode.dmPelsWidth = saved.width;
+                mode.dmPelsHeight = saved.height;
+                mode.dmDisplayFrequency = saved.hz;
+                mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+
+                let res = ChangeDisplaySettingsExW(
+                    PCWSTR(wide_dev.as_ptr()),
+                    Some(&mode),
+                    None,
+                    CDS_TYPE(0),
+                    None,
+                );
+                if res == DISP_CHANGE_SUCCESSFUL {
+                    return Some(format!("{}x{} @ {}Hz", saved.width, saved.height, saved.hz));
+                }
+            }
+        }
+        None
+    }
 }
 
 #[cfg(not(windows))]
 mod win_display {
-    use super::DisplayMonitorInfo;
+    use super::{DisplayModePreset, DisplayMonitorInfo};
 
     pub fn list_displays() -> Vec<DisplayMonitorInfo> {
+        Vec::new()
+    }
+
+    pub fn list_primary_display_modes() -> Vec<DisplayModePreset> {
         Vec::new()
     }
 
@@ -205,6 +446,21 @@ mod win_display {
     ) -> Result<Vec<DisplayMonitorInfo>, String> {
         Err("Display management is only available on Windows.".to_string())
     }
+
+    pub fn apply_game_display_override(
+        _target_width: u32,
+        _target_height: u32,
+        _target_hz: Option<u32>,
+    ) -> Result<String, String> {
+        Err("Windows only.".to_string())
+    }
+
+    pub fn restore_game_display_override() -> Option<String> {
+        None
+    }
 }
 
-pub use win_display::{list_displays, set_display_refresh_rate};
+pub use win_display::{
+    apply_game_display_override, list_displays, list_primary_display_modes,
+    restore_game_display_override, set_display_refresh_rate,
+};

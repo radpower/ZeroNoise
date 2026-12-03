@@ -1,24 +1,30 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
+  Clock,
   FolderPlus,
   Gamepad2,
+  History,
   ImagePlus,
   Loader2,
+  Monitor,
   Play,
   Radar,
   Search,
   ShieldCheck,
   Sparkles,
   Star,
+  Thermometer,
   Trash2,
   X,
 } from "lucide-react";
 import { resizeImageFileToDataUrl } from "../utils/imageResize";
 import type {
+  DisplayModePreset,
   FamousGameCatalogItem,
   FocusModeStatus,
   GameEntry,
+  GameSessionRecord,
   GamingBoostStatus,
   LaunchGameResult,
   PickedGameExecutable,
@@ -62,6 +68,11 @@ export function GamesView({
   const [catalog, setCatalog] = useState<FamousGameCatalogItem[]>([]);
   const [catalogQuery, setCatalogQuery] = useState("");
 
+  // Per-Game Auto-Resolution presets & Recent Gaming Sessions history
+  const [displayModes, setDisplayModes] = useState<DisplayModePreset[]>([]);
+  const [sessions, setSessions] = useState<GameSessionRecord[]>([]);
+  const [sessionsOpen, setSessionsOpen] = useState(false);
+
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const coverTargetGameIdRef = useRef<string | null>(null);
 
@@ -69,14 +80,68 @@ export function GamesView({
     if (!isTauriRuntime()) return;
     setLoading(true);
     try {
-      const list = await invoke<GameEntry[]>("list_games");
+      const [list, modes, sess] = await Promise.all([
+        invoke<GameEntry[]>("list_games"),
+        invoke<DisplayModePreset[]>("list_primary_display_modes").catch(
+          () => [] as DisplayModePreset[]
+        ),
+        invoke<GameSessionRecord[]>("list_game_sessions").catch(
+          () => [] as GameSessionRecord[]
+        ),
+      ]);
       setGames(list);
+      setDisplayModes(modes);
+      setSessions(sess);
     } catch {
       // ignore outside Tauri
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleAssignResolution = async (gameId: string, encoded: string) => {
+    if (!isTauriRuntime()) return;
+    let width: number | null = null;
+    let height: number | null = null;
+    let hz: number | null = null;
+    if (encoded) {
+      const [wStr, hStr, hzStr] = encoded.split("x");
+      width = Number(wStr) || null;
+      height = Number(hStr) || null;
+      hz = Number(hzStr) || null;
+    }
+    try {
+      const updated = await invoke<GameEntry[]>("set_game_display_override", {
+        gameId,
+        width,
+        height,
+        hz,
+      });
+      setGames(updated);
+      onNotify(
+        "success",
+        width && height
+          ? `Auto-display set to ${width}×${height}${hz ? ` @ ${hz}Hz` : ""} (auto-restores on exit).`
+          : "Restored game display override to Native resolution."
+      );
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Could not save resolution override."
+      );
+    }
+  };
+
+  const handleClearSessions = async () => {
+    if (!isTauriRuntime()) return;
+    try {
+      const cleared = await invoke<GameSessionRecord[]>("clear_game_sessions");
+      setSessions(cleared);
+      onNotify("info", "Cleared recent gaming session history.");
+    } catch {
+      // ignore
+    }
+  };
 
   useEffect(() => {
     loadGames();
@@ -351,6 +416,19 @@ export function GamesView({
 
           <button
             type="button"
+            onClick={() => setSessionsOpen((v) => !v)}
+            className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium border transition-all cursor-pointer ${
+              sessionsOpen
+                ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/30"
+                : "bg-white/[0.03] hover:bg-white/[0.08] text-zinc-300 border-white/[0.07]"
+            }`}
+          >
+            <History className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Sessions ({sessions.length})</span>
+          </button>
+
+          <button
+            type="button"
             onClick={handleOpenCatalog}
             className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium bg-white/[0.03] hover:bg-white/[0.08] text-zinc-300 border border-white/[0.07] transition-all cursor-pointer"
           >
@@ -359,6 +437,94 @@ export function GamesView({
           </button>
         </div>
       </div>
+
+      {/* Collapsible Recent Gaming Sessions History */}
+      {sessionsOpen && (
+        <div className="glass-panel rounded-2xl p-4 space-y-3 animate-view-enter">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <History className="w-4 h-4 text-cyan-400" />
+              <h2 className="text-[13.5px] font-semibold text-zinc-100">
+                Recent Gaming Sessions
+              </h2>
+            </div>
+            {sessions.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearSessions}
+                className="text-[11px] text-zinc-400 hover:text-rose-300 cursor-pointer"
+              >
+                Clear history
+              </button>
+            )}
+          </div>
+
+          {sessions.length === 0 ? (
+            <div className="text-[12px] text-zinc-500 py-3 text-center">
+              No completed gaming sessions recorded yet. Launch any game via
+              ZeroNoise or Auto-Trigger to log duration, peak GPU temperature &amp;
+              peak RAM.
+            </div>
+          ) : (
+            <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] divide-y divide-white/[0.05] max-h-[240px] overflow-y-auto">
+              {sessions.map((s) => {
+                const mins = Math.max(1, Math.round(s.durationSecs / 60));
+                const durLabel =
+                  mins >= 60
+                    ? `${Math.floor(mins / 60)}h ${mins % 60}m`
+                    : `${mins}m`;
+                const endedEpoch = Number(s.endedAt);
+                const dateLabel = Number.isFinite(endedEpoch) && endedEpoch > 0
+                  ? new Date(endedEpoch * 1000).toLocaleString(undefined, {
+                      month: "short",
+                      day: "numeric",
+                      hour: "2-digit",
+                      minute: "2-digit",
+                    })
+                  : "";
+                return (
+                  <div
+                    key={s.id}
+                    className="px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px]"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="font-semibold text-zinc-100 truncate">
+                        {s.gameName}
+                      </span>
+                      <span className="text-[10.5px] font-mono text-zinc-500">
+                        {dateLabel}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3 font-mono text-[11.5px] text-zinc-300">
+                      <span className="inline-flex items-center gap-1 text-emerald-300">
+                        <Clock className="w-3 h-3" />
+                        {durLabel}
+                      </span>
+                      {s.peakGpuTemp !== null && (
+                        <span className="inline-flex items-center gap-1 text-amber-300">
+                          <Thermometer className="w-3 h-3" />
+                          Peak {s.peakGpuTemp}°C
+                        </span>
+                      )}
+                      {s.peakRamPercent !== null && (
+                        <span className="text-cyan-300">
+                          RAM {s.peakRamPercent.toFixed(0)}%
+                        </span>
+                      )}
+                      {s.restoredResolution && (
+                        <span className="inline-flex items-center gap-1 text-zinc-400">
+                          <Monitor className="w-3 h-3" />
+                          Restored {s.restoredResolution}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Search + Filter Bar */}
       {games.length > 0 && (
@@ -486,6 +652,13 @@ export function GamesView({
                     >
                       {game.source}
                     </span>
+                    {game.customResWidth && game.customResHeight && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-400/30 backdrop-blur-md">
+                        <Monitor className="w-2.5 h-2.5" />
+                        {game.customResWidth}×{game.customResHeight}
+                        {game.customResHz ? ` · ${game.customResHz}Hz` : ""}
+                      </span>
+                    )}
                     {isRunning && (
                       <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 backdrop-blur-md">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -552,22 +725,49 @@ export function GamesView({
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-white/[0.08]">
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/[0.08]">
                     <select
                       value={game.profileId ?? ""}
                       onChange={(e) =>
                         handleAssignProfile(game.id, e.target.value)
                       }
                       title="ZeroNoise profile to apply when launching this game"
-                      className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#09090B]/90 backdrop-blur-md border border-white/[0.1] text-[11.5px] text-zinc-200 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
+                      className="flex-1 min-w-[115px] px-2.5 py-1.5 rounded-lg bg-[#09090B]/90 backdrop-blur-md border border-white/[0.1] text-[11.5px] text-zinc-200 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
                     >
-                      <option value="">Use active profile</option>
+                      <option value="">Active profile</option>
                       {profiles.map((p) => (
                         <option key={p.id} value={p.id}>
-                          Profile: {p.name}
+                          {p.name}
                         </option>
                       ))}
                     </select>
+
+                    {displayModes.length > 0 && (
+                      <select
+                        value={
+                          game.customResWidth && game.customResHeight
+                            ? `${game.customResWidth}x${game.customResHeight}x${
+                                game.customResHz ?? ""
+                              }`
+                            : ""
+                        }
+                        onChange={(e) =>
+                          handleAssignResolution(game.id, e.target.value)
+                        }
+                        title="Auto-switch display resolution on launch (auto-restores native on exit)"
+                        className="w-[126px] px-2 py-1.5 rounded-lg bg-[#09090B]/90 backdrop-blur-md border border-white/[0.1] text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-cyan-500/50 cursor-pointer"
+                      >
+                        <option value="">Res: Native</option>
+                        {displayModes.map((m) => (
+                          <option
+                            key={`${m.width}x${m.height}`}
+                            value={`${m.width}x${m.height}x${m.maxHz}`}
+                          >
+                            {m.width}×{m.height} {m.aspect} ({m.maxHz}Hz)
+                          </option>
+                        ))}
+                      </select>
+                    )}
 
                     <button
                       type="button"

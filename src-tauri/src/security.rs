@@ -532,3 +532,177 @@ pub fn get_security_readiness() -> SecurityReadinessReport {
         hardware_ids: Vec::new(),
     }
 }
+
+// ---------------------------------------------------------------------------
+// GPU Driver & Windows Crash Event Log Viewer (Read-Only, Last 14 Days)
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CrashEventEntry {
+    pub timestamp: String,
+    pub category: String, // "gpu_tdr" | "app_crash" | "bsod_power"
+    pub source: String,
+    pub event_id: u32,
+    pub level: String, // "critical" | "error" | "warning"
+    pub summary: String,
+    pub detail: String,
+}
+
+#[cfg(windows)]
+pub fn list_recent_crash_events() -> Vec<CrashEventEntry> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    #[derive(Deserialize)]
+    struct RawCrashEvent {
+        #[serde(rename = "Time")]
+        time: Option<String>,
+        #[serde(rename = "Category")]
+        category: Option<String>,
+        #[serde(rename = "Source")]
+        source: Option<String>,
+        #[serde(rename = "Id")]
+        id: Option<u32>,
+        #[serde(rename = "Level")]
+        level: Option<String>,
+        #[serde(rename = "Message")]
+        message: Option<String>,
+    }
+
+    let script = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+$since = (Get-Date).AddDays(-14)
+$items = @()
+
+$sysEvents = Get-WinEvent -FilterHashtable @{
+    LogName = 'System'
+    Id = @(4101, 41, 1001)
+    StartTime = $since
+} -MaxEvents 25
+
+foreach ($e in $sysEvents) {
+    $prov = [string]$e.ProviderName
+    $cat = if ($e.Id -eq 4101 -or $prov -match 'Display|nvlddmkm|amdkmdag|amdwddmg|igfx') {
+        'gpu_tdr'
+    } elseif ($e.Id -eq 41 -or ($e.Id -eq 1001 -and $prov -match 'BugCheck|WER')) {
+        'bsod_power'
+    } else {
+        continue
+    }
+    $lvl = if ($e.Id -eq 41 -or $e.Id -eq 1001) { 'critical' } else { 'warning' }
+    $items += [PSCustomObject]@{
+        Time     = $e.TimeCreated.ToString('yyyy-MM-dd HH:mm')
+        Category = $cat
+        Source   = $prov
+        Id       = [int]$e.Id
+        Level    = $lvl
+        Message  = ([string]$e.Message)
+    }
+}
+
+$appEvents = Get-WinEvent -FilterHashtable @{
+    LogName = 'Application'
+    Id = @(1000, 1002)
+    StartTime = $since
+} -MaxEvents 20
+
+foreach ($e in $appEvents) {
+    $items += [PSCustomObject]@{
+        Time     = $e.TimeCreated.ToString('yyyy-MM-dd HH:mm')
+        Category = 'app_crash'
+        Source   = [string]$e.ProviderName
+        Id       = [int]$e.Id
+        Level    = 'error'
+        Message  = ([string]$e.Message)
+    }
+}
+
+$sorted = @($items | Sort-Object -Property Time -Descending | Select-Object -First 25)
+if ($sorted.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($sorted) -Depth 3 -Compress }
+"#;
+
+    let out = Command::new("powershell.exe")
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output();
+
+    let Ok(out) = out else {
+        return Vec::new();
+    };
+    if !out.status.success() {
+        return Vec::new();
+    }
+
+    let raw_list: Vec<RawCrashEvent> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+    raw_list
+        .into_iter()
+        .map(|raw| {
+            let category = raw.category.unwrap_or_else(|| "app_crash".into());
+            let source = raw.source.unwrap_or_else(|| "Windows".into());
+            let event_id = raw.id.unwrap_or(0);
+            let level = raw.level.unwrap_or_else(|| "error".into());
+            let msg = raw
+                .message
+                .unwrap_or_default()
+                .replace('\r', " ")
+                .replace('\n', " ");
+            let compact: String = msg.split_whitespace().collect::<Vec<_>>().join(" ");
+            let detail = if compact.len() > 260 {
+                format!("{}...", &compact[..260])
+            } else {
+                compact.clone()
+            };
+
+            let summary = match category.as_str() {
+                "gpu_tdr" => format!("GPU Driver Timeout / Recovery (Event {event_id})"),
+                "bsod_power" => {
+                    if event_id == 41 {
+                        "Unexpected Reboot / Power Loss (Kernel-Power 41)".into()
+                    } else {
+                        "Windows BugCheck / Blue Screen (Event 1001)".into()
+                    }
+                }
+                _ => {
+                    // Try to extract the faulting executable name from Event 1000/1002 message
+                    let exe_guess = compact
+                        .split_whitespace()
+                        .find(|tok| {
+                            let clean = tok.trim_matches(|c: char| !c.is_alphanumeric() && c != '.' && c != '_' && c != '-');
+                            clean.to_ascii_lowercase().ends_with(".exe")
+                        })
+                        .map(|tok| tok.trim_matches(|c: char| !c.is_alphanumeric() && c != '.' && c != '_' && c != '-'));
+                    match exe_guess {
+                        Some(exe) if event_id == 1002 => format!("{exe} stopped responding (Hang)"),
+                        Some(exe) => format!("{exe} crashed (Application Error)"),
+                        None if event_id == 1002 => "Application Hang (Event 1002)".into(),
+                        None => "Application Crash (Event 1000)".into(),
+                    }
+                }
+            };
+
+            CrashEventEntry {
+                timestamp: raw.time.unwrap_or_else(|| "Unknown".into()),
+                category,
+                source,
+                event_id,
+                level,
+                summary,
+                detail,
+            }
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+pub fn list_recent_crash_events() -> Vec<CrashEventEntry> {
+    Vec::new()
+}

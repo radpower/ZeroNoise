@@ -24,6 +24,7 @@ import type {
   FocusModeStatus,
   FocusToggleResult,
   GameEntry,
+  GameSessionRecord,
   GamingBoostStatus,
   GamingHealthSummary,
   LaunchGameResult,
@@ -224,11 +225,13 @@ export default function App() {
 
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
   const [searchOpen, setSearchOpen] = useState(false);
+  const [recentSessionSummary, setRecentSessionSummary] =
+    useState<GameSessionRecord | null>(null);
   const [cachedGames, setCachedGames] = useState<GameEntry[]>(
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "0.10.0",
+    version: "0.11.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -748,6 +751,14 @@ export default function App() {
         }
       );
 
+      const unlistenSession = await listen<GameSessionRecord>(
+        "game-session-ended",
+        (event) => {
+          if (!mounted) return;
+          setRecentSessionSummary(event.payload);
+        }
+      );
+
       unlisteners.push(
         unlistenStatus,
         unlistenTick,
@@ -755,7 +766,8 @@ export default function App() {
         unlistenFocus,
         unlistenBoost,
         unlistenProfiles,
-        unlistenTriggers
+        unlistenTriggers,
+        unlistenSession
       );
     };
 
@@ -873,6 +885,43 @@ export default function App() {
       />
 
       {/* In-App GitHub Auto-Updater Banner */}
+      {recentSessionSummary && (
+        <div className="relative z-20 px-4 py-2 bg-emerald-500/[0.08] border-b border-emerald-500/20 flex flex-wrap items-center justify-between gap-3 text-[12px]">
+          <div className="flex flex-wrap items-center gap-2.5 text-zinc-200">
+            <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-semibold text-[11px]">
+              Session Summary
+            </span>
+            <strong className="text-zinc-100">
+              {recentSessionSummary.gameName}
+            </strong>
+            <span className="font-mono text-zinc-300">
+              {Math.max(1, Math.round(recentSessionSummary.durationSecs / 60))}m
+            </span>
+            {recentSessionSummary.peakGpuTemp !== null && (
+              <span className="font-mono text-amber-300">
+                Peak GPU {recentSessionSummary.peakGpuTemp}°C
+              </span>
+            )}
+            {recentSessionSummary.peakRamPercent !== null && (
+              <span className="font-mono text-cyan-300">
+                Peak RAM {recentSessionSummary.peakRamPercent.toFixed(0)}%
+              </span>
+            )}
+            {recentSessionSummary.restoredResolution && (
+              <span className="font-mono text-zinc-400">
+                Display restored to {recentSessionSummary.restoredResolution}
+              </span>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={() => setRecentSessionSummary(null)}
+            className="text-zinc-400 hover:text-zinc-100 text-[11px] px-2 py-0.5 rounded hover:bg-white/[0.06] cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
       <UpdateBanner
         update={availableUpdate}
         downloading={downloadingUpdate}

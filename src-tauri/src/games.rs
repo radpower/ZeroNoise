@@ -35,6 +35,26 @@ pub struct GameEntry {
     pub last_session_secs: u64,
     #[serde(default)]
     pub peak_gpu_temp: Option<u32>,
+    #[serde(default)]
+    pub custom_res_width: Option<u32>,
+    #[serde(default)]
+    pub custom_res_height: Option<u32>,
+    #[serde(default)]
+    pub custom_res_hz: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GameSessionRecord {
+    pub id: String,
+    pub game_id: String,
+    pub game_name: String,
+    pub launcher: String,
+    pub ended_at: String,
+    pub duration_secs: u64,
+    pub peak_gpu_temp: Option<u32>,
+    pub peak_ram_percent: Option<f32>,
+    pub restored_resolution: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -56,15 +76,23 @@ pub struct ScanGamesResult {
 pub struct GameLibraryManager {
     games: Vec<GameEntry>,
     config_path: Option<PathBuf>,
+    sessions: Vec<GameSessionRecord>,
+    sessions_path: Option<PathBuf>,
 }
 
 impl GameLibraryManager {
     pub fn new(config_dir: Option<PathBuf>) -> Self {
-        let config_path = config_dir.map(|d| d.join("games_library.json"));
+        let config_path = config_dir.as_ref().map(|d| d.join("games_library.json"));
+        let sessions_path = config_dir.map(|d| d.join("sessions_history.json"));
         let loaded = config_path
             .as_ref()
             .and_then(|p| fs::read_to_string(p).ok())
             .and_then(|raw| serde_json::from_str::<Vec<GameEntry>>(&raw).ok())
+            .unwrap_or_default();
+        let sessions = sessions_path
+            .as_ref()
+            .and_then(|p| fs::read_to_string(p).ok())
+            .and_then(|raw| serde_json::from_str::<Vec<GameSessionRecord>>(&raw).ok())
             .unwrap_or_default();
 
         // Deduplicate by ID (fixes Steam forward/backslash duplicate bug) + enrich from Famous Games catalog
@@ -104,11 +132,27 @@ impl GameLibraryManager {
             games.push(g);
         }
 
-        let mgr = Self { games, config_path };
+        let mgr = Self {
+            games,
+            config_path,
+            sessions,
+            sessions_path,
+        };
         if changed {
             mgr.persist();
         }
         mgr
+    }
+
+    fn persist_sessions(&self) {
+        if let Some(path) = &self.sessions_path {
+            if let Some(parent) = path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Ok(json) = serde_json::to_string_pretty(&self.sessions) {
+                let _ = fs::write(path, json);
+            }
+        }
     }
 
     fn persist(&self) {
@@ -225,6 +269,9 @@ impl GameLibraryManager {
             total_playtime_secs: 0,
             last_session_secs: 0,
             peak_gpu_temp: None,
+            custom_res_width: None,
+            custom_res_height: None,
+            custom_res_hz: None,
         });
 
         self.persist();
@@ -279,32 +326,105 @@ impl GameLibraryManager {
         Some(cloned)
     }
 
+    pub fn set_display_override(
+        &mut self,
+        id: &str,
+        width: Option<u32>,
+        height: Option<u32>,
+        hz: Option<u32>,
+    ) -> Result<Vec<GameEntry>, String> {
+        let game = self
+            .games
+            .iter_mut()
+            .find(|g| g.id == id)
+            .ok_or_else(|| format!("Game '{id}' not found."))?;
+        game.custom_res_width = width;
+        game.custom_res_height = height;
+        game.custom_res_hz = hz;
+        self.persist();
+        Ok(self.list())
+    }
+
+    pub fn find_display_override_by_exe(&self, exe_name: &str) -> Option<(u32, u32, Option<u32>)> {
+        let norm = normalize_process_name(exe_name);
+        if norm.is_empty() {
+            return None;
+        }
+        self.games.iter().find_map(|g| {
+            if normalize_process_name(&g.process_name) == norm {
+                match (g.custom_res_width, g.custom_res_height) {
+                    (Some(w), Some(h)) if w >= 1024 && h >= 720 => Some((w, h, g.custom_res_hz)),
+                    _ => None,
+                }
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn list_sessions(&self) -> Vec<GameSessionRecord> {
+        self.sessions.clone()
+    }
+
+    pub fn clear_sessions(&mut self) -> Vec<GameSessionRecord> {
+        self.sessions.clear();
+        self.persist_sessions();
+        Vec::new()
+    }
+
     pub fn record_session_end(
         &mut self,
         exe_name: &str,
         duration_secs: u64,
         peak_gpu_temp: Option<u32>,
-    ) {
-        if duration_secs < 15 {
-            return;
+        peak_ram_percent: Option<f32>,
+        restored_resolution: Option<String>,
+    ) -> Option<GameSessionRecord> {
+        if duration_secs < 10 {
+            return None;
         }
         let norm = normalize_process_name(exe_name);
         if norm.is_empty() {
-            return;
+            return None;
         }
-        if let Some(game) = self
+        let ended_at = now_epoch_string();
+        let (game_id, game_name, launcher) = if let Some(game) = self
             .games
             .iter_mut()
             .find(|g| normalize_process_name(&g.process_name) == norm)
         {
             game.total_playtime_secs = game.total_playtime_secs.saturating_add(duration_secs);
             game.last_session_secs = duration_secs;
-            game.last_played_at = Some(now_epoch_string());
+            game.last_played_at = Some(ended_at.clone());
             if let Some(t) = peak_gpu_temp {
                 game.peak_gpu_temp = Some(game.peak_gpu_temp.map(|prev| prev.max(t)).unwrap_or(t));
             }
+            let info = (game.id.clone(), game.name.clone(), game.source.clone());
             self.persist();
-        }
+            info
+        } else {
+            (
+                format!("exe-{norm}"),
+                exe_name.trim_end_matches(".exe").to_string(),
+                "custom".to_string(),
+            )
+        };
+
+        let record = GameSessionRecord {
+            id: format!("sess-{ended_at}"),
+            game_id,
+            game_name,
+            launcher,
+            ended_at,
+            duration_secs,
+            peak_gpu_temp,
+            peak_ram_percent,
+            restored_resolution,
+        };
+        self.sessions.insert(0, record.clone());
+        self.sessions.truncate(20);
+        self.persist_sessions();
+        Some(record)
     }
 
     pub fn scan_and_merge(&mut self) -> ScanGamesResult {
@@ -568,6 +688,9 @@ mod win_games {
                     total_playtime_secs: 0,
                     last_session_secs: 0,
                     peak_gpu_temp: None,
+            custom_res_width: None,
+            custom_res_height: None,
+            custom_res_hz: None,
                 });
             }
         }
@@ -652,6 +775,9 @@ mod win_games {
                 total_playtime_secs: 0,
                 last_session_secs: 0,
                 peak_gpu_temp: None,
+            custom_res_width: None,
+            custom_res_height: None,
+            custom_res_hz: None,
             });
         }
 
@@ -700,6 +826,9 @@ mod win_games {
                 total_playtime_secs: 0,
                 last_session_secs: 0,
                 peak_gpu_temp: None,
+            custom_res_width: None,
+            custom_res_height: None,
+            custom_res_hz: None,
             });
         }
 
@@ -727,6 +856,9 @@ mod win_games {
                 total_playtime_secs: 0,
                 last_session_secs: 0,
                 peak_gpu_temp: None,
+            custom_res_width: None,
+            custom_res_height: None,
+            custom_res_hz: None,
             });
         }
 
@@ -759,6 +891,9 @@ mod win_games {
             total_playtime_secs: 0,
             last_session_secs: 0,
             peak_gpu_temp: None,
+            custom_res_width: None,
+            custom_res_height: None,
+            custom_res_hz: None,
         }
     }
 

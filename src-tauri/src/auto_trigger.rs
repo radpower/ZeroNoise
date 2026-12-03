@@ -383,6 +383,8 @@ pub fn start_auto_trigger_watcher(
         .spawn(move || {
             let mut session_started_at: Option<Instant> = None;
             let mut session_peak_gpu_temp: Option<u32> = None;
+            let mut session_peak_ram_pct: Option<f32> = None;
+            let mut mem_sys = sysinfo::System::new();
 
             loop {
             let (enabled_exes, all_exes, current_active_trigger) = {
@@ -436,6 +438,25 @@ pub fn start_auto_trigger_watcher(
                         if let Some(focus_status) = activated_status {
                             session_started_at = Some(Instant::now());
                             session_peak_gpu_temp = sample_gpu().and_then(|g| g.temp_celsius);
+                            mem_sys.refresh_memory();
+                            let tot = mem_sys.total_memory();
+                            session_peak_ram_pct = if tot > 0 {
+                                Some(((mem_sys.used_memory() as f64 / tot as f64) * 1000.0).round() as f32 / 10.0)
+                            } else {
+                                None
+                            };
+                            // Apply per-game display resolution override if configured in Game Library
+                            if let Some(games_state) =
+                                app.try_state::<Arc<Mutex<GameLibraryManager>>>()
+                            {
+                                let override_opt = {
+                                    let lib = games_state.lock().unwrap_or_else(|e| e.into_inner());
+                                    lib.find_display_override_by_exe(&matched)
+                                };
+                                if let Some((w, h, hz)) = override_opt {
+                                    let _ = crate::display::apply_game_display_override(w, h, hz);
+                                }
+                            }
                             let boost_status = {
                                 let mut bm = boost.lock().unwrap_or_else(|e| e.into_inner());
                                 bm.apply_boost(&all_exes);
@@ -464,6 +485,13 @@ pub fn start_auto_trigger_watcher(
                             session_peak_gpu_temp =
                                 Some(session_peak_gpu_temp.map(|p| p.max(temp)).unwrap_or(temp));
                         }
+                        mem_sys.refresh_memory();
+                        let tot = mem_sys.total_memory();
+                        if tot > 0 {
+                            let pct = ((mem_sys.used_memory() as f64 / tot as f64) * 1000.0).round() as f32 / 10.0;
+                            session_peak_ram_pct =
+                                Some(session_peak_ram_pct.map(|p| p.max(pct)).unwrap_or(pct));
+                        }
                     }
 
                     let should_restore = {
@@ -487,20 +515,32 @@ pub fn start_auto_trigger_watcher(
                         }
                     };
 
-                    // If the triggered/launched game has exited, automatically restore suspended processes & boosts
+                    // If the triggered/launched game has exited, automatically restore display, suspended processes & boosts
                     if should_restore {
+                        let restored_res = crate::display::restore_game_display_override();
                         if let Some(started) = session_started_at.take() {
                             let elapsed_secs = started.elapsed().as_secs();
                             let peak_temp = session_peak_gpu_temp.take();
+                            let peak_ram = session_peak_ram_pct.take();
                             if let Some(games_state) =
                                 app.try_state::<Arc<Mutex<GameLibraryManager>>>()
                             {
                                 let mut lib = games_state.lock().unwrap_or_else(|e| e.into_inner());
-                                lib.record_session_end(&active_exe, elapsed_secs, peak_temp);
+                                let session_rec = lib.record_session_end(
+                                    &active_exe,
+                                    elapsed_secs,
+                                    peak_temp,
+                                    peak_ram,
+                                    restored_res,
+                                );
                                 let _ = app.emit("games-updated", lib.list());
+                                if let Some(rec) = session_rec {
+                                    let _ = app.emit("game-session-ended", rec);
+                                }
                             }
                         } else {
                             session_peak_gpu_temp = None;
+                            session_peak_ram_pct = None;
                         }
 
                         let deactivated_status = {
