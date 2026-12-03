@@ -1544,6 +1544,7 @@ export function BenchmarkView({
         memory={memRes}
         gpuScore={gpuRes?.score ?? null}
         gpuName={gpuRes?.renderer ?? metrics?.gpu?.name ?? ""}
+        gpuVramGb={metrics?.gpu?.vramTotalGb ?? null}
       />
     </section>
   );
