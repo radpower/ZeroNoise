@@ -184,7 +184,7 @@ export function TitleBar({
                 </div>
                 <div className="min-w-0">
                   <div className="text-[13px] font-semibold text-zinc-100 truncate">
-                    {identity.username}
+                    {privacyMode ? "Streamer" : identity.username}
                   </div>
                   <div className="text-[11px] text-emerald-400/90 truncate">
                     {activeProfile?.name ?? "Default Profile"}

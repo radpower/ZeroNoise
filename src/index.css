@@ -79,28 +79,109 @@
   }
 }
 
-/* OLED Glass Surface */
-.glass-panel {
-  background: linear-gradient(
-    180deg,
-    rgba(20, 20, 25, 0.72) 0%,
-    rgba(12, 12, 15, 0.88) 100%
-  );
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.065);
-}
+@layer components {
+  /* OLED Glass Surface */
+  .glass-panel {
+    position: relative;
+    background: linear-gradient(
+      180deg,
+      rgba(20, 20, 25, 0.72) 0%,
+      rgba(12, 12, 15, 0.88) 100%
+    );
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255, 255, 255, 0.065);
+  }
 
-.glass-panel-hover {
-  transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
-    transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
-}
+  /* OLED Cursor Spotlight Glow on Glass Panels (GPU-composited via CSS vars --mx/--my) */
+  .glass-panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 260ms ease;
+    background: radial-gradient(
+      360px circle at var(--mx, 50%) var(--my, 50%),
+      color-mix(in srgb, var(--color-emerald-400) 10%, transparent),
+      transparent 68%
+    );
+  }
 
-.glass-panel-hover:hover {
-  border-color: rgba(255, 255, 255, 0.13);
-  transform: translateY(-1px);
-  box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.75);
+  .glass-panel:hover::before {
+    opacity: 1;
+  }
+
+  .glass-panel-hover {
+    transition: border-color 180ms cubic-bezier(0.16, 1, 0.3, 1),
+      transform 200ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
+  .glass-panel-hover:hover {
+    border-color: rgba(255, 255, 255, 0.13);
+    transform: translateY(-1px);
+    box-shadow: 0 10px 28px -12px rgba(0, 0, 0, 0.75);
+  }
+
+  /* Tactile Spring Micro-Interaction on Primary CTA Buttons + Shimmer Sweep */
+  .btn-motion {
+    position: relative;
+    overflow: hidden;
+    transition: transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      box-shadow 220ms ease,
+      background-color 160ms ease;
+  }
+
+  .btn-motion:active:not(:disabled) {
+    transform: scale(0.96);
+  }
+
+  .btn-motion::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 45%;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(255, 255, 255, 0.24),
+      transparent
+    );
+    transform: translateX(-140%);
+    pointer-events: none;
+  }
+
+  .btn-motion:hover:not(:disabled)::after {
+    animation: shimmerSweep 720ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  /* Live Active Shimmer Progress Bar for Benchmarks / Scans / Speedtest */
+  .shimmer-bar {
+    position: relative;
+    overflow: hidden;
+  }
+
+  .shimmer-bar::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    width: 40%;
+    background: linear-gradient(
+      90deg,
+      transparent,
+      rgba(255, 255, 255, 0.38),
+      transparent
+    );
+    animation: shimmerSweep 1.35s linear infinite;
+  }
+
+  /* Elastic spring thumb transitions on toggles */
+  .toggle-spring {
+    transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
+      background-color 180ms ease;
+  }
 }
 
 .tabular-nums {
@@ -202,82 +283,6 @@
 .stagger-grid > *:nth-child(5) { animation-delay: 160ms; }
 .stagger-grid > *:nth-child(6) { animation-delay: 200ms; }
 .stagger-grid > *:nth-child(n+7) { animation-delay: 220ms; }
-
-/* OLED Cursor Spotlight Glow on Glass Panels (GPU-composited via CSS vars --mx/--my) */
-.glass-panel {
-  position: relative;
-}
-.glass-panel::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 260ms ease;
-  background: radial-gradient(
-    360px circle at var(--mx, 50%) var(--my, 50%),
-    color-mix(in srgb, var(--color-emerald-400) 11%, transparent),
-    transparent 68%
-  );
-}
-.glass-panel:hover::before {
-  opacity: 1;
-}
-
-/* Tactile Spring Micro-Interaction on Primary CTA Buttons + Shimmer Sweep */
-.btn-motion {
-  position: relative;
-  overflow: hidden;
-  transition: transform 150ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    box-shadow 220ms ease,
-    background-color 160ms ease;
-}
-.btn-motion:active:not(:disabled) {
-  transform: scale(0.96);
-}
-.btn-motion::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 45%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.24),
-    transparent
-  );
-  transform: translateX(-140%);
-  pointer-events: none;
-}
-.btn-motion:hover:not(:disabled)::after {
-  animation: shimmerSweep 720ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-/* Live Active Shimmer Progress Bar for Benchmarks / Scans / Speedtest */
-.shimmer-bar {
-  position: relative;
-  overflow: hidden;
-}
-.shimmer-bar::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  width: 40%;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    rgba(255, 255, 255, 0.38),
-    transparent
-  );
-  animation: shimmerSweep 1.35s linear infinite;
-}
-
-/* Elastic spring thumb transitions on toggles */
-.toggle-spring {
-  transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1),
-    background-color 180ms ease;
-}
 
 /* Reduced Motion Accessibility / Competitive Purist Override */
 :root[data-reduced-motion="true"] *,

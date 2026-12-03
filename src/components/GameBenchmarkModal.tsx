@@ -189,11 +189,11 @@ export function GameBenchmarkModal({
       .then((list) => {
         if (list && list.length > 0) {
           setCatalog(list);
-          if (!selected) setSelected(list[0]);
+          setSelected((prev) => prev ?? list[0]);
         }
       })
       .catch(() => {});
-  }, [open, selected]);
+  }, [open]);
 
   useEffect(() => {
     if (open && !selected && catalog.length > 0) {
@@ -259,9 +259,9 @@ export function GameBenchmarkModal({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4 animate-pop-in"
+      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-4xl max-h-[86vh] rounded-3xl bg-[#0B0B10] border border-white/[0.11] shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden">
+      <div className="w-full max-w-4xl max-h-[86vh] rounded-3xl bg-[#0B0B10] border border-white/[0.11] shadow-[0_24px_80px_rgba(0,0,0,0.85)] flex flex-col overflow-hidden animate-pop-in">
         {/* Modal Header */}
         <div className="px-6 py-4 border-b border-white/[0.07] flex items-center justify-between gap-4 shrink-0">
           <div className="flex items-center gap-3">

@@ -51,57 +51,70 @@ interface GpuBenchResult {
 const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-// Realistic calibrated GPU raster multiplier (1.0 = GTX 1650 Super / RX 580)
+// Realistic calibrated GPU raster multiplier (0.92 = GTX 1650 Super / RX 580, 2.65 = RTX 4090/5090)
 function gpuHardwareWeight(gpuName: string): number {
   const g = gpuName.toLowerCase();
-  if (g.includes("5090") || g.includes("4090")) return 2.45;
-  if (g.includes("5080") || g.includes("4080") || g.includes("7900 xtx")) return 2.1;
-  if (g.includes("5070 ti") || g.includes("4070 ti") || g.includes("7900 xt")) return 1.85;
-  if (g.includes("5070") || g.includes("4070 super") || g.includes("3080") || g.includes("7800 xt")) return 1.65;
-  if (g.includes("4070") || g.includes("3070") || g.includes("6800") || g.includes("7700 xt")) return 1.48;
-  if (g.includes("4060 ti") || g.includes("3060 ti") || g.includes("6700 xt") || g.includes("2080")) return 1.32;
-  if (g.includes("4060") || g.includes("3060") || g.includes("6600 xt") || g.includes("7600") || g.includes("2070")) return 1.18;
-  if (g.includes("2060") || g.includes("1660") || g.includes("6600")) return 1.05;
+  if (g.includes("5090") || g.includes("4090")) return 2.65;
+  if (g.includes("5080") || g.includes("4080") || g.includes("7900 xtx")) return 2.25;
+  if (g.includes("5070 ti") || g.includes("4070 ti") || g.includes("7900 xt")) return 1.98;
+  if (g.includes("5070") || g.includes("4070 super") || g.includes("3080") || g.includes("7800 xt")) return 1.78;
+  if (g.includes("4070") || g.includes("3070") || g.includes("6800") || g.includes("7700 xt")) return 1.62;
+  if (g.includes("4060 ti") || g.includes("3060 ti") || g.includes("6700 xt") || g.includes("2080")) return 1.44;
+  if (g.includes("4060") || g.includes("3060") || g.includes("6600 xt") || g.includes("7600") || g.includes("2070")) return 1.28;
+  if (g.includes("2060") || g.includes("1660") || g.includes("6600")) return 1.08;
   if (g.includes("1650 super") || g.includes("1060") || g.includes("580")) return 0.92;
-  if (g.includes("1650") || g.includes("1050 ti") || g.includes("570")) return 0.78;
-  if (g.includes("intel") || g.includes("uhd")) return 0.55;
+  if (g.includes("1650") || g.includes("1050 ti") || g.includes("570")) return 0.76;
+  if (g.includes("intel") || g.includes("uhd")) return 0.5;
   return 1.0;
 }
 
-// Realistic tier thresholds (Mid-range ~4,500–5,800 = A / B+, High-End RTX 4070 ~7,200 = S, Flagship ~9,500+ = S+)
+function computeCalibratedGpuScore(
+  avgFps: number,
+  low1Fps: number,
+  gpuName: string
+): number {
+  const hwWeight = gpuHardwareWeight(gpuName);
+  const pacingFactor = Math.max(
+    0.55,
+    Math.min(1.25, (avgFps * 0.65 + low1Fps * 0.35) / 140)
+  );
+  return Math.max(450, Math.round(1450 * hwWeight * pacingFactor));
+}
+
+// Realistic tier thresholds (Ryzen 5 3600 + GTX 1650S ~5,050 = A, RTX 4070 + 7800X3D ~7,800 = S, Flagship 4090/5090 ~9,500+ = S+)
 function computeTier(score: number): {
   tier: string;
   label: string;
   badgeCls: string;
 } {
-  if (score >= 9500)
+  if (score >= 9400)
     return {
       tier: "S+",
       label: "LEGENDARY RIG",
       badgeCls: "bg-amber-500/20 text-amber-300 border-amber-400/40",
     };
-  if (score >= 7400)
+  if (score >= 7600)
     return {
       tier: "S",
       label: "ESPORTS BEAST",
       badgeCls: "bg-emerald-500/20 text-emerald-300 border-emerald-400/40",
     };
-  if (score >= 6000)
+  if (score >= 6200)
     return {
       tier: "A+",
       label: "ENTHUSIAST",
       badgeCls: "bg-cyan-500/20 text-cyan-300 border-cyan-400/40",
     };
-  if (score >= 4700)
+  if (score >= 4800)
     return {
       tier: "A",
-      label: "HIGH-END GAMING",
+      label: "SOLID GAMING",
       badgeCls: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
     };
-  if (score >= 3400)
+  if (score >= 3500)
     return {
       tier: "B+",
-      label: "SOLID GAMING",
+      label: "CAPABLE RIG",
       badgeCls: "bg-violet-500/15 text-violet-300 border-violet-500/30",
     };
   return {
@@ -140,8 +153,11 @@ export function BenchmarkView({
   const [liveGpuFps, setLiveGpuFps] = useState<number>(0);
   const [copiedCard, setCopiedCard] = useState(false);
 
+  const heroRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const gpuStressActiveRef = useRef(false);
+  const gpuNameRef = useRef<string>(metrics?.gpu?.name ?? "Hardware GPU");
+  gpuNameRef.current = metrics?.gpu?.name ?? "Hardware GPU";
 
   // Load drives & persistent benchmark history (auto-hydrating subsystem cards from latest saved run!)
   useEffect(() => {
@@ -164,6 +180,16 @@ export function BenchmarkView({
         setHistory(hist);
         if (hist.length > 0) {
           const last = hist[0];
+          const detectedGpu = gpuNameRef.current;
+          // Re-normalize legacy v1.1.0 uncalibrated GPU scores (>4500) cleanly
+          const normalizedGpuScore =
+            last.gpuScore > 4500
+              ? computeCalibratedGpuScore(
+                  last.gpuAvgFps,
+                  last.gpuLow1Fps,
+                  detectedGpu
+                )
+              : last.gpuScore;
           setCpuRes({
             singleCoreScore: last.cpuSingleScore,
             multiCoreScore: last.cpuMultiScore,
@@ -192,14 +218,14 @@ export function BenchmarkView({
             ),
           });
           setGpuRes({
-            score: last.gpuScore,
+            score: normalizedGpuScore,
             avgFps: last.gpuAvgFps,
             low1Fps: last.gpuLow1Fps,
             frameTimeMs:
               last.gpuAvgFps > 0
                 ? Math.round((1000 / last.gpuAvgFps) * 10) / 10
                 : 0,
-            renderer: metrics?.gpu?.name ?? "Hardware GPU",
+            renderer: detectedGpu,
           });
           if (last.gpuPeakTempC !== null) setPeakGpuTemp(last.gpuPeakTempC);
         }
@@ -226,23 +252,42 @@ export function BenchmarkView({
       mounted = false;
       if (unlisten) unlisten();
     };
+  }, []);
+
+  // Keep GPU renderer label & legacy score calibrated once real GPU telemetry loads
+  useEffect(() => {
+    const gpuName = metrics?.gpu?.name;
+    if (!gpuName) return;
+    setGpuRes((prev) => {
+      if (!prev) return prev;
+      const nextScore =
+        prev.renderer === "Hardware GPU" || prev.score > 4500
+          ? computeCalibratedGpuScore(prev.avgFps, prev.low1Fps, gpuName)
+          : prev.score;
+      if (prev.renderer === gpuName && prev.score === nextScore) return prev;
+      return { ...prev, renderer: gpuName, score: nextScore };
+    });
   }, [metrics?.gpu?.name]);
 
   // Ambient + High-Intensity Live 3D Particle/Torus GPU Stage Renderer
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    const heroEl = heroRef.current;
+    if (!canvas || !heroEl) return;
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
     let rafId = 0;
     let angle = 0;
     const resize = () => {
-      const rect = canvas.getBoundingClientRect();
-      canvas.width = Math.max(480, Math.floor(rect.width * window.devicePixelRatio));
-      canvas.height = Math.max(220, Math.floor(rect.height * window.devicePixelRatio));
+      const rect = heroEl.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.max(480, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(240, Math.floor(rect.height * dpr));
     };
     resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(heroEl);
     window.addEventListener("resize", resize);
 
     const stars = Array.from({ length: 240 }, () => ({
@@ -323,6 +368,7 @@ export function BenchmarkView({
     rafId = requestAnimationFrame(drawAmbient);
     return () => {
       cancelAnimationFrame(rafId);
+      ro.disconnect();
       window.removeEventListener("resize", resize);
     };
   }, []);
@@ -446,12 +492,10 @@ export function BenchmarkView({
           const low1Fps = Math.round((1000 / low1Dt) * 10) / 10;
 
           // Calibrated realistic GPU score combining measured pacing + detected GPU hardware class
-          const hwWeight = gpuHardwareWeight(gpuLabel);
-          const pacingFactor = Math.min(1.4, (avgFps * 0.65 + low1Fps * 0.35) / 120);
-          const gpuScore = Math.round(1550 * hwWeight * Math.max(0.55, pacingFactor));
+          const gpuScore = computeCalibratedGpuScore(avgFps, low1Fps, gpuLabel);
 
           resolve({
-            score: Math.max(500, gpuScore),
+            score: gpuScore,
             avgFps,
             low1Fps,
             frameTimeMs: Math.round(avgDt * 10) / 10,
@@ -464,7 +508,7 @@ export function BenchmarkView({
     });
   }, [metrics?.gpu?.name]);
 
-  // Realistic calibrated Overall Rig Score (0..11,500)
+  // Realistic calibrated Overall Rig Score (0..10,800)
   const computeOverall = (
     c: CpuBenchMetrics | null,
     m: MemoryBenchMetrics | null,
@@ -472,23 +516,23 @@ export function BenchmarkView({
     g: GpuBenchResult | null
   ) => {
     const cpuPart = c
-      ? Math.min(3400, c.singleCoreScore * 0.72 + c.multiCoreScore * 0.14)
+      ? Math.min(3400, c.singleCoreScore * 0.55 + c.multiCoreScore * 0.085)
       : 0;
     const memPart = m
       ? Math.min(
-          1800,
-          ((m.readGbs + m.writeGbs + m.copyGbs) / 3) * 26 +
-            (85 / Math.max(25, m.latencyNs)) * 380
+          1600,
+          ((m.readGbs + m.writeGbs + m.copyGbs) / 3) * 18 +
+            (70 / Math.max(25, m.latencyNs)) * 340
         )
       : 0;
     const diskPart = d
       ? Math.min(
-          1600,
-          Math.log2(Math.max(16, d.seqReadMbs + d.seqWriteMbs)) * 95 +
-            Math.min(500, d.rand4kIops * 0.008)
+          1400,
+          Math.log2(Math.max(16, d.seqReadMbs + d.seqWriteMbs)) * 68 +
+            Math.min(400, Math.log10(Math.max(10, d.rand4kIops)) * 65)
         )
       : 0;
-    const gpuPart = g ? Math.min(4400, g.score * 1.05) : 0;
+    const gpuPart = g ? Math.min(4400, g.score) : 0;
     return Math.round(cpuPart + memPart + diskPart + gpuPart);
   };
 
@@ -760,15 +804,18 @@ export function BenchmarkView({
       className="animate-view-enter max-w-5xl mx-auto space-y-5 pb-10"
     >
       {/* Immersive Hero Stage: Live 3D GPU Canvas + Score Ring + Launch Controls */}
-      <div className="relative rounded-3xl overflow-hidden border border-white/[0.09] bg-[#06070B] shadow-2xl">
+      <div
+        ref={heroRef}
+        className="relative rounded-3xl overflow-hidden border border-white/[0.09] bg-[#06070B] shadow-2xl"
+      >
         <canvas
           ref={canvasRef}
-          className="w-full h-[270px] sm:h-[285px] block object-cover"
+          className="absolute inset-0 w-full h-full block pointer-events-none"
         />
         <div className="absolute inset-0 bg-gradient-to-t from-[#06070B] via-[#06070B]/45 to-transparent pointer-events-none" />
         <div className="absolute inset-0 bg-gradient-to-r from-[#06070B]/92 via-[#06070B]/40 to-transparent pointer-events-none" />
 
-        <div className="absolute inset-0 p-5 sm:p-6 flex flex-col justify-between">
+        <div className="relative z-10 p-5 sm:p-6 flex flex-col justify-between gap-6 min-h-[255px]">
           {/* Top Bar */}
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
@@ -1017,11 +1064,11 @@ export function BenchmarkView({
           </div>
 
           <div className="grid grid-cols-3 gap-2.5">
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06]">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Single-Core
               </div>
-              <div className="text-[20px] font-mono font-bold text-zinc-100 mt-1">
+              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
                 {cpuRes ? <AnimatedNumber value={cpuRes.singleCoreScore} /> : "—"}
               </div>
               <div className="mt-1">
@@ -1029,11 +1076,11 @@ export function BenchmarkView({
                   deltaBadge(cpuRes.singleCoreScore, prevRun?.cpuSingleScore)}
               </div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06]">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Multi-Core
               </div>
-              <div className="text-[20px] font-mono font-bold text-emerald-400 mt-1">
+              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-emerald-400 mt-1">
                 {cpuRes ? <AnimatedNumber value={cpuRes.multiCoreScore} /> : "—"}
               </div>
               <div className="mt-1">
@@ -1041,14 +1088,14 @@ export function BenchmarkView({
                   deltaBadge(cpuRes.multiCoreScore, prevRun?.cpuMultiScore)}
               </div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06]">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Scaling
               </div>
-              <div className="text-[20px] font-mono font-bold text-cyan-300 mt-1">
+              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-cyan-300 mt-1">
                 {cpuRes ? `${cpuRes.scalingRatio}×` : "—"}
               </div>
-              <div className="text-[10.5px] text-zinc-500 mt-1">
+              <div className="text-[10px] text-zinc-500 mt-1 truncate">
                 {cpuRes ? `${cpuRes.threadsUsed} threads` : "Ready"}
               </div>
             </div>
@@ -1064,10 +1111,10 @@ export function BenchmarkView({
               </div>
               <div className="min-w-0">
                 <h2 className="text-[14px] font-semibold text-zinc-100 truncate">
-                  Memory (DRAM) Bandwidth &amp; Latency
+                  Memory (DRAM) &amp; Latency
                 </h2>
                 <p className="text-[11px] text-zinc-400 truncate">
-                  64 MB Uncached Read / Write / Copy &amp; Pointer Chase (ns)
+                  64 MB Uncached Bandwidth &amp; Pointer Chase (ns)
                 </p>
               </div>
             </div>
@@ -1110,12 +1157,12 @@ export function BenchmarkView({
             ].map((m) => (
               <div
                 key={m.label}
-                className="rounded-xl p-2.5 bg-white/[0.02] border border-white/[0.06]"
+                className="rounded-xl p-2.5 bg-white/[0.02] border border-white/[0.06] min-w-0"
               >
-                <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+                <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                   {m.label}
                 </div>
-                <div className={`text-[17px] font-mono font-bold mt-1 ${m.cls}`}>
+                <div className={`text-[15.5px] font-mono font-bold tabular-nums whitespace-nowrap mt-1 ${m.cls}`}>
                   {m.val !== null ? (
                     <AnimatedNumber value={m.val} decimals={1} />
                   ) : (
@@ -1139,10 +1186,10 @@ export function BenchmarkView({
               </div>
               <div className="min-w-0">
                 <h2 className="text-[14px] font-semibold text-zinc-100 truncate">
-                  Storage Throughput &amp; 4K IOPS ({diskRes?.drive ?? selectedDrive})
+                  Storage &amp; 4K IOPS ({diskRes?.drive ?? selectedDrive})
                 </h2>
                 <p className="text-[11px] text-zinc-400 truncate">
-                  128 MB Flushed Seq Read/Write + Random 4K IOPS
+                  128 MB Flushed Seq Read/Write + Random 4K
                 </p>
               </div>
             </div>
@@ -1157,29 +1204,29 @@ export function BenchmarkView({
           </div>
 
           <div className="grid grid-cols-3 gap-2.5">
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06]">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Seq Read
               </div>
-              <div className="text-[19px] font-mono font-bold text-zinc-100 mt-1">
+              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
                 {diskRes ? <AnimatedNumber value={diskRes.seqReadMbs} /> : "—"}
               </div>
               <div className="text-[10px] font-mono text-zinc-500">MB/s</div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06]">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Seq Write
               </div>
-              <div className="text-[19px] font-mono font-bold text-violet-300 mt-1">
+              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-violet-300 mt-1">
                 {diskRes ? <AnimatedNumber value={diskRes.seqWriteMbs} /> : "—"}
               </div>
               <div className="text-[10px] font-mono text-zinc-500">MB/s</div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06]">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Random 4K
               </div>
-              <div className="text-[19px] font-mono font-bold text-emerald-400 mt-1">
+              <div className="text-[16px] font-mono font-bold tabular-nums whitespace-nowrap text-emerald-400 mt-1">
                 {diskRes ? (
                   <AnimatedNumber value={diskRes.rand4kIops} formatLocale />
                 ) : (
@@ -1200,7 +1247,7 @@ export function BenchmarkView({
               </div>
               <div className="min-w-0">
                 <h2 className="text-[14px] font-semibold text-zinc-100 truncate">
-                  GPU 3D Graphics &amp; Frame Pacing
+                  GPU 3D &amp; Frame Pacing
                 </h2>
                 <p className="text-[11px] text-zinc-400 truncate">
                   {gpuRes?.renderer ?? metrics?.gpu?.name ?? "Hardware Accelerated 3D"}
@@ -1218,11 +1265,11 @@ export function BenchmarkView({
           </div>
 
           <div className="grid grid-cols-3 gap-2.5">
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06]">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 GPU Score
               </div>
-              <div className="text-[19px] font-mono font-bold text-amber-300 mt-1">
+              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-amber-300 mt-1">
                 {gpuRes ? (
                   <AnimatedNumber value={gpuRes.score} formatLocale />
                 ) : (
@@ -1231,30 +1278,32 @@ export function BenchmarkView({
               </div>
               <div className="text-[10px] font-mono text-zinc-500">pts</div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06]">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
-                Avg / 1% Low
+            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
+                Avg FPS
               </div>
-              <div className="text-[17px] font-mono font-bold text-zinc-100 mt-1">
-                {gpuRes ? `${gpuRes.avgFps} / ${gpuRes.low1Fps}` : "—"}
+              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
+                {gpuRes ? <AnimatedNumber value={gpuRes.avgFps} decimals={1} /> : "—"}
               </div>
-              <div className="text-[10px] font-mono text-zinc-500">FPS</div>
+              <div className="text-[10px] font-mono text-zinc-400 whitespace-nowrap truncate">
+                {gpuRes ? `1% Low: ${gpuRes.low1Fps}` : "FPS"}
+              </div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06]">
-              <div className="text-[10px] uppercase tracking-wider text-zinc-500">
+            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+              <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Peak Temp
               </div>
-              <div className="text-[19px] font-mono font-bold text-emerald-400 mt-1 inline-flex items-center gap-1">
+              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-emerald-400 mt-1 inline-flex items-center gap-1">
                 {peakGpuTemp !== null ? (
                   <>
-                    <Thermometer className="w-3.5 h-3.5" />
+                    <Thermometer className="w-3.5 h-3.5 shrink-0" />
                     {peakGpuTemp}°C
                   </>
                 ) : (
                   "—"
                 )}
               </div>
-              <div className="text-[10px] font-mono text-zinc-500">
+              <div className="text-[10px] font-mono text-zinc-500 whitespace-nowrap">
                 {gpuRes ? `${gpuRes.frameTimeMs} ms` : "Thermal"}
               </div>
             </div>
