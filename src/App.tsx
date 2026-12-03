@@ -231,7 +231,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "1.0.0",
+    version: "1.0.1",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -636,35 +636,49 @@ export default function App() {
     const unlisteners: Array<() => void> = [];
 
     const bootstrap = async () => {
-      try {
-        const [env, status, snap, focus, boost, triggers, profs, healthData] =
-          await Promise.all([
-            invoke<AppEnvironmentInfo>("get_app_environment"),
-            invoke<PollingStatusPayload>("get_polling_status"),
-            invoke<SystemSnapshot>("get_system_snapshot"),
-            invoke<FocusModeStatus>("get_focus_status"),
-            invoke<GamingBoostStatus>("get_gaming_boost_status"),
-            invoke<AutoTriggerStatus>("get_auto_trigger_status"),
-            invoke<ProfilesStateSnapshot>("get_profiles_state"),
-            invoke<GamingHealthSummary>("get_gaming_health_summary"),
-          ]);
+      const loadCoreState = async (attempt = 0) => {
+        const results = await Promise.allSettled([
+          invoke<AppEnvironmentInfo>("get_app_environment"),
+          invoke<PollingStatusPayload>("get_polling_status"),
+          invoke<SystemSnapshot>("get_system_snapshot"),
+          invoke<FocusModeStatus>("get_focus_status"),
+          invoke<GamingBoostStatus>("get_gaming_boost_status"),
+          invoke<AutoTriggerStatus>("get_auto_trigger_status"),
+          invoke<ProfilesStateSnapshot>("get_profiles_state"),
+          invoke<GamingHealthSummary>("get_gaming_health_summary"),
+        ]);
         if (!mounted) return;
-        setEnvInfo(env);
-        setPolling(status);
-        setMetrics(snap);
-        setFocusStatus(focus);
-        setBoostStatus(boost);
-        setTriggerStatus(triggers);
-        setProfilesState(profs);
-        setHealth(healthData);
-        pushHistory(
-          snap.cpuPercent,
-          snap.ramPercent,
-          snap.gpu?.usagePercent ?? null
-        );
-      } catch {
-        // Ignore outside Tauri context
-      }
+
+        const [envR, statusR, snapR, focusR, boostR, triggersR, profsR, healthR] =
+          results;
+
+        if (envR.status === "fulfilled") setEnvInfo(envR.value);
+        if (statusR.status === "fulfilled") setPolling(statusR.value);
+        if (snapR.status === "fulfilled") {
+          setMetrics(snapR.value);
+          pushHistory(
+            snapR.value.cpuPercent,
+            snapR.value.ramPercent,
+            snapR.value.gpu?.usagePercent ?? null
+          );
+        }
+        if (focusR.status === "fulfilled") setFocusStatus(focusR.value);
+        if (boostR.status === "fulfilled") setBoostStatus(boostR.value);
+        if (triggersR.status === "fulfilled") setTriggerStatus(triggersR.value);
+        if (profsR.status === "fulfilled") setProfilesState(profsR.value);
+        if (healthR.status === "fulfilled") setHealth(healthR.value);
+
+        // If any core state call raced startup before Rust finished managing state, retry cleanly
+        const needsRetry =
+          envR.status === "rejected" || profsR.status === "rejected";
+        if (needsRetry && attempt < 4) {
+          window.setTimeout(() => {
+            if (mounted) loadCoreState(attempt + 1);
+          }, 350 * (attempt + 1));
+        }
+      };
+
+      await loadCoreState(0);
 
       checkForAppUpdates(true);
 

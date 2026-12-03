@@ -1,8 +1,8 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "Default capability for ZeroNoise main and overlay windows",
-  "windows": ["main", "overlay"],
+  "description": "Default capability for ZeroNoise main, overlay, and crosshair windows",
+  "windows": ["main", "overlay", "crosshair"],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",

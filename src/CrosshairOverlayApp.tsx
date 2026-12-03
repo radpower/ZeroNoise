@@ -15,13 +15,20 @@ export function CrosshairOverlayApp() {
     let mounted = true;
     let unlisten: (() => void) | null = null;
 
-    invoke<ProfilesStateSnapshot>("get_profiles_state")
-      .then((snap) => {
-        if (mounted && snap.preferences.crosshair) {
-          setSettings(snap.preferences.crosshair);
-        }
-      })
-      .catch(() => {});
+    const fetchInitial = (attempt = 0) => {
+      invoke<ProfilesStateSnapshot>("get_profiles_state")
+        .then((snap) => {
+          if (mounted && snap.preferences.crosshair) {
+            setSettings(snap.preferences.crosshair);
+          }
+        })
+        .catch(() => {
+          if (mounted && attempt < 4) {
+            window.setTimeout(() => fetchInitial(attempt + 1), 400 * (attempt + 1));
+          }
+        });
+    };
+    fetchInitial(0);
 
     listen<CrosshairSettings>("crosshair-settings-changed", (event) => {
       if (mounted) {
