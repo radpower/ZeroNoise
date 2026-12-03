@@ -1,8 +1,10 @@
 mod audio;
 mod auto_trigger;
 mod backups;
+mod benchmark;
 mod cleaner;
 mod debloat;
+mod discord_rpc;
 mod display;
 mod famous_games;
 mod games;
@@ -19,12 +21,15 @@ mod security;
 mod specs;
 mod startup;
 mod storage;
+mod winget;
 
 use audio::{AudioDeviceInfo, AudioSessionInfo};
 use auto_trigger::{
     start_auto_trigger_watcher, AutoTriggerController, AutoTriggerStatus, PickedExecutable,
 };
 use backups::ConfigBackupsOverview;
+use benchmark::QuickBenchResult;
+use discord_rpc::{DiscordRpcController, DiscordRpcStatus};
 use power::PowerManagerState;
 use security::{CrashEventEntry, SecurityReadinessReport};
 use cleaner::{CleanCategoryInfo, CleanExecutionResult};
@@ -33,13 +38,22 @@ use display::{DisplayModePreset, DisplayMonitorInfo};
 use famous_games::FamousGameCatalogItem;
 use games::{GameEntry, GameLibraryManager, GameSessionRecord, PickedGameExecutable, ScanGamesResult};
 use gaming_boost::{GamingBoostConfig, GamingBoostManager, GamingBoostStatus};
-use hotkeys::{start_global_hotkeys, HOTKEY_TOGGLE_FOCUS, HOTKEY_TOGGLE_OVERLAY};
+use hotkeys::{
+    start_global_hotkeys, HOTKEY_TOGGLE_CROSSHAIR, HOTKEY_TOGGLE_FOCUS, HOTKEY_TOGGLE_OVERLAY,
+};
 use monitor::{MetricsDelta, ProcessBandwidthItem, RamTrimResult, SystemMonitor, SystemSnapshot};
-use network::{DnsBenchmarkItem, GameServerPingItem, SpeedtestResult};
+use network::{
+    BufferbloatResult, DnsBenchmarkItem, GameServerPingItem, NetworkAdapterDiagnostics,
+    SpeedtestResult,
+};
+use winget::WingetScanResult;
 use process_control::{
     FocusModeManager, FocusModeStatus, FocusToggleResult, RunningProcessGroup, TargetActionMode,
 };
-use profiles::{AppPreferences, OverlaySettings, ProfileManager, ProfilesStateSnapshot, UserProfile};
+use profiles::{
+    AppPreferences, CrosshairSettings, OverlaySettings, ProfileManager, ProfilesStateSnapshot,
+    UserProfile,
+};
 use serde::Serialize;
 use specs::HardwareRigSpecs;
 use startup::StartupAppEntry;
@@ -292,6 +306,56 @@ fn apply_overlay_layout(app: &AppHandle, settings: &OverlaySettings) {
     }
 }
 
+fn apply_crosshair_window(app: &AppHandle, ch: &CrosshairSettings) {
+    let Some(win) = app.get_webview_window("crosshair") else {
+        return;
+    };
+    let size: f64 = 260.0;
+    let _ = win.set_shadow(false);
+    let _ = win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+    let _ = win.set_ignore_cursor_events(true);
+    let _ = win.set_always_on_top(true);
+
+    if let Ok(Some(monitor)) = win.primary_monitor().or_else(|_| win.current_monitor()) {
+        let scale = monitor.scale_factor();
+        let mon_pos = monitor.position();
+        let mon_size = monitor.size();
+        let mon_w = mon_size.width as f64 / scale;
+        let mon_h = mon_size.height as f64 / scale;
+        let base_x = mon_pos.x as f64 / scale;
+        let base_y = mon_pos.y as f64 / scale;
+
+        let x = base_x + (mon_w - size) / 2.0 + (ch.offset_x as f64);
+        let y = base_y + (mon_h - size) / 2.0 + (ch.offset_y as f64);
+        let _ = win.set_position(tauri::LogicalPosition::new(x, y));
+    }
+
+    if ch.enabled {
+        let _ = win.show();
+    } else {
+        let _ = win.hide();
+    }
+}
+
+fn toggle_crosshair_window(app: &AppHandle) {
+    let updated = if let Some(profiles_state) = app.try_state::<Arc<Mutex<ProfileManager>>>() {
+        let mut pm = profiles_state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut ch = pm.preferences().crosshair;
+        ch.enabled = !ch.enabled;
+        let saved = pm.update_crosshair(ch);
+        let snap = pm.snapshot();
+        Some((saved, snap))
+    } else {
+        None
+    };
+
+    if let Some((saved, snap)) = updated {
+        apply_crosshair_window(app, &saved);
+        let _ = app.emit("crosshair-settings-changed", &saved);
+        let _ = app.emit("profiles-changed", &snap);
+    }
+}
+
 fn switch_audio_for_focus(app: &AppHandle, enable: bool) {
     let Some(profiles_state) = app.try_state::<Arc<Mutex<ProfileManager>>>() else {
         return;
@@ -419,6 +483,9 @@ fn graceful_shutdown(app: &AppHandle) {
         bm.revert_boost();
     }
     let _ = display::restore_game_display_override();
+    if let Some(rpc) = app.try_state::<Arc<DiscordRpcController>>() {
+        rpc.disconnect();
+    }
     if let Some(controller) = app.try_state::<Arc<PollingController>>() {
         controller.shutdown();
     }
@@ -917,8 +984,86 @@ fn update_app_preferences(
     };
     polling.set_interval_ms(&app, updated_prefs.polling_interval_ms);
     apply_overlay_layout(&app, &updated_prefs.overlay);
+    apply_crosshair_window(&app, &updated_prefs.crosshair);
+    if let Some(rpc) = app.try_state::<Arc<DiscordRpcController>>() {
+        let rpc_enabled = updated_prefs.discord_rpc_enabled;
+        let rpc_id = updated_prefs.discord_app_id.clone();
+        let rpc_arc = rpc.inner().clone();
+        std::thread::spawn(move || {
+            rpc_arc.configure(rpc_enabled, rpc_id);
+        });
+    }
+    let _ = app.emit("crosshair-settings-changed", &updated_prefs.crosshair);
     let _ = app.emit("profiles-changed", &snapshot);
     Ok(snapshot)
+}
+
+#[tauri::command]
+fn update_crosshair_settings(
+    app: AppHandle,
+    profiles: State<'_, Arc<Mutex<ProfileManager>>>,
+    crosshair: CrosshairSettings,
+) -> Result<ProfilesStateSnapshot, String> {
+    let (saved, snapshot) = {
+        let mut pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
+        let ch = pm.update_crosshair(crosshair);
+        (ch, pm.snapshot())
+    };
+    apply_crosshair_window(&app, &saved);
+    let _ = app.emit("crosshair-settings-changed", &saved);
+    let _ = app.emit("profiles-changed", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn toggle_crosshair_overlay(app: AppHandle) -> bool {
+    toggle_crosshair_window(&app);
+    if let Some(profiles_state) = app.try_state::<Arc<Mutex<ProfileManager>>>() {
+        let pm = profiles_state.lock().unwrap_or_else(|e| e.into_inner());
+        pm.preferences().crosshair.enabled
+    } else {
+        false
+    }
+}
+
+#[tauri::command]
+async fn get_network_adapter_diagnostics() -> Result<Option<NetworkAdapterDiagnostics>, String> {
+    tauri::async_runtime::spawn_blocking(network::get_network_adapter_diagnostics)
+        .await
+        .map_err(|e| format!("Failed to inspect network adapter: {e}"))
+}
+
+#[tauri::command]
+async fn run_bufferbloat_test() -> Result<BufferbloatResult, String> {
+    tauri::async_runtime::spawn_blocking(network::run_bufferbloat_test)
+        .await
+        .map_err(|e| format!("Bufferbloat test failed: {e}"))?
+}
+
+#[tauri::command]
+fn get_discord_rpc_status(rpc: State<'_, Arc<DiscordRpcController>>) -> DiscordRpcStatus {
+    rpc.status()
+}
+
+#[tauri::command]
+async fn check_winget_upgrades() -> Result<WingetScanResult, String> {
+    tauri::async_runtime::spawn_blocking(winget::check_winget_upgrades)
+        .await
+        .map_err(|e| format!("Failed to scan winget upgrades: {e}"))
+}
+
+#[tauri::command]
+async fn upgrade_winget_package(package_id: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || winget::upgrade_winget_package(&package_id))
+        .await
+        .map_err(|e| format!("Failed to upgrade package: {e}"))?
+}
+
+#[tauri::command]
+async fn run_quick_benchmark() -> Result<QuickBenchResult, String> {
+    tauri::async_runtime::spawn_blocking(benchmark::run_quick_benchmark)
+        .await
+        .map_err(|e| format!("Benchmark failed: {e}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -1647,6 +1792,13 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
         true,
         None::<&str>,
     )?;
+    let crosshair_item = MenuItem::with_id(
+        app,
+        "toggle_crosshair",
+        "Toggle Crosshair Overlay (Ctrl+Alt+C)",
+        true,
+        None::<&str>,
+    )?;
     let status_item = MenuItem::with_id(
         app,
         "status",
@@ -1662,6 +1814,7 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
         &[
             &open_item,
             &overlay_item,
+            &crosshair_item,
             &toggle_focus_item,
             &status_item,
             &separator,
@@ -1676,6 +1829,7 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
         .on_menu_event(|app, event| match event.id.as_ref() {
             "open" => show_main_window(app),
             "toggle_overlay" => toggle_overlay_window(app),
+            "toggle_crosshair" => toggle_crosshair_window(app),
             "toggle_focus" => toggle_focus_from_background(app),
             "quit" => graceful_shutdown(app),
             _ => {}
@@ -1737,6 +1891,10 @@ pub fn run() {
             let trigger_controller = Arc::new(AutoTriggerController::new(config_dir.clone()));
             let games_manager = Arc::new(Mutex::new(GameLibraryManager::new(config_dir)));
             let profiles_arc = Arc::new(Mutex::new(profile_manager));
+            let discord_rpc = Arc::new(DiscordRpcController::new(
+                prefs.discord_rpc_enabled,
+                prefs.discord_app_id.clone(),
+            ));
 
             app.manage(polling_controller.clone());
             app.manage(profiles_arc);
@@ -1744,7 +1902,15 @@ pub fn run() {
             app.manage(focus_manager.clone());
             app.manage(boost_manager.clone());
             app.manage(trigger_controller.clone());
+            app.manage(discord_rpc.clone());
             app.manage(Arc::new(Mutex::new(None::<String>)));
+
+            if prefs.discord_rpc_enabled {
+                let rpc_boot = discord_rpc.clone();
+                std::thread::spawn(move || {
+                    rpc_boot.update_activity("ZeroNoise Ready", "0% CPU Gaming Optimizer");
+                });
+            }
 
             if let Some(window) = app.get_webview_window("main") {
                 if launched_minimized {
@@ -1761,6 +1927,7 @@ pub fn run() {
                 let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
             }
             apply_overlay_layout(app.handle(), &prefs.overlay);
+            apply_crosshair_window(app.handle(), &prefs.crosshair);
 
             setup_system_tray(app)?;
             start_polling_loop(
@@ -1779,6 +1946,8 @@ pub fn run() {
                     toggle_overlay_window(handle);
                 } else if hotkey_id == HOTKEY_TOGGLE_FOCUS {
                     toggle_focus_from_background(handle);
+                } else if hotkey_id == HOTKEY_TOGGLE_CROSSHAIR {
+                    toggle_crosshair_window(handle);
                 }
             });
             Ok(())
@@ -1817,6 +1986,14 @@ pub fn run() {
             import_profile_json,
             update_user_identity,
             update_app_preferences,
+            update_crosshair_settings,
+            toggle_crosshair_overlay,
+            get_network_adapter_diagnostics,
+            run_bufferbloat_test,
+            get_discord_rpc_status,
+            check_winget_upgrades,
+            upgrade_winget_package,
+            run_quick_benchmark,
             list_games,
             get_famous_games_catalog,
             toggle_game_favorite,

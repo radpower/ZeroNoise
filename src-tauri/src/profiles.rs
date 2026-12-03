@@ -106,6 +106,109 @@ impl Default for GuardSettings {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CrosshairSettings {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_ch_style")]
+    pub style: String, // "cross" | "dot" | "circle_dot" | "t_shape" | "chevron" | "x_cross"
+    #[serde(default = "default_ch_color")]
+    pub color: String,
+    #[serde(default = "default_ch_opacity")]
+    pub opacity: u8,
+    #[serde(default = "default_ch_length")]
+    pub line_length: u8,
+    #[serde(default = "default_ch_thickness")]
+    pub line_thickness: u8,
+    #[serde(default = "default_ch_gap")]
+    pub center_gap: u8,
+    #[serde(default = "default_true")]
+    pub center_dot: bool,
+    #[serde(default = "default_ch_dot_size")]
+    pub center_dot_size: u8,
+    #[serde(default = "default_true")]
+    pub outline_enabled: bool,
+    #[serde(default = "default_ch_outline")]
+    pub outline_thickness: u8,
+    #[serde(default = "default_ch_outline_opacity")]
+    pub outline_opacity: u8,
+    #[serde(default = "default_ch_radius")]
+    pub circle_radius: u8,
+    #[serde(default)]
+    pub rotation_deg: i16,
+    #[serde(default)]
+    pub offset_x: i16,
+    #[serde(default)]
+    pub offset_y: i16,
+    #[serde(default)]
+    pub t_style_top_missing: bool,
+    #[serde(default = "default_ch_preset")]
+    pub preset_name: String,
+}
+
+fn default_ch_style() -> String {
+    "cross".to_string()
+}
+fn default_ch_color() -> String {
+    "#10b981".to_string()
+}
+fn default_ch_opacity() -> u8 {
+    95
+}
+fn default_ch_length() -> u8 {
+    10
+}
+fn default_ch_thickness() -> u8 {
+    2
+}
+fn default_ch_gap() -> u8 {
+    4
+}
+fn default_ch_dot_size() -> u8 {
+    2
+}
+fn default_ch_outline() -> u8 {
+    1
+}
+fn default_ch_outline_opacity() -> u8 {
+    85
+}
+fn default_ch_radius() -> u8 {
+    14
+}
+fn default_ch_preset() -> String {
+    "CS2 Pro Static".to_string()
+}
+fn default_accent_theme() -> String {
+    "emerald".to_string()
+}
+
+impl Default for CrosshairSettings {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            style: default_ch_style(),
+            color: default_ch_color(),
+            opacity: default_ch_opacity(),
+            line_length: default_ch_length(),
+            line_thickness: default_ch_thickness(),
+            center_gap: default_ch_gap(),
+            center_dot: true,
+            center_dot_size: default_ch_dot_size(),
+            outline_enabled: true,
+            outline_thickness: default_ch_outline(),
+            outline_opacity: default_ch_outline_opacity(),
+            circle_radius: default_ch_radius(),
+            rotation_deg: 0,
+            offset_x: 0,
+            offset_y: 0,
+            t_style_top_missing: false,
+            preset_name: default_ch_preset(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
     pub polling_interval_ms: u64,
     pub start_with_windows: bool,
@@ -116,6 +219,14 @@ pub struct AppPreferences {
     pub guard: GuardSettings,
     #[serde(default)]
     pub gaming_audio_device_id: Option<String>,
+    #[serde(default = "default_accent_theme")]
+    pub accent_theme: String,
+    #[serde(default)]
+    pub discord_rpc_enabled: bool,
+    #[serde(default)]
+    pub discord_app_id: Option<String>,
+    #[serde(default)]
+    pub crosshair: CrosshairSettings,
 }
 
 impl Default for AppPreferences {
@@ -127,6 +238,10 @@ impl Default for AppPreferences {
             overlay: OverlaySettings::default(),
             guard: GuardSettings::default(),
             gaming_audio_device_id: None,
+            accent_theme: default_accent_theme(),
+            discord_rpc_enabled: false,
+            discord_app_id: None,
+            crosshair: CrosshairSettings::default(),
         }
     }
 }
@@ -562,10 +677,33 @@ impl ProfileManager {
 
     pub fn update_preferences(&mut self, mut next: AppPreferences) -> Result<AppPreferences, String> {
         next.polling_interval_ms = next.polling_interval_ms.clamp(1000, 5000);
+        if !matches!(
+            next.accent_theme.as_str(),
+            "emerald" | "cyan" | "crimson" | "amber" | "violet"
+        ) {
+            next.accent_theme = "emerald".to_string();
+        }
         set_windows_autostart(next.start_with_windows, next.start_minimized)?;
         self.preferences = next.clone();
         self.persist();
         Ok(next)
+    }
+
+    pub fn update_crosshair(&mut self, mut ch: CrosshairSettings) -> CrosshairSettings {
+        ch.opacity = ch.opacity.clamp(10, 100);
+        ch.line_length = ch.line_length.clamp(2, 40);
+        ch.line_thickness = ch.line_thickness.clamp(1, 10);
+        ch.center_gap = ch.center_gap.clamp(0, 32);
+        ch.center_dot_size = ch.center_dot_size.clamp(1, 14);
+        ch.outline_thickness = ch.outline_thickness.clamp(1, 5);
+        ch.outline_opacity = ch.outline_opacity.clamp(10, 100);
+        ch.circle_radius = ch.circle_radius.clamp(4, 48);
+        ch.rotation_deg = ch.rotation_deg.clamp(-45, 45);
+        ch.offset_x = ch.offset_x.clamp(-200, 200);
+        ch.offset_y = ch.offset_y.clamp(-200, 200);
+        self.preferences.crosshair = ch.clone();
+        self.persist();
+        ch
     }
 }
 

@@ -911,3 +911,276 @@ pub fn flush_dns_cache() -> Result<String, String> {
 pub fn run_speedtest_live(_app: &AppHandle) -> Result<SpeedtestResult, String> {
     Err("Windows only.".to_string())
 }
+
+// ---------------------------------------------------------------------------
+// Active Network Adapter Diagnostics & Bufferbloat Latency-Under-Load Grade
+// ---------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NetworkAdapterDiagnostics {
+    pub name: String,
+    pub description: String,
+    pub media_type: String, // "Ethernet" | "Wi-Fi" | "Other"
+    pub link_speed_mbps: u64,
+    pub link_speed_label: String,
+    pub ipv4: String,
+    pub gateway: String,
+    pub mtu: u32,
+    pub speed_warning: bool,
+    pub speed_note: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BufferbloatResult {
+    pub idle_ping_ms: f64,
+    pub download_loaded_ping_ms: f64,
+    pub upload_loaded_ping_ms: f64,
+    pub download_delta_ms: f64,
+    pub upload_delta_ms: f64,
+    pub grade: String, // "A+" | "A" | "B" | "C" | "D" | "F"
+    pub summary: String,
+}
+
+#[cfg(windows)]
+pub fn get_network_adapter_diagnostics() -> Option<NetworkAdapterDiagnostics> {
+    use serde::Deserialize;
+
+    #[derive(Deserialize, Default)]
+    struct RawNicDiag {
+        #[serde(rename = "Name")]
+        name: Option<String>,
+        #[serde(rename = "Desc")]
+        desc: Option<String>,
+        #[serde(rename = "SpeedBps")]
+        speed_bps: Option<u64>,
+        #[serde(rename = "LinkLabel")]
+        link_label: Option<String>,
+        #[serde(rename = "Ipv4")]
+        ipv4: Option<String>,
+        #[serde(rename = "Gateway")]
+        gateway: Option<String>,
+        #[serde(rename = "Mtu")]
+        mtu: Option<u32>,
+        #[serde(rename = "IsWifi")]
+        is_wifi: Option<bool>,
+    }
+
+    let script = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+$cfg = Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } | Select-Object -First 1
+if (-not $cfg) { exit 0 }
+$a = $cfg.NetAdapter
+$ipIf = Get-NetIPInterface -InterfaceIndex $a.ifIndex -AddressFamily IPv4 | Select-Object -First 1
+$isWifi = ($a.Name -match 'Wi-Fi|Wireless|WLAN') -or ($a.InterfaceDescription -match 'Wi-Fi|Wireless|WLAN|802\.11')
+[PSCustomObject]@{
+    Name      = ([string]$a.Name).Trim()
+    Desc      = ([string]$a.InterfaceDescription).Trim()
+    SpeedBps  = if ($a.Speed) { [uint64]$a.Speed } else { 0 }
+    LinkLabel = ([string]$a.LinkSpeed).Trim()
+    Ipv4      = ([string]($cfg.IPv4Address | Select-Object -First 1).IPAddress).Trim()
+    Gateway   = ([string]($cfg.IPv4DefaultGateway | Select-Object -First 1).NextHop).Trim()
+    Mtu       = if ($ipIf -and $ipIf.NlMtu) { [int]$ipIf.NlMtu } else { 1500 }
+    IsWifi    = [bool]$isWifi
+} | ConvertTo-Json -Compress
+"#;
+
+    let out = run_hidden(
+        "powershell.exe",
+        &[
+            "-NoProfile",
+            "-NonInteractive",
+            "-ExecutionPolicy",
+            "Bypass",
+            "-Command",
+            script,
+        ],
+    )
+    .ok()?;
+    if !out.status.success() || out.stdout.is_empty() {
+        return None;
+    }
+
+    let raw: RawNicDiag = serde_json::from_slice(&out.stdout).ok()?;
+    let name = raw.name.filter(|s| !s.is_empty())?;
+    let is_wifi = raw.is_wifi.unwrap_or(false);
+    let media_type = if is_wifi { "Wi-Fi" } else { "Ethernet" }.to_string();
+    let link_speed_mbps = raw.speed_bps.unwrap_or(0) / 1_000_000;
+    let link_speed_label = raw
+        .link_label
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| format!("{link_speed_mbps} Mbps"));
+
+    let speed_warning = !is_wifi && link_speed_mbps > 0 && link_speed_mbps <= 100;
+    let speed_note = if speed_warning {
+        "Ethernet link is negotiated at 100 Mbps! Check Cat5e/Cat6 cable or router port for 1 Gbps.".into()
+    } else if !is_wifi && link_speed_mbps >= 1000 {
+        format!("Optimal wired {link_speed_label} connection (full Gigabit+ duplex).")
+    } else if is_wifi {
+        format!("Connected over Wi-Fi ({link_speed_label}). Wired Ethernet is recommended for lowest jitter.")
+    } else {
+        format!("Active link speed: {link_speed_label}.")
+    };
+
+    Some(NetworkAdapterDiagnostics {
+        name,
+        description: raw.desc.unwrap_or_default(),
+        media_type,
+        link_speed_mbps,
+        link_speed_label,
+        ipv4: raw.ipv4.unwrap_or_else(|| "—".into()),
+        gateway: raw.gateway.unwrap_or_else(|| "—".into()),
+        mtu: raw.mtu.unwrap_or(1500),
+        speed_warning,
+        speed_note,
+    })
+}
+
+#[cfg(windows)]
+pub fn run_bufferbloat_test() -> Result<BufferbloatResult, String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    let addr: SocketAddr = "1.1.1.1:443".parse().unwrap();
+
+    // Helper: sample TCP RTT to 1.1.1.1:443
+    let sample_rtt = |count: usize, delay_ms: u64| -> Vec<f64> {
+        let mut v = Vec::with_capacity(count);
+        for _ in 0..count {
+            let t0 = Instant::now();
+            if TcpStream::connect_timeout(&addr, Duration::from_millis(1200)).is_ok() {
+                v.push(t0.elapsed().as_secs_f64() * 1000.0);
+            }
+            std::thread::sleep(Duration::from_millis(delay_ms));
+        }
+        v
+    };
+
+    // 1. Unloaded Idle Ping
+    let idle_samples = sample_rtt(8, 80);
+    if idle_samples.is_empty() {
+        return Err("Unable to reach 1.1.1.1:443 to measure idle latency.".into());
+    }
+    let idle_ping_ms =
+        (idle_samples.iter().sum::<f64>() / idle_samples.len() as f64 * 10.0).round() / 10.0;
+
+    // 2. Download-Loaded Ping (2 background download streams while measuring RTT)
+    let mut dl_children = Vec::new();
+    for _ in 0..2 {
+        if let Ok(c) = Command::new("curl.exe")
+            .args([
+                "-sS",
+                "-L",
+                "--max-time",
+                "6",
+                "-o",
+                "NUL",
+                "https://speed.cloudflare.com/__down?bytes=40000000",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            dl_children.push(c);
+        }
+    }
+    std::thread::sleep(Duration::from_millis(450));
+    let dl_samples = sample_rtt(10, 240);
+    for mut c in dl_children {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    let download_loaded_ping_ms = if !dl_samples.is_empty() {
+        (dl_samples.iter().sum::<f64>() / dl_samples.len() as f64 * 10.0).round() / 10.0
+    } else {
+        idle_ping_ms
+    };
+
+    // 3. Upload-Loaded Ping (2 background upload streams while measuring RTT)
+    let temp_path = std::env::temp_dir().join("zeronoise_bb_up.bin");
+    let _ = std::fs::write(&temp_path, vec![0x6Bu8; 15_000_000]);
+    let arg_path = format!("@{}", temp_path.display());
+
+    let mut ul_children = Vec::new();
+    for _ in 0..2 {
+        if let Ok(c) = Command::new("curl.exe")
+            .args([
+                "-sS",
+                "-L",
+                "--max-time",
+                "6",
+                "-X",
+                "POST",
+                "-H",
+                "Content-Type: application/octet-stream",
+                "-H",
+                "Expect:",
+                "--data-binary",
+                &arg_path,
+                "-o",
+                "NUL",
+                "https://speed.cloudflare.com/__up",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            ul_children.push(c);
+        }
+    }
+    std::thread::sleep(Duration::from_millis(450));
+    let ul_samples = sample_rtt(10, 240);
+    for mut c in ul_children {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+    let _ = std::fs::remove_file(&temp_path);
+
+    let upload_loaded_ping_ms = if !ul_samples.is_empty() {
+        (ul_samples.iter().sum::<f64>() / ul_samples.len() as f64 * 10.0).round() / 10.0
+    } else {
+        idle_ping_ms
+    };
+
+    let download_delta_ms = ((download_loaded_ping_ms - idle_ping_ms).max(0.0) * 10.0).round() / 10.0;
+    let upload_delta_ms = ((upload_loaded_ping_ms - idle_ping_ms).max(0.0) * 10.0).round() / 10.0;
+    let worst_delta = download_delta_ms.max(upload_delta_ms);
+
+    let (grade, summary) = if worst_delta < 5.0 {
+        ("A+", "Zero bufferbloat — rock-solid low ping even under heavy network load.")
+    } else if worst_delta < 20.0 {
+        ("A", "Excellent router queue management — ideal for competitive gaming.")
+    } else if worst_delta < 50.0 {
+        ("B", "Good latency under load — slight ping rise if someone downloads heavily.")
+    } else if worst_delta < 120.0 {
+        ("C", "Noticeable bufferbloat under load — consider enabling SQM / QoS on your router.")
+    } else if worst_delta < 250.0 {
+        ("D", "High bufferbloat — background uploads/downloads will cause ping spikes in-game.")
+    } else {
+        ("F", "Severe bufferbloat — enable router QoS/SQM and pause downloads while gaming.")
+    };
+
+    Ok(BufferbloatResult {
+        idle_ping_ms,
+        download_loaded_ping_ms,
+        upload_loaded_ping_ms,
+        download_delta_ms,
+        upload_delta_ms,
+        grade: grade.to_string(),
+        summary: summary.to_string(),
+    })
+}
+
+#[cfg(not(windows))]
+pub fn get_network_adapter_diagnostics() -> Option<NetworkAdapterDiagnostics> {
+    None
+}
+
+#[cfg(not(windows))]
+pub fn run_bufferbloat_test() -> Result<BufferbloatResult, String> {
+    Err("Windows only.".into())
+}

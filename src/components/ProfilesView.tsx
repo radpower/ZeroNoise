@@ -454,6 +454,82 @@ export function ProfilesView({
                   ))}
                 </div>
               </div>
+
+              {/* OLED Accent Theme Switcher */}
+              <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    OLED Accent Theme
+                  </div>
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
+                    Instantly themes all controls, active tabs, and the Mini Game Bar.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {(
+                    [
+                      { id: "emerald", label: "Emerald", dot: "#10b981" },
+                      { id: "cyan", label: "Cyan", dot: "#06b6d4" },
+                      { id: "crimson", label: "Crimson", dot: "#f43f5e" },
+                      { id: "amber", label: "Amber", dot: "#f59e0b" },
+                      { id: "violet", label: "Violet", dot: "#8b5cf6" },
+                    ] as const
+                  ).map((th) => {
+                    const active = (prefs.accentTheme ?? "emerald") === th.id;
+                    return (
+                      <button
+                        key={th.id}
+                        type="button"
+                        onClick={() =>
+                          handleUpdatePrefs({ accentTheme: th.id })
+                        }
+                        className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer ${
+                          active
+                            ? "bg-white/[0.1] border-white/[0.25] text-zinc-100"
+                            : "bg-white/[0.02] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        <span
+                          className="w-2.5 h-2.5 rounded-full"
+                          style={{ backgroundColor: th.dot }}
+                        />
+                        <span>{th.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Native Discord Rich Presence (RPC) */}
+              <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    Discord Rich Presence (Local IPC)
+                  </div>
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
+                    Shows ZeroNoise optimization status on your Discord profile (0% CPU when disabled, no login required).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUpdatePrefs({
+                      discordRpcEnabled: !prefs.discordRpcEnabled,
+                    })
+                  }
+                  className={`w-10.5 h-5.5 rounded-full transition-colors relative cursor-pointer ${
+                    prefs.discordRpcEnabled ? "bg-emerald-500" : "bg-zinc-700"
+                  }`}
+                >
+                  <span
+                    className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-0.75 ${
+                      prefs.discordRpcEnabled
+                        ? "translate-x-5"
+                        : "translate-x-0.75"
+                    }`}
+                  />
+                </button>
+              </div>
             </div>
           )}
         </div>

@@ -34,13 +34,17 @@ import {
   Wifi,
 } from "lucide-react";
 import { OoklaSpeedtestCard } from "./OoklaSpeedtestCard";
+import { AimReflexPanel } from "./AimReflexPanel";
 import { BandwidthHogsCard } from "./BandwidthHogsCard";
+import { BufferbloatCard } from "./BufferbloatCard";
+import { CrosshairStudioPanel } from "./CrosshairStudioPanel";
 import { InputTestersPanel } from "./InputTestersPanel";
 import { MonitorTestModal } from "./MonitorTestModal";
 import { MousePollingTester } from "./MousePollingTester";
 import { PowerPlanCard } from "./PowerPlanCard";
 import { SecurityReadinessPanel } from "./SecurityReadinessPanel";
 import { Sparkline } from "./Sparkline";
+import { WingetUpdaterCard } from "./WingetUpdaterCard";
 import type {
   AppPreferences,
   AudioDeviceInfo,
@@ -605,6 +609,9 @@ export function ToolsView({
         <div className="space-y-5 animate-view-enter">
           <OoklaSpeedtestCard previewMode={previewMode} onNotify={onNotify} />
 
+          {/* Active Network Adapter Link & Bufferbloat Latency-Under-Load Grade */}
+          <BufferbloatCard previewMode={previewMode} onNotify={onNotify} />
+
           {/* Continuous Packet Loss & Live Ping Monitor */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1152,6 +1159,16 @@ export function ToolsView({
 
           {/* Visual Glowing Keyboard NKRO Tester & Mouse Double-Click Detector */}
           <InputTestersPanel />
+
+          {/* Ultimate Custom Crosshair Overlay Studio (Ctrl+Alt+C) */}
+          <CrosshairStudioPanel
+            crosshair={preferences?.crosshair}
+            onProfilesStateChange={onProfilesStateChange}
+            onNotify={onNotify}
+          />
+
+          {/* Cross-Game Sensitivity Converter & 5-Round Reflex Reaction Test */}
+          <AimReflexPanel />
         </div>
       )}
 
@@ -1453,6 +1470,9 @@ export function ToolsView({
         <div className="space-y-6 animate-view-enter">
           {/* Windows Power Plans & CPU Boost Manager */}
           <PowerPlanCard previewMode={previewMode} onNotify={onNotify} />
+
+          {/* Windows winget Apps & Gaming Runtimes Updater */}
+          <WingetUpdaterCard onNotify={onNotify} />
 
           {/* Game Config & Save Backups (.zip snapshots) */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">

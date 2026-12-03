@@ -122,6 +122,9 @@ export function OverlayApp() {
           setFocus(focusStat);
           if (profs?.preferences?.overlay) setOverlayCfg(profs.preferences.overlay);
           if (profs?.preferences?.guard) setGuardCfg(profs.preferences.guard);
+          const th = profs?.preferences?.accentTheme ?? "emerald";
+          if (th === "emerald") delete document.documentElement.dataset.theme;
+          else document.documentElement.dataset.theme = th;
         }
       } catch {
         // ignore
@@ -159,6 +162,9 @@ export function OverlayApp() {
           if (event.payload?.preferences?.guard) {
             setGuardCfg(event.payload.preferences.guard);
           }
+          const th = event.payload?.preferences?.accentTheme ?? "emerald";
+          if (th === "emerald") delete document.documentElement.dataset.theme;
+          else document.documentElement.dataset.theme = th;
         }
       );
 

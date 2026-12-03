@@ -231,7 +231,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "0.11.0",
+    version: "1.0.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -830,6 +830,16 @@ export default function App() {
     if (!isTauriRuntime()) return;
     await invoke("toggle_mini_overlay");
   }, []);
+
+  // Apply customizable OLED Accent Theme live to the root element
+  useEffect(() => {
+    const theme = profilesState?.preferences.accentTheme ?? "emerald";
+    if (theme === "emerald") {
+      delete document.documentElement.dataset.theme;
+    } else {
+      document.documentElement.dataset.theme = theme;
+    }
+  }, [profilesState?.preferences.accentTheme]);
 
   const handleQuickLaunchGame = useCallback(
     async (gameId: string) => {

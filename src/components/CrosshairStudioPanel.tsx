@@ -1,0 +1,642 @@
+import { useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  Check,
+  Copy,
+  Crosshair,
+  Download,
+  Eye,
+  EyeOff,
+  RotateCcw,
+  Upload,
+} from "lucide-react";
+import { CrosshairSvg, DEFAULT_CROSSHAIR } from "./CrosshairSvg";
+import type { CrosshairSettings, ProfilesStateSnapshot } from "../types/system";
+
+interface CrosshairStudioPanelProps {
+  crosshair?: CrosshairSettings;
+  onProfilesStateChange?: (snap: ProfilesStateSnapshot) => void;
+  onNotify: (kind: "success" | "info" | "error", text: string) => void;
+}
+
+const isTauriRuntime = () =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+const NEON_SWATCHES = [
+  { name: "Cyber Green", hex: "#10b981" },
+  { name: "Neon Cyan", hex: "#00f5ff" },
+  { name: "Pure Lime", hex: "#39ff14" },
+  { name: "Hot Yellow", hex: "#facc15" },
+  { name: "Crimson Red", hex: "#ff2a55" },
+  { name: "Hyper Magenta", hex: "#f0abfc" },
+  { name: "Pure White", hex: "#ffffff" },
+  { name: "Solar Orange", hex: "#fb923c" },
+];
+
+const PRO_PRESETS: { name: string; patch: Partial<CrosshairSettings> }[] = [
+  {
+    name: "CS2 Pro Static",
+    patch: {
+      style: "cross",
+      color: "#39ff14",
+      lineLength: 8,
+      lineThickness: 2,
+      centerGap: 3,
+      centerDot: false,
+      outlineEnabled: true,
+      outlineThickness: 1,
+      outlineOpacity: 90,
+      opacity: 100,
+      rotationDeg: 0,
+      tStyleTopMissing: false,
+    },
+  },
+  {
+    name: "VALORANT Cyan Dot",
+    patch: {
+      style: "dot",
+      color: "#00f5ff",
+      centerDot: true,
+      centerDotSize: 4,
+      outlineEnabled: true,
+      outlineThickness: 1,
+      outlineOpacity: 90,
+      opacity: 100,
+      rotationDeg: 0,
+    },
+  },
+  {
+    name: "T-Shape Headshot",
+    patch: {
+      style: "t_shape",
+      color: "#facc15",
+      lineLength: 9,
+      lineThickness: 2,
+      centerGap: 3,
+      centerDot: true,
+      centerDotSize: 2,
+      outlineEnabled: true,
+      outlineThickness: 1,
+      opacity: 100,
+      rotationDeg: 0,
+      tStyleTopMissing: true,
+    },
+  },
+  {
+    name: "Sniper Circle + Dot",
+    patch: {
+      style: "circle_dot",
+      color: "#ff2a55",
+      lineLength: 6,
+      lineThickness: 2,
+      centerGap: 14,
+      circleRadius: 14,
+      centerDot: true,
+      centerDotSize: 3,
+      outlineEnabled: true,
+      outlineThickness: 1,
+      opacity: 95,
+      rotationDeg: 0,
+      tStyleTopMissing: false,
+    },
+  },
+  {
+    name: "Tactical Chevron",
+    patch: {
+      style: "chevron",
+      color: "#10b981",
+      lineLength: 10,
+      lineThickness: 2,
+      centerDot: false,
+      outlineEnabled: true,
+      outlineThickness: 1,
+      opacity: 100,
+      rotationDeg: 0,
+    },
+  },
+  {
+    name: "Neon X-Cross",
+    patch: {
+      style: "x_cross",
+      color: "#f0abfc",
+      lineLength: 9,
+      lineThickness: 2,
+      centerGap: 4,
+      centerDot: true,
+      centerDotSize: 2,
+      outlineEnabled: true,
+      outlineThickness: 1,
+      opacity: 95,
+      rotationDeg: 0,
+      tStyleTopMissing: false,
+    },
+  },
+];
+
+const PREVIEW_BGS = [
+  { id: "dark", label: "Dark Map", cls: "bg-[#0d1017]" },
+  {
+    id: "bright",
+    label: "Bright Sky",
+    cls: "bg-gradient-to-b from-[#93c5fd] to-[#e0f2fe]",
+  },
+  {
+    id: "dust",
+    label: "Dust / Sand",
+    cls: "bg-gradient-to-br from-[#c29b61] to-[#8c6b3f]",
+  },
+  {
+    id: "grid",
+    label: "Grid",
+    cls: "bg-[#111318] bg-[radial-gradient(#ffffff18_1px,transparent_1px)] [background-size:14px_14px]",
+  },
+] as const;
+
+export function CrosshairStudioPanel({
+  crosshair,
+  onProfilesStateChange,
+  onNotify,
+}: CrosshairStudioPanelProps) {
+  const [local, setLocal] = useState<CrosshairSettings>(
+    crosshair ?? DEFAULT_CROSSHAIR
+  );
+  const [previewBg, setPreviewBg] = useState<"dark" | "bright" | "dust" | "grid">(
+    "dark"
+  );
+  const [shareCode, setShareCode] = useState("");
+  const [importOpen, setImportOpen] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const current: CrosshairSettings = crosshair
+    ? { ...DEFAULT_CROSSHAIR, ...crosshair, ...local }
+    : local;
+
+  const commit = async (next: CrosshairSettings) => {
+    setLocal(next);
+    if (!isTauriRuntime()) return;
+    try {
+      const snap = await invoke<ProfilesStateSnapshot>(
+        "update_crosshair_settings",
+        { crosshair: next }
+      );
+      onProfilesStateChange?.(snap);
+    } catch {
+      // ignore rapid slider errors
+    }
+  };
+
+  const patch = (partial: Partial<CrosshairSettings>) => {
+    commit({ ...current, ...partial });
+  };
+
+  const handleToggleOverlay = async () => {
+    const nextEnabled = !current.enabled;
+    await commit({ ...current, enabled: nextEnabled });
+    onNotify(
+      "info",
+      nextEnabled
+        ? "Crosshair Overlay active (click-through, Ctrl+Alt+C to toggle)."
+        : "Crosshair Overlay hidden."
+    );
+  };
+
+  const handleExportCode = async () => {
+    try {
+      const encoded = `ZNCH:${btoa(JSON.stringify(current))}`;
+      await navigator.clipboard.writeText(encoded);
+      setCopiedCode(true);
+      onNotify("success", "Crosshair share code copied to clipboard!");
+      window.setTimeout(() => setCopiedCode(false), 1800);
+    } catch {
+      onNotify("error", "Could not copy share code.");
+    }
+  };
+
+  const handleImportCode = async () => {
+    const raw = shareCode.trim().replace(/^ZNCH:/i, "");
+    if (!raw) return;
+    try {
+      const parsed = JSON.parse(atob(raw)) as Partial<CrosshairSettings>;
+      const merged: CrosshairSettings = {
+        ...DEFAULT_CROSSHAIR,
+        ...parsed,
+        enabled: current.enabled,
+      };
+      await commit(merged);
+      setShareCode("");
+      setImportOpen(false);
+      onNotify("success", "Imported custom crosshair settings!");
+    } catch {
+      onNotify("error", "Invalid ZeroNoise crosshair code.");
+    }
+  };
+
+  const SliderRow = ({
+    label,
+    value,
+    min,
+    max,
+    unit = "px",
+    onChange,
+  }: {
+    label: string;
+    value: number;
+    min: number;
+    max: number;
+    unit?: string;
+    onChange: (val: number) => void;
+  }) => (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-[11.5px]">
+        <span className="text-zinc-400">{label}</span>
+        <span className="font-mono text-zinc-200">
+          {value}
+          {unit}
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        className="w-full accent-emerald-500 h-1.5 bg-white/10 rounded-lg cursor-pointer"
+      />
+    </div>
+  );
+
+  return (
+    <div className="glass-panel rounded-2xl p-5 space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5">
+          <Crosshair className="w-4.5 h-4.5 text-emerald-400" />
+          <div>
+            <h2 className="text-[15px] font-semibold text-zinc-100">
+              Ultimate Crosshair Overlay Studio
+            </h2>
+            <p className="text-[12px] text-zinc-400">
+              100% Anti-Cheat Safe transparent click-through window (zero game
+              injection). Toggle anywhere with{" "}
+              <kbd className="px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.1] font-mono text-[10.5px] text-zinc-200">
+                Ctrl+Alt+C
+              </kbd>
+              .
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleExportCode}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-300 cursor-pointer"
+          >
+            {copiedCode ? (
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
+            <span>{copiedCode ? "Copied" : "Share Code"}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setImportOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11.5px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.07] text-zinc-300 cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            <span>Import</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleOverlay}
+            className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[12px] font-semibold transition-all cursor-pointer ${
+              current.enabled
+                ? "bg-emerald-500 text-zinc-950 shadow-[0_0_16px_rgba(16,185,129,0.4)]"
+                : "bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-zinc-100"
+            }`}
+          >
+            {current.enabled ? (
+              <Eye className="w-3.5 h-3.5" />
+            ) : (
+              <EyeOff className="w-3.5 h-3.5" />
+            )}
+            <span>{current.enabled ? "Overlay Active" : "Enable Overlay"}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Optional Import Code Drawer */}
+      {importOpen && (
+        <div className="flex items-center gap-2 p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.08]">
+          <input
+            type="text"
+            value={shareCode}
+            onChange={(e) => setShareCode(e.target.value)}
+            placeholder="Paste ZNCH:... crosshair code here"
+            className="flex-1 px-3 py-1.5 rounded-lg bg-black/40 border border-white/[0.08] text-[12px] font-mono text-zinc-200 focus:outline-none focus:border-emerald-500/50"
+          />
+          <button
+            type="button"
+            onClick={handleImportCode}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-[12px] font-semibold bg-emerald-500 text-zinc-950 cursor-pointer"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>Apply</span>
+          </button>
+        </div>
+      )}
+
+      {/* Pro Presets Bar */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {PRO_PRESETS.map((p) => (
+          <button
+            key={p.name}
+            type="button"
+            onClick={() => patch({ ...p.patch, presetName: p.name })}
+            className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer ${
+              current.presetName === p.name
+                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                : "bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.06] text-zinc-300"
+            }`}
+          >
+            {p.name}
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={() =>
+            commit({ ...DEFAULT_CROSSHAIR, enabled: current.enabled })
+          }
+          className="ml-auto inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] text-zinc-400 cursor-pointer"
+        >
+          <RotateCcw className="w-3 h-3" />
+          <span>Reset Defaults</span>
+        </button>
+      </div>
+
+      {/* Main Studio Grid: Live Preview Stage + Granular Controls */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Live Preview Stage */}
+        <div className="lg:col-span-5 flex flex-col gap-2.5">
+          <div
+            className={`relative h-[220px] rounded-2xl border border-white/[0.1] flex items-center justify-center overflow-hidden ${
+              PREVIEW_BGS.find((b) => b.id === previewBg)?.cls
+            }`}
+          >
+            <CrosshairSvg settings={current} size={200} />
+            <div className="absolute bottom-2 right-2.5 text-[10px] font-mono px-2 py-0.5 rounded bg-black/60 text-zinc-300">
+              Offset {current.offsetX >= 0 ? `+${current.offsetX}` : current.offsetX}
+              , {current.offsetY >= 0 ? `+${current.offsetY}` : current.offsetY} px
+            </div>
+          </div>
+
+          {/* Preview Map Background Switcher */}
+          <div className="grid grid-cols-4 gap-1.5">
+            {PREVIEW_BGS.map((bg) => (
+              <button
+                key={bg.id}
+                type="button"
+                onClick={() => setPreviewBg(bg.id)}
+                className={`py-1 rounded-lg text-[11px] font-medium border transition-colors cursor-pointer ${
+                  previewBg === bg.id
+                    ? "bg-white/[0.1] border-white/[0.2] text-zinc-100"
+                    : "bg-white/[0.02] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                {bg.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Style Selector */}
+          <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] space-y-2">
+            <div className="text-[11px] uppercase tracking-wider text-zinc-500">
+              Crosshair Style
+            </div>
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  { id: "cross", label: "Classic +" },
+                  { id: "dot", label: "Pure Dot" },
+                  { id: "circle_dot", label: "Circle +" },
+                  { id: "t_shape", label: "T-Shape" },
+                  { id: "chevron", label: "Chevron ^" },
+                  { id: "x_cross", label: "X-Cross" },
+                ] as const
+              ).map((st) => (
+                <button
+                  key={st.id}
+                  type="button"
+                  onClick={() =>
+                    patch({
+                      style: st.id,
+                      tStyleTopMissing: st.id === "t_shape",
+                      presetName: "Custom",
+                    })
+                  }
+                  className={`py-1.5 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer ${
+                    current.style === st.id
+                      ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                      : "bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.06] text-zinc-300"
+                  }`}
+                >
+                  {st.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Color Swatches + Full Custom Hex Picker */}
+          <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] uppercase tracking-wider text-zinc-500">
+                Color &amp; Custom Hex
+              </span>
+              <div className="flex items-center gap-1.5">
+                <input
+                  type="color"
+                  value={current.color}
+                  onChange={(e) =>
+                    patch({ color: e.target.value, presetName: "Custom" })
+                  }
+                  className="w-6 h-5 rounded bg-transparent border border-white/15 cursor-pointer"
+                />
+                <span className="text-[11px] font-mono text-zinc-300 uppercase">
+                  {current.color}
+                </span>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {NEON_SWATCHES.map((sw) => (
+                <button
+                  key={sw.hex}
+                  type="button"
+                  title={sw.name}
+                  onClick={() =>
+                    patch({ color: sw.hex, presetName: "Custom" })
+                  }
+                  className={`w-6 h-6 rounded-full border-2 transition-transform cursor-pointer ${
+                    current.color.toLowerCase() === sw.hex.toLowerCase()
+                      ? "border-white scale-110"
+                      : "border-white/20 hover:scale-105"
+                  }`}
+                  style={{ backgroundColor: sw.hex }}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Granular Precision Sliders */}
+        <div className="lg:col-span-7 rounded-2xl p-4 bg-white/[0.02] border border-white/[0.06] space-y-3.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-5 gap-y-3">
+            <SliderRow
+              label="Arm Length"
+              value={current.lineLength}
+              min={2}
+              max={40}
+              onChange={(v) => patch({ lineLength: v, presetName: "Custom" })}
+            />
+            <SliderRow
+              label="Line Thickness"
+              value={current.lineThickness}
+              min={1}
+              max={10}
+              onChange={(v) =>
+                patch({ lineThickness: v, presetName: "Custom" })
+              }
+            />
+            <SliderRow
+              label="Center Gap"
+              value={current.centerGap}
+              min={0}
+              max={32}
+              onChange={(v) => patch({ centerGap: v, presetName: "Custom" })}
+            />
+            <SliderRow
+              label="Crosshair Opacity"
+              value={current.opacity}
+              min={10}
+              max={100}
+              unit="%"
+              onChange={(v) => patch({ opacity: v, presetName: "Custom" })}
+            />
+            <SliderRow
+              label="Center Dot Size"
+              value={current.centerDotSize}
+              min={1}
+              max={14}
+              onChange={(v) =>
+                patch({ centerDotSize: v, centerDot: true, presetName: "Custom" })
+              }
+            />
+            <SliderRow
+              label="Circle Radius"
+              value={current.circleRadius}
+              min={4}
+              max={48}
+              onChange={(v) =>
+                patch({ circleRadius: v, presetName: "Custom" })
+              }
+            />
+            <SliderRow
+              label="Outline Thickness"
+              value={current.outlineThickness}
+              min={1}
+              max={5}
+              onChange={(v) =>
+                patch({
+                  outlineThickness: v,
+                  outlineEnabled: true,
+                  presetName: "Custom",
+                })
+              }
+            />
+            <SliderRow
+              label="Outline Opacity"
+              value={current.outlineOpacity}
+              min={10}
+              max={100}
+              unit="%"
+              onChange={(v) =>
+                patch({ outlineOpacity: v, presetName: "Custom" })
+              }
+            />
+            <SliderRow
+              label="Rotation Angle"
+              value={current.rotationDeg}
+              min={-45}
+              max={45}
+              unit="°"
+              onChange={(v) => patch({ rotationDeg: v, presetName: "Custom" })}
+            />
+            <div className="grid grid-cols-2 gap-2.5">
+              <SliderRow
+                label="Offset X"
+                value={current.offsetX}
+                min={-150}
+                max={150}
+                unit=""
+                onChange={(v) => patch({ offsetX: v })}
+              />
+              <SliderRow
+                label="Offset Y"
+                value={current.offsetY}
+                min={-150}
+                max={150}
+                unit=""
+                onChange={(v) => patch({ offsetY: v })}
+              />
+            </div>
+          </div>
+
+          {/* Precision Toggles */}
+          <div className="pt-2.5 border-t border-white/[0.06] flex flex-wrap items-center gap-3">
+            {[
+              {
+                label: "Center Dot",
+                active: current.centerDot,
+                toggle: () =>
+                  patch({ centerDot: !current.centerDot, presetName: "Custom" }),
+              },
+              {
+                label: "Black Outline",
+                active: current.outlineEnabled,
+                toggle: () =>
+                  patch({
+                    outlineEnabled: !current.outlineEnabled,
+                    presetName: "Custom",
+                  }),
+              },
+              {
+                label: "T-Style (Hide Top Arm)",
+                active: current.tStyleTopMissing,
+                toggle: () =>
+                  patch({
+                    tStyleTopMissing: !current.tStyleTopMissing,
+                    presetName: "Custom",
+                  }),
+              },
+            ].map((t) => (
+              <button
+                key={t.label}
+                type="button"
+                onClick={t.toggle}
+                className={`px-3 py-1.5 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer ${
+                  t.active
+                    ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                    : "bg-white/[0.03] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                {t.active ? "✓ " : ""}
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

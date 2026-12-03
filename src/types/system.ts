@@ -207,6 +207,27 @@ export interface GuardSettings {
   gpuTempThresholdC: number;
 }
 
+export interface CrosshairSettings {
+  enabled: boolean;
+  style: "cross" | "dot" | "circle_dot" | "t_shape" | "chevron" | "x_cross" | string;
+  color: string;
+  opacity: number;
+  lineLength: number;
+  lineThickness: number;
+  centerGap: number;
+  centerDot: boolean;
+  centerDotSize: number;
+  outlineEnabled: boolean;
+  outlineThickness: number;
+  outlineOpacity: number;
+  circleRadius: number;
+  rotationDeg: number;
+  offsetX: number;
+  offsetY: number;
+  tStyleTopMissing: boolean;
+  presetName: string;
+}
+
 export interface AppPreferences {
   pollingIntervalMs: number;
   startWithWindows: boolean;
@@ -214,6 +235,10 @@ export interface AppPreferences {
   overlay: OverlaySettings;
   guard: GuardSettings;
   gamingAudioDeviceId: string | null;
+  accentTheme?: "emerald" | "cyan" | "crimson" | "amber" | "violet" | string;
+  discordRpcEnabled?: boolean;
+  discordAppId?: string | null;
+  crosshair?: CrosshairSettings;
 }
 
 export interface UserProfile {
@@ -543,4 +568,58 @@ export interface PowerManagerState {
   cpuMinAcPercent: number;
   cpuMaxAcPercent: number;
   cpuProfile: "silent" | "balanced" | "max_performance" | string;
+}
+
+export interface NetworkAdapterDiagnostics {
+  name: string;
+  description: string;
+  mediaType: "Ethernet" | "Wi-Fi" | string;
+  linkSpeedMbps: number;
+  linkSpeedLabel: string;
+  ipv4: string;
+  gateway: string;
+  mtu: number;
+  speedWarning: boolean;
+  speedNote: string;
+}
+
+export interface BufferbloatResult {
+  idlePingMs: number;
+  downloadLoadedPingMs: number;
+  uploadLoadedPingMs: number;
+  downloadDeltaMs: number;
+  uploadDeltaMs: number;
+  grade: "A+" | "A" | "B" | "C" | "D" | "F" | string;
+  summary: string;
+}
+
+export interface DiscordRpcStatus {
+  enabled: boolean;
+  connected: boolean;
+  activityLine: string;
+}
+
+export interface WingetUpgradeItem {
+  name: string;
+  id: string;
+  currentVersion: string;
+  availableVersion: string;
+  isGamingRelevant: boolean;
+}
+
+export interface WingetScanResult {
+  available: boolean;
+  items: WingetUpgradeItem[];
+  message: string;
+}
+
+export interface QuickBenchResult {
+  singleCoreScore: number;
+  multiCoreScore: number;
+  memoryBandwidthGbs: number;
+  threadsUsed: number;
+  durationMs: number;
+  gpuTempC: number | null;
+  thermalWarning: boolean;
+  summary: string;
 }
