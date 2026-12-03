@@ -227,6 +227,10 @@ pub struct AppPreferences {
     pub discord_app_id: Option<String>,
     #[serde(default)]
     pub crosshair: CrosshairSettings,
+    #[serde(default)]
+    pub privacy_mode: bool,
+    #[serde(default)]
+    pub reduced_motion: bool,
 }
 
 impl Default for AppPreferences {
@@ -242,6 +246,8 @@ impl Default for AppPreferences {
             discord_rpc_enabled: false,
             discord_app_id: None,
             crosshair: CrosshairSettings::default(),
+            privacy_mode: false,
+            reduced_motion: false,
         }
     }
 }

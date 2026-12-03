@@ -1545,6 +1545,26 @@ async fn get_hardware_rig_specs() -> Result<HardwareRigSpecs, String> {
 }
 
 #[tauri::command]
+async fn export_pc_report_html(
+    records: State<'_, Arc<Mutex<UserRecordsManager>>>,
+    profiles: State<'_, Arc<Mutex<ProfileManager>>>,
+) -> Result<String, String> {
+    let latest_bench = {
+        let mgr = records.lock().unwrap_or_else(|e| e.into_inner());
+        mgr.snapshot().benchmark_history.into_iter().next()
+    };
+    let privacy = {
+        let pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
+        pm.preferences().privacy_mode
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        specs::export_full_pc_report_html(latest_bench.as_ref(), privacy)
+    })
+    .await
+    .map_err(|e| format!("Failed to export HTML report: {e}"))?
+}
+
+#[tauri::command]
 async fn get_security_readiness() -> Result<SecurityReadinessReport, String> {
     tauri::async_runtime::spawn_blocking(security::get_security_readiness)
         .await
@@ -2108,6 +2128,7 @@ pub fn run() {
             list_physical_disk_health,
             run_ssd_retrim,
             get_hardware_rig_specs,
+            export_pc_report_html,
             get_security_readiness,
             list_config_backups,
             create_config_backup,

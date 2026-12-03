@@ -177,3 +177,176 @@ fn query_hardware_specs() -> HardwareRigSpecs {
 pub fn get_hardware_rig_specs() -> HardwareRigSpecs {
     CACHED_SPECS.get_or_init(query_hardware_specs).clone()
 }
+
+fn escape_html(s: &str) -> String {
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+/// Exports a sleek standalone Dark OLED HTML PC Diagnostics Report to `%USERPROFILE%\Downloads\`
+/// (respects Privacy Mode by omitting IPv4/Gateway when `privacy_mode` is true).
+pub fn export_full_pc_report_html(
+    latest_bench: Option<&crate::records::FullBenchmarkRecord>,
+    privacy_mode: bool,
+) -> Result<String, String> {
+    let specs = get_hardware_rig_specs();
+    let disks = crate::storage::list_physical_disk_health();
+    let sec = crate::security::get_security_readiness();
+    let nic = crate::network::get_network_adapter_diagnostics();
+
+    let downloads = std::env::var("USERPROFILE")
+        .map(|u| std::path::PathBuf::from(u).join("Downloads"))
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let _ = std::fs::create_dir_all(&downloads);
+
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let file_path = downloads.join(format!("ZeroNoise_PC_Report_{ts}.html"));
+
+    let disk_rows: String = disks
+        .iter()
+        .map(|d| {
+            let life = d
+                .lifespan_remaining_percent
+                .map(|l| format!("{l}%"))
+                .unwrap_or_else(|| "N/A".into());
+            let temp = d
+                .temperature_c
+                .map(|t| format!("{t}°C"))
+                .unwrap_or_else(|| "—".into());
+            format!(
+                "<tr><td>{}</td><td>{} · {}</td><td>{:.0} GB</td><td>{}</td><td>{}</td></tr>",
+                escape_html(&d.friendly_name),
+                escape_html(&d.bus_type),
+                escape_html(&d.media_type),
+                d.size_gb,
+                life,
+                temp
+            )
+        })
+        .collect();
+
+    let ac_rows: String = sec
+        .anti_cheats
+        .iter()
+        .map(|a| {
+            format!(
+                "<tr><td>{}</td><td>{}</td><td>{}</td></tr>",
+                escape_html(&a.name),
+                escape_html(&a.status.to_uppercase()),
+                escape_html(&a.summary)
+            )
+        })
+        .collect();
+
+    let nic_html = if let Some(n) = nic {
+        let ip = if privacy_mode { "•••.•••.•••.•••" } else { &n.ipv4 };
+        format!(
+            "<p><strong>{}</strong> ({}) · IP: <code>{}</code> · MTU: {} — {}</p>",
+            escape_html(&n.name),
+            escape_html(&n.link_speed_label),
+            escape_html(ip),
+            n.mtu,
+            escape_html(&n.speed_note)
+        )
+    } else {
+        "<p>No active network adapter detected.</p>".into()
+    };
+
+    let bench_html = if let Some(b) = latest_bench {
+        format!(
+            "<div class='grid'>
+                <div class='kpi'><span>Overall Rig Score</span><strong>{} ({})</strong></div>
+                <div class='kpi'><span>CPU Single / Multi</span><strong>{} / {}</strong></div>
+                <div class='kpi'><span>RAM Copy / Latency</span><strong>{} GB/s · {} ns</strong></div>
+                <div class='kpi'><span>GPU 3D Avg / 1% Low</span><strong>{} / {} FPS</strong></div>
+             </div>",
+            b.overall_score,
+            escape_html(&b.tier),
+            b.cpu_single_score,
+            b.cpu_multi_score,
+            b.ram_copy_gbs,
+            b.ram_latency_ns,
+            b.gpu_avg_fps,
+            b.gpu_low1_fps
+        )
+    } else {
+        "<p>No saved benchmark run yet.</p>".into()
+    };
+
+    let ram_clock = specs
+        .ram_speed_mhz
+        .map(|m| format!(" @ {m} MHz"))
+        .unwrap_or_default();
+
+    let html = format!(
+        r#"<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>ZeroNoise PC Diagnostics Report</title>
+<style>
+body{{margin:0;padding:32px;background:#09090b;color:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}}
+.wrap{{max-width:860px;margin:0 auto}}
+h1{{margin:0 0 4px;font-size:24px;color:#34d399}}
+.sub{{color:#a1a1aa;font-size:13px;margin-bottom:24px}}
+.card{{background:#121217;border:1px solid #27272a;border-radius:14px;padding:18px 20px;margin-bottom:16px}}
+h2{{margin:0 0 12px;font-size:15px;color:#e4e4e7}}
+table{{width:100%;border-collapse:collapse;font-size:13px}}
+td,th{{text-align:left;padding:8px 10px;border-bottom:1px solid #27272a}}
+th{{color:#a1a1aa;font-weight:600;font-size:11px;text-transform:uppercase}}
+.grid{{display:grid;grid-template-columns:repeat(2,1fr);gap:12px}}
+.kpi{{background:#09090b;border:1px solid #27272a;border-radius:10px;padding:12px}}
+.kpi span{{display:block;font-size:11px;color:#a1a1aa;text-transform:uppercase}}
+.kpi strong{{font-size:18px;color:#34d399;font-family:monospace}}
+</style></head><body><div class="wrap">
+<h1>ZeroNoise PC Diagnostics Report</h1>
+<div class="sub">Generated by ZeroNoise v1.2.0 · 100% Anti-Cheat Safe</div>
+<div class="card"><h2>Hardware &amp; XMP Status</h2><table>
+<tr><th>CPU</th><td>{}</td></tr>
+<tr><th>GPU</th><td>{} (Driver {})</td></tr>
+<tr><th>RAM</th><td>{:.0} GB {}{} ({} sticks) — {}</td></tr>
+<tr><th>Motherboard</th><td>{} (BIOS {})</td></tr>
+<tr><th>OS</th><td>{}</td></tr>
+</table></div>
+<div class="card"><h2>Latest Benchmark</h2>{}</div>
+<div class="card"><h2>Storage Health (S.M.A.R.T.)</h2><table>
+<tr><th>Drive</th><th>Type</th><th>Size</th><th>Health / Life</th><th>Temp</th></tr>{}
+</table></div>
+<div class="card"><h2>Anti-Cheat Readiness</h2><table>
+<tr><th>Anti-Cheat</th><th>Status</th><th>Summary</th></tr>{}
+</table></div>
+<div class="card"><h2>Active Network</h2>{}</div>
+</div></body></html>"#,
+        escape_html(&specs.cpu_name),
+        escape_html(&specs.gpu_name),
+        escape_html(&specs.gpu_driver_version),
+        specs.ram_total_gb,
+        escape_html(&specs.ram_type),
+        ram_clock,
+        specs.ram_sticks,
+        escape_html(&specs.xmp_note),
+        escape_html(&specs.motherboard),
+        escape_html(&specs.bios_version),
+        escape_html(&specs.os_name),
+        bench_html,
+        disk_rows,
+        ac_rows,
+        nic_html
+    );
+
+    std::fs::write(&file_path, html)
+        .map_err(|e| format!("Failed to save HTML report: {e}"))?;
+
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{}", file_path.display()))
+            .creation_flags(0x0800_0000)
+            .spawn();
+    }
+
+    Ok(file_path.to_string_lossy().to_string())
+}

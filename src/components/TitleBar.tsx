@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
+  Eye,
+  EyeOff,
   Minus,
   Search,
   Settings2,
@@ -19,10 +21,12 @@ interface TitleBarProps {
   version: string;
   isElevated: boolean;
   focusActive: boolean;
+  privacyMode?: boolean;
   identity: UserIdentity;
   profiles: UserProfile[];
   activeProfileId: string;
   onQuickSwitchProfile: (profileId: string) => void;
+  onTogglePrivacyMode?: () => void;
   onNavigate: (tab: NavTab) => void;
   onOpenSearch: () => void;
 }
@@ -34,10 +38,12 @@ export function TitleBar({
   version,
   isElevated,
   focusActive,
+  privacyMode,
   identity,
   profiles,
   activeProfileId,
   onQuickSwitchProfile,
+  onTogglePrivacyMode,
   onNavigate,
   onOpenSearch,
 }: TitleBarProps) {
@@ -146,7 +152,7 @@ export function TitleBar({
               )}
             </div>
             <span className="text-[11.5px] font-medium max-w-[100px] truncate">
-              {identity.username}
+              {privacyMode ? "Streamer" : identity.username}
             </span>
             {activeProfile && (
               <span className="hidden sm:inline text-[10px] text-emerald-400/90 border-l border-white/[0.1] pl-2 max-w-[110px] truncate">
@@ -231,6 +237,30 @@ export function TitleBar({
             </div>
           )}
         </div>
+
+        {/* Quick Stream / Privacy Mode Toggle */}
+        {onTogglePrivacyMode && (
+          <button
+            type="button"
+            onClick={onTogglePrivacyMode}
+            title={
+              privacyMode
+                ? "Stream / Privacy Mode ON (Hides IPs, HWIDs & Username)"
+                : "Enable Stream / Privacy Mode (Hide IPs, HWIDs & Username)"
+            }
+            className={`w-7 h-7 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+              privacyMode
+                ? "bg-cyan-500/20 border-cyan-400/45 text-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.25)]"
+                : "bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
+            }`}
+          >
+            {privacyMode ? (
+              <EyeOff className="w-3.5 h-3.5" />
+            ) : (
+              <Eye className="w-3.5 h-3.5" />
+            )}
+          </button>
+        )}
 
         {/* Compact UAC Shield Icon */}
         <div

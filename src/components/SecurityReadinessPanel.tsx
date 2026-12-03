@@ -22,7 +22,19 @@ import type {
 
 interface SecurityReadinessPanelProps {
   previewMode?: boolean;
+  privacyMode?: boolean;
   onNotify: (kind: "success" | "info" | "error", text: string) => void;
+}
+
+function detectExceptionBadge(detail: string): string | null {
+  const low = detail.toLowerCase();
+  if (low.includes("0xc0000005")) return "0xc0000005 · Access Violation";
+  if (low.includes("0xc0000409")) return "0xc0000409 · Stack Overrun";
+  if (low.includes("0xc00000fd")) return "0xc00000fd · Stack Overflow";
+  if (low.includes("0x80000003")) return "0x80000003 · Breakpoint";
+  if (low.includes("0xc000001d")) return "0xc000001d · Illegal Instruction";
+  if (low.includes("0xe06d7363")) return "0xe06d7363 · C++ Exception";
+  return null;
 }
 
 const isTauriRuntime = () =>
@@ -140,6 +152,7 @@ function maskHardwareValue(value: string): string {
 
 export function SecurityReadinessPanel({
   previewMode,
+  privacyMode,
   onNotify,
 }: SecurityReadinessPanelProps) {
   const [report, setReport] = useState<SecurityReadinessReport | null>(
@@ -416,19 +429,31 @@ export function SecurityReadinessPanel({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={() => setRevealIds((v) => !v)}
+              onClick={() => {
+                if (privacyMode) {
+                  onNotify("info", "Disable Stream / Privacy Mode to reveal hardware IDs.");
+                  return;
+                }
+                setRevealIds((v) => !v);
+              }}
               className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium border transition-colors cursor-pointer ${
-                revealIds
+                revealIds && !privacyMode
                   ? "bg-amber-500/15 border-amber-500/30 text-amber-200 hover:bg-amber-500/20"
                   : "bg-white/[0.04] border-white/[0.08] text-zinc-200 hover:bg-white/[0.08]"
               }`}
             >
-              {revealIds ? (
+              {revealIds && !privacyMode ? (
                 <EyeOff className="w-3.5 h-3.5" />
               ) : (
                 <Eye className="w-3.5 h-3.5" />
               )}
-              <span>{revealIds ? "Hide IDs" : "Reveal IDs"}</span>
+              <span>
+                {privacyMode
+                  ? "Privacy Locked"
+                  : revealIds
+                  ? "Hide IDs"
+                  : "Reveal IDs"}
+              </span>
             </button>
 
             <button
@@ -451,9 +476,10 @@ export function SecurityReadinessPanel({
         <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] divide-y divide-white/[0.05]">
           {report && report.hardwareIds.length > 0 ? (
             report.hardwareIds.map((item) => {
-              const displayVal = revealIds
-                ? item.value
-                : maskHardwareValue(item.value);
+              const displayVal =
+                revealIds && !privacyMode
+                  ? item.value
+                  : maskHardwareValue(item.value);
               const isCopied = copiedKey === item.label;
               return (
                 <div
@@ -534,6 +560,28 @@ export function SecurityReadinessPanel({
                 {f.label}
               </button>
             ))}
+            {crashEvents.length > 0 && (
+              <button
+                type="button"
+                onClick={async () => {
+                  const text = crashEvents
+                    .map(
+                      (ev) =>
+                        `[${ev.timestamp}] [ID ${ev.eventId}] ${ev.summary}\n${ev.detail}`
+                    )
+                    .join("\n\n");
+                  await handleCopySingle("all crash logs", text);
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-200 cursor-pointer"
+              >
+                {copiedKey === "all crash logs" ? (
+                  <Check className="w-3 h-3 text-emerald-400" />
+                ) : (
+                  <Copy className="w-3 h-3" />
+                )}
+                <span>{copiedKey === "all crash logs" ? "Copied" : "Copy All"}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={loadCrashes}
@@ -571,44 +619,69 @@ export function SecurityReadinessPanel({
             );
           }
           return (
-            <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] divide-y divide-white/[0.05] max-h-[300px] overflow-y-auto">
-              {filtered.map((ev, idx) => (
-                <div
-                  key={`${ev.timestamp}-${ev.eventId}-${idx}`}
-                  className="px-4 py-3 space-y-1"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span
-                        className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold border ${
-                          ev.category === "gpu_tdr"
-                            ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+            <div className="rounded-xl bg-white/[0.02] border border-white/[0.06] divide-y divide-white/[0.05] max-h-[320px] overflow-y-auto">
+              {filtered.map((ev, idx) => {
+                const excBadge = detectExceptionBadge(ev.detail);
+                const rowKey = `crash-${idx}-${ev.timestamp}`;
+                const rowText = `[${ev.timestamp}] [Event ID ${ev.eventId}] ${ev.summary}\n${ev.detail}`;
+                return (
+                  <div
+                    key={`${ev.timestamp}-${ev.eventId}-${idx}`}
+                    className="px-4 py-3 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span
+                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono uppercase font-semibold border ${
+                            ev.category === "gpu_tdr"
+                              ? "bg-amber-500/15 text-amber-300 border-amber-500/30"
+                              : ev.category === "bsod_power"
+                              ? "bg-rose-500/20 text-rose-300 border-rose-500/35"
+                              : "bg-red-500/12 text-red-300 border-red-500/25"
+                          }`}
+                        >
+                          {ev.category === "gpu_tdr"
+                            ? "GPU TDR"
                             : ev.category === "bsod_power"
-                            ? "bg-rose-500/20 text-rose-300 border-rose-500/35"
-                            : "bg-red-500/12 text-red-300 border-red-500/25"
-                        }`}
-                      >
-                        {ev.category === "gpu_tdr"
-                          ? "GPU TDR"
-                          : ev.category === "bsod_power"
-                          ? "BSOD / Power"
-                          : `ID ${ev.eventId}`}
-                      </span>
-                      <span className="text-[12.5px] font-medium text-zinc-100 truncate">
-                        {ev.summary}
-                      </span>
+                            ? "BSOD / Power"
+                            : `ID ${ev.eventId}`}
+                        </span>
+                        <span className="text-[12.5px] font-medium text-zinc-100 truncate">
+                          {ev.summary}
+                        </span>
+                        {excBadge && (
+                          <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-amber-500/10 text-amber-300 border border-amber-500/25">
+                            {excBadge}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11px] font-mono text-zinc-500">
+                          {ev.timestamp}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => handleCopySingle(rowKey, rowText)}
+                          title="Copy crash details"
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.07] text-zinc-300 cursor-pointer"
+                        >
+                          {copiedKey === rowKey ? (
+                            <Check className="w-3 h-3 text-emerald-400" />
+                          ) : (
+                            <Copy className="w-3 h-3" />
+                          )}
+                          <span>{copiedKey === rowKey ? "Copied" : "Copy"}</span>
+                        </button>
+                      </div>
                     </div>
-                    <span className="text-[11px] font-mono text-zinc-500 shrink-0">
-                      {ev.timestamp}
-                    </span>
+                    {ev.detail && (
+                      <p className="text-[11px] text-zinc-400 leading-relaxed line-clamp-2">
+                        {ev.detail}
+                      </p>
+                    )}
                   </div>
-                  {ev.detail && (
-                    <p className="text-[11px] text-zinc-400 leading-relaxed line-clamp-2">
-                      {ev.detail}
-                    </p>
-                  )}
-                </div>
-              ))}
+                );
+              })}
             </div>
           );
         })()}

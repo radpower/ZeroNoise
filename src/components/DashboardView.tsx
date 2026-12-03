@@ -16,6 +16,7 @@ import {
   Wrench,
   XCircle,
 } from "lucide-react";
+import { AnimatedNumber } from "./AnimatedNumber";
 import { Sparkline } from "./Sparkline";
 import { RigSpecsModal } from "./RigSpecsModal";
 import type {
@@ -216,7 +217,7 @@ export function DashboardView({
       )}
 
       {/* Row 1: Clean 3-Column Primary Telemetry (CPU, RAM, GPU) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 stagger-grid">
         {/* CPU */}
         <div className="glass-panel glass-panel-hover rounded-2xl p-5 flex flex-col justify-between">
           <div>
@@ -391,7 +392,7 @@ export function DashboardView({
                   />
                 </svg>
                 <span className="absolute text-lg font-bold font-mono tabular-nums text-zinc-100">
-                  {score}
+                  <AnimatedNumber value={score} durationMs={480} />
                 </span>
               </div>
 

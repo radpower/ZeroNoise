@@ -17,6 +17,7 @@ import type {
 
 interface BufferbloatCardProps {
   previewMode?: boolean;
+  privacyMode?: boolean;
   onNotify: (kind: "success" | "info" | "error", text: string) => void;
 }
 
@@ -38,6 +39,7 @@ const PREVIEW_NIC: NetworkAdapterDiagnostics = {
 
 export function BufferbloatCard({
   previewMode,
+  privacyMode,
   onNotify,
 }: BufferbloatCardProps) {
   const [nic, setNic] = useState<NetworkAdapterDiagnostics | null>(
@@ -179,8 +181,8 @@ export function BufferbloatCard({
           </div>
 
           <div className="flex items-center gap-3 font-mono text-[11px] text-zinc-400">
-            <span>IP {nic.ipv4}</span>
-            <span>GW {nic.gateway}</span>
+            <span>IP {privacyMode ? "•••.•••.•••.•••" : nic.ipv4}</span>
+            <span>GW {privacyMode ? "•••.•••.•••.•••" : nic.gateway}</span>
             <span>MTU {nic.mtu}</span>
           </div>
         </div>

@@ -232,7 +232,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "1.1.0",
+    version: "1.2.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -847,7 +847,7 @@ export default function App() {
     await invoke("toggle_mini_overlay");
   }, []);
 
-  // Apply customizable OLED Accent Theme live to the root element
+  // Apply customizable OLED Accent Theme & Reduced Motion live to the root element
   useEffect(() => {
     const theme = profilesState?.preferences.accentTheme ?? "emerald";
     if (theme === "emerald") {
@@ -855,7 +855,52 @@ export default function App() {
     } else {
       document.documentElement.dataset.theme = theme;
     }
-  }, [profilesState?.preferences.accentTheme]);
+    if (profilesState?.preferences.reducedMotion) {
+      document.documentElement.dataset.reducedMotion = "true";
+    } else {
+      delete document.documentElement.dataset.reducedMotion;
+    }
+  }, [
+    profilesState?.preferences.accentTheme,
+    profilesState?.preferences.reducedMotion,
+  ]);
+
+  const handleTogglePrivacyMode = useCallback(async () => {
+    if (!profilesState || !isTauriRuntime()) return;
+    const nextPrivacy = !profilesState.preferences.privacyMode;
+    try {
+      const snap = await invoke<ProfilesStateSnapshot>("update_app_preferences", {
+        preferences: {
+          ...profilesState.preferences,
+          privacyMode: nextPrivacy,
+        },
+      });
+      setProfilesState(snap);
+      showToast(
+        "info",
+        nextPrivacy
+          ? "Stream / Privacy Mode enabled — sensitive IDs & IPs hidden."
+          : "Stream / Privacy Mode disabled."
+      );
+    } catch {
+      // ignore
+    }
+  }, [profilesState, showToast]);
+
+  // Lightweight GPU-composited cursor spotlight tracking on .glass-panel cards (0% CPU when mouse idle)
+  const handleSpotlightMove = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      if (profilesState?.preferences.reducedMotion) return;
+      const target = (e.target as HTMLElement | null)?.closest?.(
+        ".glass-panel"
+      ) as HTMLElement | null;
+      if (!target) return;
+      const rect = target.getBoundingClientRect();
+      target.style.setProperty("--mx", `${e.clientX - rect.left}px`);
+      target.style.setProperty("--my", `${e.clientY - rect.top}px`);
+    },
+    [profilesState?.preferences.reducedMotion]
+  );
 
   const handleQuickLaunchGame = useCallback(
     async (gameId: string) => {
@@ -900,12 +945,14 @@ export default function App() {
         version={envInfo.version}
         isElevated={envInfo.isElevated}
         focusActive={Boolean(focusStatus?.active)}
+        privacyMode={Boolean(profilesState?.preferences.privacyMode)}
         identity={
           profilesState?.identity ?? { username: "Player", avatarDataUrl: null }
         }
         profiles={profilesState?.profiles ?? []}
         activeProfileId={profilesState?.activeProfileId ?? ""}
         onQuickSwitchProfile={handleQuickSwitchProfile}
+        onTogglePrivacyMode={handleTogglePrivacyMode}
         onNavigate={setActiveTab}
         onOpenSearch={() => setSearchOpen(true)}
       />
@@ -967,7 +1014,10 @@ export default function App() {
           onCheckUpdates={() => checkForAppUpdates(false)}
         />
 
-        <main className="flex-1 overflow-y-auto px-7 py-6">
+        <main
+          onMouseMove={handleSpotlightMove}
+          className="flex-1 overflow-y-auto px-7 py-6"
+        >
           {activeTab === "dashboard" && (
             <DashboardView
               metrics={metrics}

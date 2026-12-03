@@ -240,6 +240,8 @@ export interface AppPreferences {
   discordRpcEnabled?: boolean;
   discordAppId?: string | null;
   crosshair?: CrosshairSettings;
+  privacyMode?: boolean;
+  reducedMotion?: boolean;
 }
 
 export interface UserProfile {

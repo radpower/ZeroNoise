@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import {
   Activity,
   DownloadCloud,
@@ -63,6 +64,22 @@ export function Sidebar({
   availableUpdateVersion,
   onCheckUpdates,
 }: SidebarProps) {
+  const navRef = useRef<HTMLElement | null>(null);
+  const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const [indicator, setIndicator] = useState<{ top: number; height: number } | null>(null);
+
+  useEffect(() => {
+    const navEl = navRef.current;
+    const btnEl = itemRefs.current[activeTab];
+    if (!navEl || !btnEl) return;
+    const navRect = navEl.getBoundingClientRect();
+    const btnRect = btnEl.getBoundingClientRect();
+    setIndicator({
+      top: btnRect.top - navRect.top,
+      height: btnRect.height,
+    });
+  }, [activeTab]);
+
   const handleQuit = async () => {
     if (!isTauriRuntime()) return;
     await invoke("quit_app");
@@ -70,8 +87,22 @@ export function Sidebar({
 
   return (
     <aside className="w-52 shrink-0 border-r border-white/[0.06] bg-[#09090B] flex flex-col justify-between px-3 py-4">
-      {/* Clean Grouped Navigation */}
-      <nav className="space-y-6">
+      {/* Clean Grouped Navigation with Spring Sliding Active Pill */}
+      <nav ref={navRef} className="relative space-y-6">
+        {indicator && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0 right-0 rounded-xl bg-white/[0.07] border border-white/[0.06]"
+            style={{
+              height: `${indicator.height}px`,
+              transform: `translateY(${indicator.top}px)`,
+              transition:
+                "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), height 200ms ease",
+            }}
+          >
+            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]" />
+          </div>
+        )}
         {NAV_GROUPS.map((group) => (
           <div key={group.title} className="space-y-1">
             <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
@@ -85,23 +116,22 @@ export function Sidebar({
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    itemRefs.current[item.id] = el;
+                  }}
                   type="button"
                   title={`${item.label} (${item.shortcut})`}
                   onClick={() => onSelectTab(item.id)}
-                  className={`relative w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-all duration-150 cursor-pointer ${
+                  className={`relative z-10 w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-colors duration-150 cursor-pointer ${
                     isActive
-                      ? "bg-white/[0.07] text-zinc-100"
+                      ? "text-zinc-100"
                       : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]"
                   }`}
                 >
-                  {isActive && (
-                    <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full bg-emerald-400" />
-                  )}
-
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Icon
-                      className={`w-4 h-4 shrink-0 transition-colors ${
-                        isActive ? "text-emerald-400" : "text-zinc-500"
+                      className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
+                        isActive ? "text-emerald-400 scale-105" : "text-zinc-500"
                       }`}
                     />
                     <span className="text-[13px] font-medium truncate">

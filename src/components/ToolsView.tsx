@@ -611,7 +611,11 @@ export function ToolsView({
           <OoklaSpeedtestCard previewMode={previewMode} onNotify={onNotify} />
 
           {/* Active Network Adapter Link & Bufferbloat Latency-Under-Load Grade */}
-          <BufferbloatCard previewMode={previewMode} onNotify={onNotify} />
+          <BufferbloatCard
+            previewMode={previewMode}
+            privacyMode={Boolean(preferences?.privacyMode)}
+            onNotify={onNotify}
+          />
 
           {/* Continuous Packet Loss & Live Ping Monitor */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
@@ -1675,7 +1679,11 @@ export function ToolsView({
       {/* TAB 5: ANTI-CHEAT READINESS & READ-ONLY HARDWARE ID VIEWER          */}
       {/* =================================================================== */}
       {subTab === "security" && (
-        <SecurityReadinessPanel previewMode={previewMode} onNotify={onNotify} />
+        <SecurityReadinessPanel
+          previewMode={previewMode}
+          privacyMode={Boolean(preferences?.privacyMode)}
+          onNotify={onNotify}
+        />
       )}
 
       {/* Subtle Safety Footnote */}

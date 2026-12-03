@@ -350,21 +350,24 @@ mod win_impl {
         let adv = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
         let copilot_policy = r"SOFTWARE\Policies\Microsoft\Windows\WindowsCopilot";
         let dsh_policy = r"SOFTWARE\Policies\Microsoft\Dsh";
+        let feeds = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Feeds";
 
         if disable {
-            // Official Windows 11 policy that Explorer does NOT overwrite
-            write_dword(HKEY_LOCAL_MACHINE, dsh_policy, "AllowNewsAndInterests", 0)?;
-            write_dword(HKEY_LOCAL_MACHINE, copilot_policy, "TurnOffWindowsCopilot", 1)?;
+            // Official HKCU user keys work cleanly on Windows 10 & Windows 11 22H2–24H2 without UCPD Access Denied
+            write_dword(HKEY_CURRENT_USER, adv, "TaskbarDa", 0)?;
+            write_dword(HKEY_CURRENT_USER, adv, "ShowCopilotButton", 0)?;
             write_dword(HKEY_CURRENT_USER, copilot_policy, "TurnOffWindowsCopilot", 1)?;
-            // Best-effort legacy/user taskbar keys (Windows 11 22H2/23H2)
-            let _ = write_dword(HKEY_CURRENT_USER, adv, "TaskbarDa", 0);
-            let _ = write_dword(HKEY_CURRENT_USER, adv, "ShowCopilotButton", 0);
+            let _ = write_dword(HKEY_CURRENT_USER, feeds, "ShellFeedsTaskbarViewMode", 2);
+            // Best-effort HKLM policies (Windows 11 24H2 UCPD may protect HKLM\Dsh with Access Denied)
+            let _ = write_dword(HKEY_LOCAL_MACHINE, dsh_policy, "AllowNewsAndInterests", 0);
+            let _ = write_dword(HKEY_LOCAL_MACHINE, copilot_policy, "TurnOffWindowsCopilot", 1);
         } else {
-            delete_value_if_exists(HKEY_LOCAL_MACHINE, dsh_policy, "AllowNewsAndInterests")?;
-            delete_value_if_exists(HKEY_LOCAL_MACHINE, copilot_policy, "TurnOffWindowsCopilot")?;
-            delete_value_if_exists(HKEY_CURRENT_USER, copilot_policy, "TurnOffWindowsCopilot")?;
-            let _ = write_dword(HKEY_CURRENT_USER, adv, "TaskbarDa", 1);
-            let _ = write_dword(HKEY_CURRENT_USER, adv, "ShowCopilotButton", 1);
+            write_dword(HKEY_CURRENT_USER, adv, "TaskbarDa", 1)?;
+            write_dword(HKEY_CURRENT_USER, adv, "ShowCopilotButton", 1)?;
+            let _ = delete_value_if_exists(HKEY_CURRENT_USER, copilot_policy, "TurnOffWindowsCopilot");
+            let _ = write_dword(HKEY_CURRENT_USER, feeds, "ShellFeedsTaskbarViewMode", 0);
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, dsh_policy, "AllowNewsAndInterests");
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, copilot_policy, "TurnOffWindowsCopilot");
         }
         Ok(())
     }
@@ -1093,10 +1096,10 @@ mod win_impl {
                 id: "disable_widgets_copilot".into(),
                 category: "privacy".into(),
                 title: "Disable Taskbar Widgets & Copilot".into(),
-                description: "Applies official Windows 11 policies to disable Widgets and Copilot persistently without Explorer reverting them.".into(),
-                registry_hint: r"HKLM\...\Dsh\AllowNewsAndInterests = 0 & TurnOffWindowsCopilot = 1".into(),
+                description: "Disables Windows 11 Taskbar Widgets and Copilot via user & policy keys cleanly without Access Denied errors.".into(),
+                registry_hint: r"HKCU\...\TaskbarDa = 0 & TurnOffWindowsCopilot = 1".into(),
                 enabled: is_widgets_copilot_disabled(),
-                requires_admin: true,
+                requires_admin: false,
                 apply_mode: "explorer".into(),
             },
             DebloatTweakStatus {

@@ -522,8 +522,70 @@ export function ProfilesView({
                   }`}
                 >
                   <span
-                    className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-0.75 ${
+                    className={`toggle-spring block w-4 h-4 rounded-full bg-white shadow absolute top-0.75 ${
                       prefs.discordRpcEnabled
+                        ? "translate-x-5"
+                        : "translate-x-0.75"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Stream / Privacy Safe Mode */}
+              <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    Stream / Privacy Safe Mode
+                  </div>
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
+                    Masks your username, local IPv4/Gateway, and locks Hardware IDs hidden across the entire app.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUpdatePrefs({
+                      privacyMode: !prefs.privacyMode,
+                    })
+                  }
+                  className={`w-10.5 h-5.5 rounded-full transition-colors relative cursor-pointer ${
+                    prefs.privacyMode ? "bg-emerald-500" : "bg-zinc-700"
+                  }`}
+                >
+                  <span
+                    className={`toggle-spring block w-4 h-4 rounded-full bg-white shadow absolute top-0.75 ${
+                      prefs.privacyMode
+                        ? "translate-x-5"
+                        : "translate-x-0.75"
+                    }`}
+                  />
+                </button>
+              </div>
+
+              {/* Reduced Motion Accessibility / Purist Toggle */}
+              <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    Reduced Motion Mode
+                  </div>
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
+                    Disables spring animations, staggered reveals, rolling counters, and spotlight effects instantly.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleUpdatePrefs({
+                      reducedMotion: !prefs.reducedMotion,
+                    })
+                  }
+                  className={`w-10.5 h-5.5 rounded-full transition-colors relative cursor-pointer ${
+                    prefs.reducedMotion ? "bg-emerald-500" : "bg-zinc-700"
+                  }`}
+                >
+                  <span
+                    className={`toggle-spring block w-4 h-4 rounded-full bg-white shadow absolute top-0.75 ${
+                      prefs.reducedMotion
                         ? "translate-x-5"
                         : "translate-x-0.75"
                     }`}
