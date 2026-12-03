@@ -308,16 +308,8 @@ fn apply_overlay_layout(app: &AppHandle, settings: &OverlaySettings) {
     }
 }
 
-fn apply_crosshair_window(app: &AppHandle, ch: &CrosshairSettings) {
-    let Some(win) = app.get_webview_window("crosshair") else {
-        return;
-    };
+fn apply_crosshair_position(win: &tauri::WebviewWindow, ch: &CrosshairSettings) {
     let size: f64 = 260.0;
-    let _ = win.set_shadow(false);
-    let _ = win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
-    let _ = win.set_ignore_cursor_events(true);
-    let _ = win.set_always_on_top(true);
-
     if let Ok(Some(monitor)) = win.primary_monitor().or_else(|_| win.current_monitor()) {
         let scale = monitor.scale_factor();
         let mon_pos = monitor.position();
@@ -331,10 +323,28 @@ fn apply_crosshair_window(app: &AppHandle, ch: &CrosshairSettings) {
         let y = base_y + (mon_h - size) / 2.0 + (ch.offset_y as f64);
         let _ = win.set_position(tauri::LogicalPosition::new(x, y));
     }
+}
+
+fn apply_crosshair_window(app: &AppHandle, ch: &CrosshairSettings) {
+    let Some(win) = app.get_webview_window("crosshair") else {
+        return;
+    };
+    let was_visible = win.is_visible().unwrap_or(false);
+    if !was_visible && ch.enabled {
+        let _ = win.set_shadow(false);
+        let _ = win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+        let _ = win.set_ignore_cursor_events(true);
+        let _ = win.set_always_on_top(true);
+    }
+
+    apply_crosshair_position(&win, ch);
 
     if ch.enabled {
-        let _ = win.show();
-    } else {
+        if !was_visible {
+            let _ = win.show();
+        }
+        let _ = win.emit("crosshair-settings-changed", ch);
+    } else if was_visible {
         let _ = win.hide();
     }
 }
@@ -998,6 +1008,24 @@ fn update_app_preferences(
     let _ = app.emit("crosshair-settings-changed", &updated_prefs.crosshair);
     let _ = app.emit("profiles-changed", &snapshot);
     Ok(snapshot)
+}
+
+#[tauri::command]
+fn preview_crosshair_settings(app: AppHandle, crosshair: CrosshairSettings) {
+    if let Some(win) = app.get_webview_window("crosshair") {
+        if crosshair.enabled {
+            apply_crosshair_position(&win, &crosshair);
+            if !win.is_visible().unwrap_or(false) {
+                let _ = win.set_shadow(false);
+                let _ = win.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+                let _ = win.set_ignore_cursor_events(true);
+                let _ = win.set_always_on_top(true);
+                let _ = win.show();
+            }
+            let _ = win.emit("crosshair-settings-changed", &crosshair);
+        }
+    }
+    let _ = app.emit("crosshair-settings-changed", &crosshair);
 }
 
 #[tauri::command]
@@ -2074,6 +2102,7 @@ pub fn run() {
             import_profile_json,
             update_user_identity,
             update_app_preferences,
+            preview_crosshair_settings,
             update_crosshair_settings,
             toggle_crosshair_overlay,
             get_network_adapter_diagnostics,

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Check,
@@ -12,6 +12,48 @@ import {
 } from "lucide-react";
 import { CrosshairSvg, DEFAULT_CROSSHAIR } from "./CrosshairSvg";
 import type { CrosshairSettings, ProfilesStateSnapshot } from "../types/system";
+
+interface SliderRowProps {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  unit?: string;
+  onChange: (val: number) => void;
+  onCommitEnd?: () => void;
+}
+
+function SliderRow({
+  label,
+  value,
+  min,
+  max,
+  unit = "px",
+  onChange,
+  onCommitEnd,
+}: SliderRowProps) {
+  return (
+    <div className="space-y-1">
+      <div className="flex items-center justify-between text-[11.5px]">
+        <span className="text-zinc-400">{label}</span>
+        <span className="font-mono text-zinc-200 tabular-nums">
+          {value}
+          {unit}
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        value={value}
+        onChange={(e) => onChange(Number(e.target.value))}
+        onPointerUp={onCommitEnd}
+        onKeyUp={onCommitEnd}
+        className="w-full accent-emerald-500 h-1.5 bg-white/10 rounded-lg cursor-pointer"
+      />
+    </div>
+  );
+}
 
 interface CrosshairStudioPanelProps {
   crosshair?: CrosshairSettings;
@@ -157,8 +199,8 @@ export function CrosshairStudioPanel({
   onProfilesStateChange,
   onNotify,
 }: CrosshairStudioPanelProps) {
-  const [local, setLocal] = useState<CrosshairSettings>(
-    crosshair ?? DEFAULT_CROSSHAIR
+  const [local, setLocal] = useState<CrosshairSettings>(() =>
+    crosshair ? { ...DEFAULT_CROSSHAIR, ...crosshair } : DEFAULT_CROSSHAIR
   );
   const [previewBg, setPreviewBg] = useState<"dark" | "bright" | "dust" | "grid">(
     "dark"
@@ -167,27 +209,104 @@ export function CrosshairStudioPanel({
   const [importOpen, setImportOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  const current: CrosshairSettings = crosshair
-    ? { ...DEFAULT_CROSSHAIR, ...crosshair, ...local }
-    : local;
+  const latestRef = useRef<CrosshairSettings>(local);
+  const saveTimerRef = useRef<number | null>(null);
+  const rafPreviewRef = useRef<number | null>(null);
+  const lastLocalEditAtRef = useRef<number>(0);
 
-  const commit = async (next: CrosshairSettings) => {
-    setLocal(next);
+  // Sync external updates (e.g., Ctrl+Alt+C global hotkey or profile load) without fighting live drags
+  useEffect(() => {
+    if (!crosshair) return;
+    if (Date.now() - lastLocalEditAtRef.current < 450) return;
+    const merged = { ...DEFAULT_CROSSHAIR, ...crosshair };
+    latestRef.current = merged;
+    setLocal(merged);
+  }, [crosshair]);
+
+  useEffect(() => {
+    return () => {
+      if (saveTimerRef.current !== null) window.clearTimeout(saveTimerRef.current);
+      if (rafPreviewRef.current !== null) cancelAnimationFrame(rafPreviewRef.current);
+    };
+  }, []);
+
+  const persistNow = useCallback(
+    async (next: CrosshairSettings) => {
+      if (!isTauriRuntime()) return;
+      try {
+        const snap = await invoke<ProfilesStateSnapshot>(
+          "update_crosshair_settings",
+          { crosshair: next }
+        );
+        onProfilesStateChange?.(snap);
+      } catch {
+        // ignore rapid slider errors
+      }
+    },
+    [onProfilesStateChange]
+  );
+
+  const pushLivePreview = useCallback((next: CrosshairSettings) => {
     if (!isTauriRuntime()) return;
-    try {
-      const snap = await invoke<ProfilesStateSnapshot>(
-        "update_crosshair_settings",
-        { crosshair: next }
-      );
-      onProfilesStateChange?.(snap);
-    } catch {
-      // ignore rapid slider errors
+    if (rafPreviewRef.current !== null) {
+      cancelAnimationFrame(rafPreviewRef.current);
     }
-  };
+    rafPreviewRef.current = requestAnimationFrame(() => {
+      rafPreviewRef.current = null;
+      invoke("preview_crosshair_settings", { crosshair: next }).catch(() => {});
+    });
+  }, []);
 
-  const patch = (partial: Partial<CrosshairSettings>) => {
-    commit({ ...current, ...partial });
-  };
+  const commit = useCallback(
+    async (next: CrosshairSettings) => {
+      lastLocalEditAtRef.current = Date.now();
+      latestRef.current = next;
+      setLocal(next);
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      pushLivePreview(next);
+      await persistNow(next);
+    },
+    [persistNow, pushLivePreview]
+  );
+
+  // Smooth 144Hz live drag path: zero disk I/O during drag, instant overlay sync, debounced disk save
+  const patchLive = useCallback(
+    (partial: Partial<CrosshairSettings>) => {
+      const next: CrosshairSettings = { ...latestRef.current, ...partial };
+      lastLocalEditAtRef.current = Date.now();
+      latestRef.current = next;
+      setLocal(next);
+      pushLivePreview(next);
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+        persistNow(latestRef.current);
+      }, 220);
+    },
+    [persistNow, pushLivePreview]
+  );
+
+  const flushPendingSave = useCallback(() => {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      persistNow(latestRef.current);
+    }
+  }, [persistNow]);
+
+  const patch = useCallback(
+    (partial: Partial<CrosshairSettings>) => {
+      commit({ ...latestRef.current, ...partial });
+    },
+    [commit]
+  );
+
+  const current = local;
 
   const handleToggleOverlay = async () => {
     const nextEnabled = !current.enabled;
@@ -230,40 +349,6 @@ export function CrosshairStudioPanel({
       onNotify("error", "Invalid ZeroNoise crosshair code.");
     }
   };
-
-  const SliderRow = ({
-    label,
-    value,
-    min,
-    max,
-    unit = "px",
-    onChange,
-  }: {
-    label: string;
-    value: number;
-    min: number;
-    max: number;
-    unit?: string;
-    onChange: (val: number) => void;
-  }) => (
-    <div className="space-y-1">
-      <div className="flex items-center justify-between text-[11.5px]">
-        <span className="text-zinc-400">{label}</span>
-        <span className="font-mono text-zinc-200">
-          {value}
-          {unit}
-        </span>
-      </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        value={value}
-        onChange={(e) => onChange(Number(e.target.value))}
-        className="w-full accent-emerald-500 h-1.5 bg-white/10 rounded-lg cursor-pointer"
-      />
-    </div>
-  );
 
   return (
     <div className="glass-panel rounded-2xl p-5 space-y-4">
@@ -313,7 +398,7 @@ export function CrosshairStudioPanel({
             onClick={handleToggleOverlay}
             className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[12px] font-semibold transition-all cursor-pointer ${
               current.enabled
-                ? "bg-emerald-500 text-zinc-950 shadow-[0_0_16px_rgba(16,185,129,0.4)]"
+                ? "bg-emerald-500 text-zinc-950 shadow-md shadow-emerald-500/25"
                 : "bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.09] text-zinc-100"
             }`}
           >
@@ -459,8 +544,9 @@ export function CrosshairStudioPanel({
                   type="color"
                   value={current.color}
                   onChange={(e) =>
-                    patch({ color: e.target.value, presetName: "Custom" })
+                    patchLive({ color: e.target.value, presetName: "Custom" })
                   }
+                  onBlur={flushPendingSave}
                   className="w-6 h-5 rounded bg-transparent border border-white/15 cursor-pointer"
                 />
                 <span className="text-[11px] font-mono text-zinc-300 uppercase">
@@ -497,7 +583,8 @@ export function CrosshairStudioPanel({
               value={current.lineLength}
               min={2}
               max={40}
-              onChange={(v) => patch({ lineLength: v, presetName: "Custom" })}
+              onChange={(v) => patchLive({ lineLength: v, presetName: "Custom" })}
+              onCommitEnd={flushPendingSave}
             />
             <SliderRow
               label="Line Thickness"
@@ -505,15 +592,17 @@ export function CrosshairStudioPanel({
               min={1}
               max={10}
               onChange={(v) =>
-                patch({ lineThickness: v, presetName: "Custom" })
+                patchLive({ lineThickness: v, presetName: "Custom" })
               }
+              onCommitEnd={flushPendingSave}
             />
             <SliderRow
               label="Center Gap"
               value={current.centerGap}
               min={0}
               max={32}
-              onChange={(v) => patch({ centerGap: v, presetName: "Custom" })}
+              onChange={(v) => patchLive({ centerGap: v, presetName: "Custom" })}
+              onCommitEnd={flushPendingSave}
             />
             <SliderRow
               label="Crosshair Opacity"
@@ -521,7 +610,8 @@ export function CrosshairStudioPanel({
               min={10}
               max={100}
               unit="%"
-              onChange={(v) => patch({ opacity: v, presetName: "Custom" })}
+              onChange={(v) => patchLive({ opacity: v, presetName: "Custom" })}
+              onCommitEnd={flushPendingSave}
             />
             <SliderRow
               label="Center Dot Size"
@@ -529,8 +619,9 @@ export function CrosshairStudioPanel({
               min={1}
               max={14}
               onChange={(v) =>
-                patch({ centerDotSize: v, centerDot: true, presetName: "Custom" })
+                patchLive({ centerDotSize: v, centerDot: true, presetName: "Custom" })
               }
+              onCommitEnd={flushPendingSave}
             />
             <SliderRow
               label="Circle Radius"
@@ -538,8 +629,9 @@ export function CrosshairStudioPanel({
               min={4}
               max={48}
               onChange={(v) =>
-                patch({ circleRadius: v, presetName: "Custom" })
+                patchLive({ circleRadius: v, presetName: "Custom" })
               }
+              onCommitEnd={flushPendingSave}
             />
             <SliderRow
               label="Outline Thickness"
@@ -547,12 +639,13 @@ export function CrosshairStudioPanel({
               min={1}
               max={5}
               onChange={(v) =>
-                patch({
+                patchLive({
                   outlineThickness: v,
                   outlineEnabled: true,
                   presetName: "Custom",
                 })
               }
+              onCommitEnd={flushPendingSave}
             />
             <SliderRow
               label="Outline Opacity"
@@ -561,8 +654,9 @@ export function CrosshairStudioPanel({
               max={100}
               unit="%"
               onChange={(v) =>
-                patch({ outlineOpacity: v, presetName: "Custom" })
+                patchLive({ outlineOpacity: v, presetName: "Custom" })
               }
+              onCommitEnd={flushPendingSave}
             />
             <SliderRow
               label="Rotation Angle"
@@ -570,7 +664,8 @@ export function CrosshairStudioPanel({
               min={-45}
               max={45}
               unit="°"
-              onChange={(v) => patch({ rotationDeg: v, presetName: "Custom" })}
+              onChange={(v) => patchLive({ rotationDeg: v, presetName: "Custom" })}
+              onCommitEnd={flushPendingSave}
             />
             <div className="grid grid-cols-2 gap-2.5">
               <SliderRow
@@ -579,7 +674,8 @@ export function CrosshairStudioPanel({
                 min={-150}
                 max={150}
                 unit=""
-                onChange={(v) => patch({ offsetX: v })}
+                onChange={(v) => patchLive({ offsetX: v })}
+                onCommitEnd={flushPendingSave}
               />
               <SliderRow
                 label="Offset Y"
@@ -587,7 +683,8 @@ export function CrosshairStudioPanel({
                 min={-150}
                 max={150}
                 unit=""
-                onChange={(v) => patch({ offsetY: v })}
+                onChange={(v) => patchLive({ offsetY: v })}
+                onCommitEnd={flushPendingSave}
               />
             </div>
           </div>

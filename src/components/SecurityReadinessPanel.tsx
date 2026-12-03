@@ -426,7 +426,22 @@ export function SecurityReadinessPanel({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={async () => {
+                await loadReport();
+                onNotify("success", "Hardware IDs & platform serials rescanned.");
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-200 transition-colors cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              <RefreshCw
+                className={`w-3.5 h-3.5 text-cyan-400 ${loading ? "animate-spin" : ""}`}
+              />
+              <span>{loading ? "Scanning..." : "Scan Again"}</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
