@@ -4,6 +4,7 @@ export type NavTab =
   | "focus"
   | "debloat"
   | "tools"
+  | "benchmark"
   | "profiles";
 
 export type TargetActionMode = "suspend" | "ecoQos";
@@ -446,6 +447,7 @@ export interface PhysicalDiskHealth {
   powerOnHours: number | null;
   readErrors: number | null;
   writeErrors: number | null;
+  smartSource?: string;
 }
 
 export interface HardwareRigSpecs {
@@ -613,13 +615,88 @@ export interface WingetScanResult {
   message: string;
 }
 
-export interface QuickBenchResult {
+export interface ConnectedDeviceInfo {
+  name: string;
+  category: "Monitor" | "Mouse" | "Keyboard" | "Audio" | "Controller" | "Camera" | "USB" | string;
+  detail: string;
+}
+
+export interface SpeedtestHistoryRecord {
+  pingMs: number;
+  jitterMs: number;
+  downloadMbps: number;
+  uploadMbps: number;
+  server: string;
+  timestamp: number;
+}
+
+export interface FullBenchmarkRecord {
+  id: string;
+  timestamp: number;
+  overallScore: number;
+  tier: string;
+  cpuSingleScore: number;
+  cpuMultiScore: number;
+  cpuThreads: number;
+  ramReadGbs: number;
+  ramWriteGbs: number;
+  ramCopyGbs: number;
+  ramLatencyNs: number;
+  diskDrive: string;
+  diskSeqReadMbs: number;
+  diskSeqWriteMbs: number;
+  diskRand4kIops: number;
+  gpuScore: number;
+  gpuAvgFps: number;
+  gpuLow1Fps: number;
+  gpuPeakTempC: number | null;
+  focusModeActive: boolean;
+}
+
+export interface UserRecordsData {
+  reactionBestAvgMs: number | null;
+  reactionBestSingleMs: number | null;
+  reactionTotalRuns: number;
+  speedtestHistory: SpeedtestHistoryRecord[];
+  benchmarkHistory: FullBenchmarkRecord[];
+}
+
+export interface BenchmarkProgressEvent {
+  stage: "cpu_single" | "cpu_multi" | "memory" | "storage" | "done" | string;
+  label: string;
+  progressPercent: number;
+  liveValue: string;
+  gpuTempC: number | null;
+}
+
+export interface CpuBenchMetrics {
   singleCoreScore: number;
   multiCoreScore: number;
-  memoryBandwidthGbs: number;
+  scalingRatio: number;
   threadsUsed: number;
-  durationMs: number;
-  gpuTempC: number | null;
+}
+
+export interface MemoryBenchMetrics {
+  readGbs: number;
+  writeGbs: number;
+  copyGbs: number;
+  latencyNs: number;
+  score: number;
+}
+
+export interface StorageBenchMetrics {
+  drive: string;
+  seqWriteMbs: number;
+  seqReadMbs: number;
+  rand4kIops: number;
+  score: number;
+}
+
+export interface HardwareBenchSuiteResult {
+  cpu: CpuBenchMetrics | null;
+  memory: MemoryBenchMetrics | null;
+  storage: StorageBenchMetrics | null;
+  gpuPeakTempC: number | null;
   thermalWarning: boolean;
-  summary: string;
+  durationMs: number;
 }

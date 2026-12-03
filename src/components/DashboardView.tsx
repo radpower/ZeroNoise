@@ -17,7 +17,6 @@ import {
   XCircle,
 } from "lucide-react";
 import { Sparkline } from "./Sparkline";
-import { QuickBenchModal } from "./QuickBenchModal";
 import { RigSpecsModal } from "./RigSpecsModal";
 import type {
   AppEnvironmentInfo,
@@ -68,7 +67,6 @@ export function DashboardView({
   const [trimResult, setTrimResult] = useState<RamTrimResult | null>(null);
   const [fixingCheckId, setFixingCheckId] = useState<string | null>(null);
   const [specsOpen, setSpecsOpen] = useState(false);
-  const [benchOpen, setBenchOpen] = useState(false);
   const [rigSpecs, setRigSpecs] = useState<HardwareRigSpecs | null>(null);
   const [loadingSpecs, setLoadingSpecs] = useState(false);
 
@@ -405,22 +403,13 @@ export function DashboardView({
                       Gaming Health
                     </h2>
                   </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setBenchOpen(true)}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-emerald-500/12 hover:bg-emerald-500/22 text-emerald-300 border border-emerald-500/25 transition-colors cursor-pointer"
-                    >
-                      Quick Bench
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleOpenRigSpecs}
-                      className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.08] transition-colors cursor-pointer"
-                    >
-                      Rig Specs &amp; XMP
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    onClick={handleOpenRigSpecs}
+                    className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/[0.04] hover:bg-white/[0.09] text-zinc-300 border border-white/[0.08] transition-colors cursor-pointer shrink-0"
+                  >
+                    Rig Specs &amp; XMP
+                  </button>
                 </div>
                 <p className="text-[12px] text-zinc-400 mt-1 truncate">
                   {health.cpuBrand} • {health.totalRamGb.toFixed(0)} GB RAM
@@ -556,11 +545,6 @@ export function DashboardView({
         onCopied={() =>
           onNotify("success", "PC Rig Specs copied to clipboard!")
         }
-      />
-      <QuickBenchModal
-        open={benchOpen}
-        onClose={() => setBenchOpen(false)}
-        onNotify={onNotify}
       />
     </section>
   );

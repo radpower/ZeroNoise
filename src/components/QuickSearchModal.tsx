@@ -186,6 +186,15 @@ export function QuickSearchModal({
         onSelect: () => onNavigate("tools"),
       },
       {
+        id: "nav-benchmark",
+        group: "Navigation",
+        title: "Benchmark Suite",
+        subtitle: "Full CPU, RAM Latency/Bandwidth, Storage 4K IOPS & 3D GPU Benchmark (Ctrl+6)",
+        keywords: "benchmark cpu ram memory latency bandwidth ssd nvme disk iops gpu 3d fps score",
+        icon: Gauge,
+        onSelect: () => onNavigate("benchmark"),
+      },
+      {
         id: "nav-settings",
         group: "Navigation",
         title: "Settings",

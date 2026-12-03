@@ -12,7 +12,11 @@ import {
   Trash2,
 } from "lucide-react";
 import { Sparkline } from "./Sparkline";
-import type { SpeedtestProgress, SpeedtestResult } from "../types/system";
+import type {
+  SpeedtestProgress,
+  SpeedtestResult,
+  UserRecordsData,
+} from "../types/system";
 
 interface SpeedtestHistoryEntry extends SpeedtestResult {
   timestamp: number;
@@ -102,6 +106,15 @@ export function OoklaSpeedtestCard({
     let active = true;
     let unlistenFn: (() => void) | null = null;
 
+    // Load persistent Speedtest History from Rust AppData records.json (survives updates!)
+    invoke<UserRecordsData>("get_user_records")
+      .then((rec) => {
+        if (active && rec.speedtestHistory && rec.speedtestHistory.length > 0) {
+          setHistory(rec.speedtestHistory);
+        }
+      })
+      .catch(() => {});
+
     listen<SpeedtestProgress>("speedtest-progress", (event) => {
       if (!active) return;
       const p = event.payload;
@@ -160,11 +173,17 @@ export function OoklaSpeedtestCard({
       setLiveMbps(res.downloadMbps);
       setPhase("done");
       setPhasePct(100);
+      const entry: SpeedtestHistoryEntry = { ...res, timestamp: Date.now() };
       setHistory((prev) => {
-        const next = [{ ...res, timestamp: Date.now() }, ...prev].slice(0, 8);
+        const next = [entry, ...prev].slice(0, 12);
         saveSpeedtestHistory(next);
         return next;
       });
+      invoke<UserRecordsData>("save_speedtest_record", { entry })
+        .then((rec) => {
+          if (rec.speedtestHistory) setHistory(rec.speedtestHistory);
+        })
+        .catch(() => {});
       onNotify(
         "success",
         `Speedtest complete: ${res.downloadMbps.toFixed(1)} Mbps down / ${res.uploadMbps.toFixed(1)} Mbps up (${res.pingMs.toFixed(1)} ms).`
@@ -449,6 +468,9 @@ export function OoklaSpeedtestCard({
                 setHistory([]);
                 saveSpeedtestHistory([]);
                 setShowHistory(false);
+                if (isTauriRuntime()) {
+                  invoke("clear_speedtest_records").catch(() => {});
+                }
               }}
               className="inline-flex items-center gap-1 text-[11px] text-zinc-500 hover:text-rose-300 cursor-pointer"
             >

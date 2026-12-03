@@ -28,6 +28,14 @@ pub struct DisplayModePreset {
     pub aspect: String,
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ConnectedDeviceInfo {
+    pub name: String,
+    pub category: String, // "Monitor" | "Mouse" | "Keyboard" | "Audio" | "Controller" | "Camera" | "USB"
+    pub detail: String,
+}
+
 #[derive(Debug, Clone)]
 struct SavedDisplayMode {
     device_name: String,
@@ -69,10 +77,206 @@ fn aspect_label(w: u32, h: u32) -> String {
 #[cfg(windows)]
 mod win_display {
     use super::{
-        aspect_label, saved_display_slot, DisplayModePreset, DisplayMonitorInfo, SavedDisplayMode,
+        aspect_label, saved_display_slot, ConnectedDeviceInfo, DisplayModePreset,
+        DisplayMonitorInfo, SavedDisplayMode,
     };
+    use serde::Deserialize;
     use std::collections::{BTreeMap, BTreeSet};
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
     use windows::core::PCWSTR;
+
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fn query_edid_monitor_names() -> Vec<(String, String)> {
+        #[derive(Deserialize)]
+        struct RawMon {
+            #[serde(rename = "Instance")]
+            instance: Option<String>,
+            #[serde(rename = "Model")]
+            model: Option<String>,
+            #[serde(rename = "Mfg")]
+            mfg: Option<String>,
+        }
+        let script = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+$list = @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID | ForEach-Object {
+    $mfg = ($_.ManufacturerName | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }) -join ''
+    $name = ($_.UserFriendlyName | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }) -join ''
+    [PSCustomObject]@{
+        Instance = ([string]$_.InstanceName).Trim()
+        Mfg      = $mfg.Trim()
+        Model    = $name.Trim()
+    }
+})
+if ($list.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($list) -Compress }
+"#;
+        let Ok(out) = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        let raw: Vec<RawMon> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        raw.into_iter()
+            .filter_map(|m| {
+                let model = m.model.unwrap_or_default().trim().to_string();
+                let mfg = m.mfg.unwrap_or_default().trim().to_string();
+                let inst = m.instance.unwrap_or_default().to_ascii_uppercase();
+                let label = if !model.is_empty() {
+                    if !mfg.is_empty() && !model.to_ascii_uppercase().starts_with(&mfg.to_ascii_uppercase()) {
+                        format!("{model} ({mfg})")
+                    } else {
+                        model
+                    }
+                } else {
+                    return None;
+                };
+                Some((inst, label))
+            })
+            .collect()
+    }
+
+    /// Lists real connected hardware monitors & peripherals (Mice, Keyboards, Headsets, Controllers, Cameras)
+    /// using WmiMonitorID + USB firmware BusReportedDeviceDesc + Windows PnP audio endpoints.
+    pub fn list_connected_devices() -> Vec<ConnectedDeviceInfo> {
+        #[derive(Deserialize)]
+        struct RawDev {
+            #[serde(rename = "Name")]
+            name: Option<String>,
+            #[serde(rename = "Category")]
+            category: Option<String>,
+            #[serde(rename = "Detail")]
+            detail: Option<String>,
+        }
+
+        let script = r#"
+$ErrorActionPreference = 'SilentlyContinue'
+$items = @()
+$seen = New-Object 'System.Collections.Generic.HashSet[string]'
+
+function Add-Dev($name, $cat, $detail) {
+    $clean = ([string]$name).Trim()
+    if ([string]::IsNullOrWhiteSpace($clean) -or $clean.Length -lt 3) { return }
+    $key = ($cat + '|' + $clean.ToLowerInvariant())
+    if ($seen.Add($key)) {
+        $script:items += [PSCustomObject]@{ Name = $clean; Category = $cat; Detail = $detail }
+    }
+}
+
+# 1. Real EDID Monitors
+foreach ($m in @(Get-CimInstance -Namespace root\wmi -ClassName WmiMonitorID)) {
+    $mfg = (($m.ManufacturerName | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }) -join '').Trim()
+    $model = (($m.UserFriendlyName | Where-Object { $_ -ne 0 } | ForEach-Object { [char]$_ }) -join '').Trim()
+    if ($model) {
+        $det = if ($mfg) { "Display ($mfg EDID)" } else { 'Active Monitor' }
+        Add-Dev $model 'Monitor' $det
+    }
+}
+
+# 2. USB & HID Firmware Hardware Names (captures real Mouse/Keyboard/Headset/Controller names!)
+$pnpDevs = @(Get-PnpDevice -Class USB,HIDClass,MEDIA,Camera,Image,Bluetooth,XboxComposite -Status OK -PresentOnly)
+foreach ($d in $pnpDevs) {
+    $busName = (Get-PnpDeviceProperty -InstanceId $d.InstanceId -KeyName 'DEVPKEY_Device_BusReportedDeviceDesc' -ErrorAction SilentlyContinue).Data
+    $cand = if ($busName) { ([string]$busName).Trim() } else { ([string]$d.FriendlyName).Trim() }
+    if (-not $cand) { continue }
+    if ($cand -match 'Root Hub|Host Controller|Generic USB|Composite Device|PCI Device|Universal Serial Bus|High Definition Audio Device|High Definition Audio Bus|Virtual Audio|LGVirHid|HID-compliant|HID Keyboard Device|USB Input Device|System Control|Consumer Control|Vendor-defined|Bluetooth Enumerator|RFCOMM|Microsoft Bluetooth|Avrcp|A2dp') { continue }
+
+    $low = $cand.ToLowerInvariant()
+    $cat = if ($low -match 'mouse|g502|g pro|superlight|deathadder|viper|basilisk|aerox|model o|pulsar|lamzu|zowie|finalmouse|scimitar|naga|harpoon|katar|cobra|rival|sensei') {
+        'Mouse'
+    } elseif ($low -match 'keyboard|keychron|wooting|huntsman|blackwidow|apex pro|gk30|gk50|g915|g pro x tkl|alloy|ducky|anne pro|k70|k65|k100|razer ornata|hyperx') {
+        'Keyboard'
+    } elseif ($d.Class -eq 'MEDIA' -or $low -match 'headset|headphone|earphone|earbud|mic|microphone|yeti|quadcast|shure|focusrite|scarlett|dac|amp|pro x|cloud|arctis|kraken|blackshark|virtuoso|barracuda|astro|speaker|soundbar|airpods') {
+        'Audio'
+    } elseif ($d.Class -eq 'Camera' -or $d.Class -eq 'Image' -or $low -match 'webcam|cam|brio|c920|c922|elgato|facecam|streamcam') {
+        'Camera'
+    } elseif ($d.Class -eq 'XboxComposite' -or $low -match 'xbox|controller|gamepad|dualsense|dualshock|joystick|wheel|hotas|flight') {
+        'Controller'
+    } else {
+        'USB'
+    }
+    Add-Dev $cand $cat ("Connected via " + $d.Class)
+}
+
+# 3. Real Named Audio Endpoints (catches headsets like 'Logitech PRO X Gaming Headset' even if USB name is shorter)
+foreach ($ep in @(Get-PnpDevice -Class MEDIA -Status OK -PresentOnly)) {
+    $fn = ([string]$ep.FriendlyName).Trim()
+    if ($fn -and $fn -notmatch 'High Definition Audio|Virtual Audio|Streaming|NVIDIA|AMD|Realtek\(R\) Audio') {
+        Add-Dev $fn 'Audio' 'Audio Device'
+    }
+}
+
+if ($items.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($items) -Compress }
+"#;
+
+        let Ok(out) = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+        else {
+            return Vec::new();
+        };
+        if !out.status.success() {
+            return Vec::new();
+        }
+        let raw: Vec<RawDev> = serde_json::from_slice(&out.stdout).unwrap_or_default();
+        let mut devices: Vec<ConnectedDeviceInfo> = raw
+            .into_iter()
+            .filter_map(|d| {
+                let name = d.name?.trim().to_string();
+                if name.is_empty() {
+                    return None;
+                }
+                Some(ConnectedDeviceInfo {
+                    name,
+                    category: d.category.unwrap_or_else(|| "USB".into()),
+                    detail: d.detail.unwrap_or_default(),
+                })
+            })
+            .collect();
+
+        // Remove shorter duplicate substring entries within same category (e.g., "PRO X" when "Logitech PRO X Gaming Headset" exists)
+        let snapshot = devices.clone();
+        devices.retain(|item| {
+            let low = item.name.to_ascii_lowercase();
+            !snapshot.iter().any(|other| {
+                other.category == item.category
+                    && other.name.len() > item.name.len()
+                    && other.name.to_ascii_lowercase().contains(&low)
+            })
+        });
+
+        let rank = |cat: &str| match cat {
+            "Monitor" => 0,
+            "Mouse" => 1,
+            "Keyboard" => 2,
+            "Audio" => 3,
+            "Controller" => 4,
+            "Camera" => 5,
+            _ => 6,
+        };
+        devices.sort_by(|a, b| rank(&a.category).cmp(&rank(&b.category)).then(a.name.cmp(&b.name)));
+        devices
+    }
     use windows::Win32::Graphics::Gdi::{
         ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplaySettingsW, CDS_TYPE,
         CDS_UPDATEREGISTRY, DEVMODEW, DISPLAY_DEVICEW, DISP_CHANGE_SUCCESSFUL,
@@ -94,6 +298,7 @@ mod win_display {
 
     pub fn list_displays() -> Vec<DisplayMonitorInfo> {
         let mut monitors = Vec::new();
+        let edid_names = query_edid_monitor_names();
         let mut dev_idx: u32 = 0;
 
         unsafe {
@@ -119,7 +324,7 @@ mod win_display {
                     cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
                     ..Default::default()
                 };
-                let friendly_name =
+                let mut friendly_name =
                     if EnumDisplayDevicesW(PCWSTR(wide_dev.as_ptr()), 0, &mut mon_dev, 0).as_bool()
                     {
                         let s = utf16_slice_to_string(&mon_dev.DeviceString);
@@ -131,6 +336,29 @@ mod win_display {
                     } else {
                         utf16_slice_to_string(&adapter.DeviceString)
                     };
+
+                // Replace generic Windows monitor labels with real EDID model name (e.g. OZDSP25FHD)
+                let mon_id_upper = utf16_slice_to_string(&mon_dev.DeviceID).to_ascii_uppercase();
+                let matched_edid = edid_names
+                    .iter()
+                    .find(|(inst, _)| {
+                        !mon_id_upper.is_empty()
+                            && mon_id_upper
+                                .split('\\')
+                                .nth(1)
+                                .map(|code| inst.contains(code))
+                                .unwrap_or(false)
+                    })
+                    .or_else(|| edid_names.get(monitors.len()))
+                    .map(|(_, label)| label.clone());
+
+                if let Some(real_name) = matched_edid {
+                    if friendly_name.to_ascii_lowercase().contains("generic")
+                        || friendly_name.is_empty()
+                    {
+                        friendly_name = real_name;
+                    }
+                }
 
                 let mut cur_mode = DEVMODEW {
                     dmSize: std::mem::size_of::<DEVMODEW>() as u16,
@@ -430,9 +658,13 @@ mod win_display {
 
 #[cfg(not(windows))]
 mod win_display {
-    use super::{DisplayModePreset, DisplayMonitorInfo};
+    use super::{ConnectedDeviceInfo, DisplayModePreset, DisplayMonitorInfo};
 
     pub fn list_displays() -> Vec<DisplayMonitorInfo> {
+        Vec::new()
+    }
+
+    pub fn list_connected_devices() -> Vec<ConnectedDeviceInfo> {
         Vec::new()
     }
 
@@ -461,6 +693,6 @@ mod win_display {
 }
 
 pub use win_display::{
-    apply_game_display_override, list_displays, list_primary_display_modes,
+    apply_game_display_override, list_connected_devices, list_displays, list_primary_display_modes,
     restore_game_display_override, set_display_refresh_rate,
 };

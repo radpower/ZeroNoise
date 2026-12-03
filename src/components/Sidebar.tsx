@@ -1,6 +1,7 @@
 import {
   Activity,
   DownloadCloud,
+  Flame,
   Gamepad2,
   Library,
   Loader2,
@@ -45,7 +46,8 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { id: "debloat", label: "Tweaks", shortcut: "Ctrl+4", icon: Shield },
       { id: "tools", label: "Tools", shortcut: "Ctrl+5", icon: Wrench },
-      { id: "profiles", label: "Settings", shortcut: "Ctrl+6", icon: Settings },
+      { id: "benchmark", label: "Benchmark", shortcut: "Ctrl+6", icon: Flame },
+      { id: "profiles", label: "Settings", shortcut: "Ctrl+7", icon: Settings },
     ],
   },
 ];

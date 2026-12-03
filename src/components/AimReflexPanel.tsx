@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { Check, Copy, Crosshair, RotateCcw, Zap } from "lucide-react";
+import type { UserRecordsData } from "../types/system";
+
+const isTauriRuntime = () =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 interface GameYawDef {
   id: string;
@@ -56,6 +61,7 @@ export function AimReflexPanel() {
   >("idle");
   const [rounds, setRounds] = useState<number[]>([]);
   const [lastMs, setLastMs] = useState<number | null>(null);
+  const [bestSingle, setBestSingle] = useState<number | null>(null);
   const [bestAvg, setBestAvg] = useState<number | null>(() => {
     try {
       const saved = Number(localStorage.getItem(BEST_REACTION_KEY));
@@ -66,6 +72,40 @@ export function AimReflexPanel() {
   });
   const timerRef = useRef<number | null>(null);
   const readyAtRef = useRef<number>(0);
+
+  // Load Reaction PB from persistent Rust AppData records.json (survives all app updates!)
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let mounted = true;
+    invoke<UserRecordsData>("get_user_records")
+      .then((rec) => {
+        if (!mounted) return;
+        if (rec.reactionBestAvgMs !== null) {
+          setBestAvg(rec.reactionBestAvgMs);
+        } else {
+          // One-time migration if user already had a PB in localStorage
+          try {
+            const legacy = Number(localStorage.getItem(BEST_REACTION_KEY));
+            if (Number.isFinite(legacy) && legacy > 0) {
+              invoke<UserRecordsData>("save_reaction_pb", {
+                avgMs: Math.round(legacy),
+                bestSingleMs: null,
+              }).catch(() => {});
+            }
+          } catch {
+            // ignore
+          }
+        }
+        if (rec.reactionBestSingleMs !== null) {
+          setBestSingle(rec.reactionBestSingleMs);
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -108,6 +148,7 @@ export function AimReflexPanel() {
         const avg = Math.round(
           nextRounds.reduce((a, b) => a + b, 0) / nextRounds.length
         );
+        const fastestSingle = Math.min(...nextRounds);
         if (bestAvg === null || avg < bestAvg) {
           setBestAvg(avg);
           try {
@@ -115,6 +156,20 @@ export function AimReflexPanel() {
           } catch {
             // ignore
           }
+        }
+        if (bestSingle === null || fastestSingle < bestSingle) {
+          setBestSingle(fastestSingle);
+        }
+        if (isTauriRuntime()) {
+          invoke<UserRecordsData>("save_reaction_pb", {
+            avgMs: avg,
+            bestSingleMs: fastestSingle,
+          })
+            .then((rec) => {
+              if (rec.reactionBestAvgMs !== null) setBestAvg(rec.reactionBestAvgMs);
+              if (rec.reactionBestSingleMs !== null) setBestSingle(rec.reactionBestSingleMs);
+            })
+            .catch(() => {});
         }
         setPhase("finished");
       } else {
@@ -393,7 +448,9 @@ export function AimReflexPanel() {
             {rounds.length > 0 ? rounds.map((r) => `${r}`).join(" · ") : "—"}
           </span>
           {bestAvg !== null && (
-            <span className="text-emerald-400">PB: {bestAvg} ms</span>
+            <span className="text-emerald-400">
+              PB: {bestAvg} ms{bestSingle !== null ? ` (Best ${bestSingle} ms)` : ""}
+            </span>
           )}
         </div>
       </div>

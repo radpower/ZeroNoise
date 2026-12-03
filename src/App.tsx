@@ -10,6 +10,7 @@ import { GamesView } from "./components/GamesView";
 import { FocusModeView } from "./components/FocusModeView";
 import { DebloatView } from "./components/DebloatView";
 import { ToolsView } from "./components/ToolsView";
+import { BenchmarkView } from "./components/BenchmarkView";
 import { ProfilesView } from "./components/ProfilesView";
 import { QuickSearchModal } from "./components/QuickSearchModal";
 import { Toast } from "./components/Toast";
@@ -231,7 +232,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "1.0.1",
+    version: "1.1.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -602,7 +603,8 @@ export default function App() {
         "3": "focus",
         "4": "debloat",
         "5": "tools",
-        "6": "profiles",
+        "6": "benchmark",
+        "7": "profiles",
       };
       if (map[e.key]) {
         e.preventDefault();
@@ -1027,6 +1029,14 @@ export default function App() {
               preferences={profilesState?.preferences}
               onProfilesStateChange={setProfilesState}
               previewMode={isBrowserPreview}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTab === "benchmark" && (
+            <BenchmarkView
+              metrics={metrics}
+              focusActive={Boolean(focusStatus?.active)}
               onNotify={showToast}
             />
           )}

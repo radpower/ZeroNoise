@@ -37,6 +37,7 @@ import { OoklaSpeedtestCard } from "./OoklaSpeedtestCard";
 import { AimReflexPanel } from "./AimReflexPanel";
 import { BandwidthHogsCard } from "./BandwidthHogsCard";
 import { BufferbloatCard } from "./BufferbloatCard";
+import { ConnectedDevicesCard } from "./ConnectedDevicesCard";
 import { CrosshairStudioPanel } from "./CrosshairStudioPanel";
 import { InputTestersPanel } from "./InputTestersPanel";
 import { MonitorTestModal } from "./MonitorTestModal";
@@ -885,6 +886,9 @@ export function ToolsView({
       {/* =================================================================== */}
       {subTab === "display" && (
         <div className="space-y-5 animate-view-enter">
+          {/* Connected Monitors & Gaming Peripherals (Real EDID + USB Names) */}
+          <ConnectedDevicesCard previewMode={previewMode} />
+
           {/* Monitors & Refresh Rate Guard */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1188,8 +1192,8 @@ export function ToolsView({
                       Disk Health &amp; Lifespan Cycles (S.M.A.R.T.)
                     </h2>
                     <p className="text-[12px] text-zinc-400">
-                      Native Windows Storage Reliability counters — zero kernel
-                      drivers, 100% anti-cheat safe.
+                      Real hardware S.M.A.R.T. attributes &amp; NVMe Health counters
+                      — zero kernel drivers, 100% anti-cheat safe.
                     </p>
                   </div>
                 </div>
@@ -1223,6 +1227,7 @@ export function ToolsView({
                           <p className="text-[11px] font-mono text-zinc-500 mt-0.5">
                             {pd.busType} · {pd.mediaType} ·{" "}
                             {pd.sizeGb.toFixed(0)} GB
+                            {pd.smartSource ? ` · ${pd.smartSource}` : ""}
                           </p>
                         </div>
                         <span
@@ -1236,22 +1241,28 @@ export function ToolsView({
                         </span>
                       </div>
 
-                      {/* Remaining Lifespan Bar */}
+                      {/* Remaining Lifespan / Health Bar */}
                       <div className="space-y-1">
                         <div className="flex items-center justify-between text-[11.5px]">
                           <span className="text-zinc-400">
-                            Remaining Lifespan
+                            {pd.mediaType === "HDD"
+                              ? "Drive Health"
+                              : "Remaining Lifespan"}
                           </span>
                           <span className="font-mono font-semibold text-zinc-100 tabular-nums">
                             {life !== null
-                              ? `${life}% (${pd.wearPercent}% wear)`
-                              : "Healthy (No wear counter)"}
+                              ? pd.mediaType === "HDD"
+                                ? `${life}% Healthy`
+                                : `${life}% (${pd.wearPercent ?? 0}% wear)`
+                              : "Unavailable (Run as Admin)"}
                           </span>
                         </div>
                         <div className="h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
                           <div
-                            className={`h-full rounded-full ${lifeColor}`}
-                            style={{ width: `${life ?? 100}%` }}
+                            className={`h-full rounded-full ${
+                              life === null ? "bg-zinc-600" : lifeColor
+                            }`}
+                            style={{ width: `${life ?? 0}%` }}
                           />
                         </div>
                       </div>

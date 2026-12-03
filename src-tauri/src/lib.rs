@@ -16,6 +16,7 @@ mod network;
 mod power;
 mod process_control;
 mod profiles;
+mod records;
 mod safety;
 mod security;
 mod specs;
@@ -28,13 +29,14 @@ use auto_trigger::{
     start_auto_trigger_watcher, AutoTriggerController, AutoTriggerStatus, PickedExecutable,
 };
 use backups::ConfigBackupsOverview;
-use benchmark::QuickBenchResult;
+use benchmark::HardwareBenchSuiteResult;
 use discord_rpc::{DiscordRpcController, DiscordRpcStatus};
 use power::PowerManagerState;
+use records::{FullBenchmarkRecord, SpeedtestHistoryEntry, UserRecordsData, UserRecordsManager};
 use security::{CrashEventEntry, SecurityReadinessReport};
 use cleaner::{CleanCategoryInfo, CleanExecutionResult};
 use debloat::{AppxPackageInfo, AppxRemovalResult, DebloatTweakStatus, RestorePointResult};
-use display::{DisplayModePreset, DisplayMonitorInfo};
+use display::{ConnectedDeviceInfo, DisplayModePreset, DisplayMonitorInfo};
 use famous_games::FamousGameCatalogItem;
 use games::{GameEntry, GameLibraryManager, GameSessionRecord, PickedGameExecutable, ScanGamesResult};
 use gaming_boost::{GamingBoostConfig, GamingBoostManager, GamingBoostStatus};
@@ -1060,10 +1062,74 @@ async fn upgrade_winget_package(package_id: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn run_quick_benchmark() -> Result<QuickBenchResult, String> {
-    tauri::async_runtime::spawn_blocking(benchmark::run_quick_benchmark)
+async fn run_hardware_benchmark_suite(
+    app: AppHandle,
+    mode: String,
+    drive: Option<String>,
+) -> Result<HardwareBenchSuiteResult, String> {
+    let drive_hint = drive.unwrap_or_else(|| "C:\\".to_string());
+    tauri::async_runtime::spawn_blocking(move || {
+        benchmark::run_hardware_benchmark_suite(&app, &mode, &drive_hint)
+    })
+    .await
+    .map_err(|e| format!("Benchmark failed: {e}"))?
+}
+
+#[tauri::command]
+async fn list_connected_devices() -> Result<Vec<ConnectedDeviceInfo>, String> {
+    tauri::async_runtime::spawn_blocking(display::list_connected_devices)
         .await
-        .map_err(|e| format!("Benchmark failed: {e}"))
+        .map_err(|e| format!("Failed to list connected devices: {e}"))
+}
+
+#[tauri::command]
+fn get_user_records(records: State<'_, Arc<Mutex<UserRecordsManager>>>) -> UserRecordsData {
+    let mgr = records.lock().unwrap_or_else(|e| e.into_inner());
+    mgr.snapshot()
+}
+
+#[tauri::command]
+fn save_reaction_pb(
+    records: State<'_, Arc<Mutex<UserRecordsManager>>>,
+    avg_ms: u32,
+    best_single_ms: Option<u32>,
+) -> UserRecordsData {
+    let mut mgr = records.lock().unwrap_or_else(|e| e.into_inner());
+    mgr.record_reaction_run(avg_ms, best_single_ms)
+}
+
+#[tauri::command]
+fn save_speedtest_record(
+    records: State<'_, Arc<Mutex<UserRecordsManager>>>,
+    entry: SpeedtestHistoryEntry,
+) -> UserRecordsData {
+    let mut mgr = records.lock().unwrap_or_else(|e| e.into_inner());
+    mgr.add_speedtest_entry(entry)
+}
+
+#[tauri::command]
+fn clear_speedtest_records(
+    records: State<'_, Arc<Mutex<UserRecordsManager>>>,
+) -> UserRecordsData {
+    let mut mgr = records.lock().unwrap_or_else(|e| e.into_inner());
+    mgr.clear_speedtest_history()
+}
+
+#[tauri::command]
+fn save_benchmark_record(
+    records: State<'_, Arc<Mutex<UserRecordsManager>>>,
+    record: FullBenchmarkRecord,
+) -> UserRecordsData {
+    let mut mgr = records.lock().unwrap_or_else(|e| e.into_inner());
+    mgr.add_benchmark_record(record)
+}
+
+#[tauri::command]
+fn clear_benchmark_records(
+    records: State<'_, Arc<Mutex<UserRecordsManager>>>,
+) -> UserRecordsData {
+    let mut mgr = records.lock().unwrap_or_else(|e| e.into_inner());
+    mgr.clear_benchmark_history()
 }
 
 // ---------------------------------------------------------------------------
@@ -1889,7 +1955,8 @@ pub fn run() {
             let focus_manager = Arc::new(Mutex::new(focus_mgr));
             let boost_manager = Arc::new(Mutex::new(boost_mgr));
             let trigger_controller = Arc::new(AutoTriggerController::new(config_dir.clone()));
-            let games_manager = Arc::new(Mutex::new(GameLibraryManager::new(config_dir)));
+            let games_manager = Arc::new(Mutex::new(GameLibraryManager::new(config_dir.clone())));
+            let records_manager = Arc::new(Mutex::new(UserRecordsManager::new(config_dir)));
             let profiles_arc = Arc::new(Mutex::new(profile_manager));
             let discord_rpc = Arc::new(DiscordRpcController::new(
                 prefs.discord_rpc_enabled,
@@ -1899,6 +1966,7 @@ pub fn run() {
             app.manage(polling_controller.clone());
             app.manage(profiles_arc);
             app.manage(games_manager);
+            app.manage(records_manager);
             app.manage(focus_manager.clone());
             app.manage(boost_manager.clone());
             app.manage(trigger_controller.clone());
@@ -1993,7 +2061,14 @@ pub fn run() {
             get_discord_rpc_status,
             check_winget_upgrades,
             upgrade_winget_package,
-            run_quick_benchmark,
+            run_hardware_benchmark_suite,
+            list_connected_devices,
+            get_user_records,
+            save_reaction_pb,
+            save_speedtest_record,
+            clear_speedtest_records,
+            save_benchmark_record,
+            clear_benchmark_records,
             list_games,
             get_famous_games_catalog,
             toggle_game_favorite,
