@@ -181,7 +181,7 @@ export function DashboardView({
             type="button"
             onClick={handleTrimRam}
             disabled={trimming}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 shadow-[0_0_20px_rgba(16,185,129,0.22)] transition-all cursor-pointer disabled:opacity-60"
+            className="btn-motion inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 shadow-md shadow-emerald-500/25 transition-all cursor-pointer disabled:opacity-60"
           >
             {trimming ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -363,7 +363,7 @@ export function DashboardView({
           <div className="lg:col-span-3 glass-panel rounded-2xl p-5 flex flex-col justify-between space-y-4">
             <div className="flex items-center gap-4">
               <div className="relative w-18 h-18 shrink-0 flex items-center justify-center">
-                <svg className="w-18 h-18 -rotate-90" viewBox="0 0 76 76">
+                <svg className="w-18 h-18 -rotate-90 overflow-visible" viewBox="0 0 76 76">
                   <circle
                     cx="38"
                     cy="38"
@@ -379,7 +379,7 @@ export function DashboardView({
                     fill="none"
                     stroke={
                       score >= 80
-                        ? "#10b981"
+                        ? "var(--color-emerald-500, #10b981)"
                         : score >= 50
                         ? "#f59e0b"
                         : "#f43f5e"

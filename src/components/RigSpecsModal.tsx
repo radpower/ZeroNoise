@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { createPortal } from "react-dom";
 import {
   AlertTriangle,
   Check,
@@ -47,14 +48,14 @@ export function RigSpecsModal({
     window.setTimeout(() => setCopied(false), 2000);
   };
 
-  return (
+  return createPortal(
     <div
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-pop-in"
+      className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
     >
-      <div className="w-full max-w-lg rounded-2xl bg-[#0D0D11] border border-white/[0.1] shadow-2xl overflow-hidden">
+      <div className="w-full max-w-lg rounded-2xl bg-[#0D0D11] border border-white/[0.1] shadow-2xl overflow-hidden animate-pop-in">
         <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
             <Cpu className="w-4.5 h-4.5 text-emerald-400" />
@@ -144,6 +145,7 @@ export function RigSpecsModal({
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

@@ -283,7 +283,7 @@ export function OoklaSpeedtestCard({
               <button
                 type="button"
                 onClick={handleStart}
-                className="group relative w-28 h-28 rounded-full bg-white/[0.03] hover:bg-emerald-500/12 border border-white/[0.12] hover:border-emerald-400/60 shadow-[0_0_30px_rgba(16,185,129,0.12)] hover:shadow-[0_0_40px_rgba(16,185,129,0.28)] flex flex-col items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer"
+                className="group relative w-28 h-28 rounded-full bg-white/[0.03] hover:bg-emerald-500/12 border border-white/[0.12] hover:border-emerald-400/60 shadow-lg shadow-emerald-500/10 hover:shadow-emerald-500/25 flex flex-col items-center justify-center transition-all duration-200 active:scale-95 cursor-pointer"
               >
                 <span
                   className="text-2xl font-bold tracking-wider text-zinc-100 group-hover:text-emerald-300 transition-colors"

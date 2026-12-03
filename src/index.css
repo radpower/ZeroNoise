@@ -77,6 +77,15 @@
     font-family: var(--font-display);
     letter-spacing: -0.02em;
   }
+
+  select {
+    color-scheme: dark;
+  }
+
+  select option {
+    background-color: #111116;
+    color: #f4f4f5;
+  }
 }
 
 @layer components {
@@ -103,8 +112,8 @@
     opacity: 0;
     transition: opacity 260ms ease;
     background: radial-gradient(
-      360px circle at var(--mx, 50%) var(--my, 50%),
-      color-mix(in srgb, var(--color-emerald-400) 10%, transparent),
+      280px circle at var(--mx, 50%) var(--my, 50%),
+      color-mix(in srgb, var(--color-emerald-400) 7.5%, transparent),
       transparent 68%
     );
   }

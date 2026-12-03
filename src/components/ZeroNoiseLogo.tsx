@@ -13,7 +13,7 @@ export function ZeroNoiseLogo({
       className={`rounded-lg bg-gradient-to-br from-zinc-900 to-[#07070A] border border-emerald-500/35 flex items-center justify-center shrink-0 transition-shadow ${
         activeGlow
           ? "animate-focus-glow border-emerald-400/60"
-          : "shadow-[0_0_14px_rgba(16,185,129,0.16)]"
+          : "shadow-md shadow-emerald-500/15"
       }`}
     >
       <svg

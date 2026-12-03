@@ -562,7 +562,7 @@ export function GameBenchmarkModal({
                     onClick={() => setSelected(game)}
                     className={`group relative w-full h-[64px] rounded-xl overflow-hidden border text-left transition-all duration-200 cursor-pointer shrink-0 ${
                       isSelected
-                        ? "border-emerald-400/75 shadow-[0_0_20px_rgba(16,185,129,0.25)]"
+                        ? "border-emerald-400/75 shadow-md shadow-emerald-500/20"
                         : "border-white/[0.07] hover:border-white/[0.2]"
                     }`}
                   >
@@ -593,7 +593,7 @@ export function GameBenchmarkModal({
                         </div>
                       </div>
                       {isSelected && (
-                        <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] shrink-0" />
+                        <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/80 shrink-0" />
                       )}
                     </div>
                   </button>

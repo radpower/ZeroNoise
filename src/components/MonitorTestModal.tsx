@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { X } from "lucide-react";
 
 interface MonitorTestModalProps {
@@ -187,7 +188,7 @@ export function MonitorTestModal({ open, onClose }: MonitorTestModalProps) {
   const activePixel = PIXEL_COLORS[colorIdx];
   const activeGray = BLEED_GRAYS[grayIdx];
 
-  return (
+  return createPortal(
     <div
       onMouseMove={bumpHud}
       onClick={() => {
@@ -197,7 +198,7 @@ export function MonitorTestModal({ open, onClose }: MonitorTestModalProps) {
           setGrayIdx((i) => (i + 1) % BLEED_GRAYS.length);
         }
       }}
-      className="fixed inset-0 z-[100] select-none overflow-hidden"
+      className="fixed inset-0 z-[110] select-none overflow-hidden"
       style={{
         backgroundColor:
           mode === "pixels"
@@ -301,6 +302,7 @@ export function MonitorTestModal({ open, onClose }: MonitorTestModalProps) {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

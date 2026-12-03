@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Clock,
@@ -607,7 +608,7 @@ export function GamesView({
                 key={game.id}
                 className={`group relative rounded-2xl overflow-hidden glass-panel glass-panel-hover flex flex-col justify-between min-h-[214px] ${
                   isRunning
-                    ? "border-emerald-500/45 shadow-[0_0_28px_rgba(16,185,129,0.12)]"
+                    ? "border-emerald-500/45 shadow-lg shadow-emerald-500/15"
                     : ""
                 }`}
               >
@@ -773,7 +774,7 @@ export function GamesView({
                       type="button"
                       onClick={() => handleLaunchGame(game.id)}
                       disabled={isLaunching}
-                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-[12px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.97] text-zinc-950 shadow-[0_0_18px_rgba(16,185,129,0.3)] transition-all cursor-pointer shrink-0 disabled:opacity-60"
+                      className="btn-motion inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-[12px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.97] text-zinc-950 shadow-md shadow-emerald-500/25 transition-all cursor-pointer shrink-0 disabled:opacity-60"
                     >
                       {isLaunching ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -804,9 +805,15 @@ export function GamesView({
       </div>
 
       {/* Top 100+ Famous Games Catalog Modal */}
-      {catalogOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 animate-view-enter">
-          <div className="w-full max-w-2xl max-h-[80vh] rounded-2xl bg-[#0D0D11] border border-white/[0.1] shadow-2xl flex flex-col overflow-hidden">
+      {catalogOpen &&
+        createPortal(
+          <div
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setCatalogOpen(false);
+            }}
+            className="fixed inset-0 z-[100] bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+          >
+            <div className="w-full max-w-2xl max-h-[80vh] rounded-2xl bg-[#0D0D11] border border-white/[0.1] shadow-2xl flex flex-col overflow-hidden animate-pop-in">
             <div className="px-5 py-4 border-b border-white/[0.07] flex items-center justify-between gap-3">
               <div>
                 <h2 className="text-[15px] font-semibold text-zinc-100">
@@ -869,8 +876,9 @@ export function GamesView({
               ))}
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </section>
   );
 }

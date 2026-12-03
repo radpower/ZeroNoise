@@ -345,7 +345,7 @@ export function FocusModeView({
           className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[13px] font-semibold transition-all active:scale-[0.98] cursor-pointer disabled:opacity-60 ${
             status?.active
               ? "bg-amber-500/20 hover:bg-amber-500/30 text-amber-200 border border-amber-500/35"
-              : "bg-emerald-500 hover:bg-emerald-400 text-zinc-950 shadow-[0_0_20px_rgba(16,185,129,0.24)]"
+              : "btn-motion bg-emerald-500 hover:bg-emerald-400 text-zinc-950 shadow-lg shadow-emerald-500/25"
           }`}
         >
           {toggling ? (

@@ -100,7 +100,7 @@ export function Sidebar({
                 "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), height 200ms ease",
             }}
           >
-            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.75)]" />
+            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full bg-emerald-400 shadow-sm shadow-emerald-400/75" />
           </div>
         )}
         {NAV_GROUPS.map((group) => (
@@ -140,7 +140,7 @@ export function Sidebar({
                   </span>
 
                   {showFocusDot && (
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] animate-pulse shrink-0" />
+                    <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/80 animate-pulse shrink-0" />
                   )}
                 </button>
               );

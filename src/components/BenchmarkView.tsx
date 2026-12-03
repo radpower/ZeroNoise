@@ -888,7 +888,7 @@ export function BenchmarkView({
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="flex items-center gap-4">
               <div className="relative w-[104px] h-[104px] shrink-0 flex items-center justify-center">
-                <svg className="w-[104px] h-[104px] -rotate-90" viewBox="0 0 108 108">
+                <svg className="w-[104px] h-[104px] -rotate-90 overflow-visible" viewBox="0 0 108 108">
                   <circle
                     cx="54"
                     cy="54"
@@ -910,7 +910,8 @@ export function BenchmarkView({
                     style={{
                       transition:
                         "stroke-dashoffset 420ms cubic-bezier(0.22,1,0.36,1)",
-                      filter: "drop-shadow(0 0 10px rgba(16,185,129,0.55))",
+                      filter:
+                        "drop-shadow(0 0 6px color-mix(in srgb, var(--color-emerald-400) 45%, transparent))",
                     }}
                   />
                 </svg>
@@ -993,7 +994,7 @@ export function BenchmarkView({
                   onChange={(e) => setSelectedDrive(e.target.value)}
                   disabled={runningMode !== null}
                   title="Target drive for Storage Sequential & Random 4K benchmark"
-                  className="px-2.5 py-2.5 rounded-xl bg-black/70 backdrop-blur-md border border-white/[0.12] text-[12px] font-mono text-zinc-200 cursor-pointer"
+                  className="pl-3 pr-7 py-2.5 rounded-xl bg-black/75 backdrop-blur-md border border-white/[0.12] hover:border-white/[0.2] text-[12px] font-mono text-zinc-200 cursor-pointer focus:outline-none focus:border-emerald-500/50"
                 >
                   {drives.map((d) => (
                     <option key={d.mountPoint} value={d.mountPoint}>
@@ -1007,7 +1008,7 @@ export function BenchmarkView({
                 type="button"
                 disabled={runningMode !== null}
                 onClick={() => handleRunBenchmark("all")}
-                className="btn-motion inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[13px] font-bold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 shadow-[0_0_24px_rgba(16,185,129,0.45)] cursor-pointer disabled:opacity-55 whitespace-nowrap"
+                className="btn-motion inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-[13px] font-bold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 shadow-lg shadow-emerald-500/25 cursor-pointer disabled:opacity-55 whitespace-nowrap"
               >
                 {runningMode === "all" ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1354,7 +1355,7 @@ export function BenchmarkView({
               <div className="relative h-1.5 rounded-full bg-white/[0.08]">
                 <div className="absolute left-1/2 top-0 bottom-0 w-px bg-white/30" />
                 <div
-                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)] transition-all duration-500"
+                  className="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-3 h-3 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/70 transition-all duration-500"
                   style={{ left: `${row.bar}%` }}
                 />
               </div>
