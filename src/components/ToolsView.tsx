@@ -35,6 +35,7 @@ import {
 } from "lucide-react";
 import { OoklaSpeedtestCard } from "./OoklaSpeedtestCard";
 import { MousePollingTester } from "./MousePollingTester";
+import { SecurityReadinessPanel } from "./SecurityReadinessPanel";
 import { Sparkline } from "./Sparkline";
 import type {
   AppPreferences,
@@ -53,7 +54,7 @@ import type {
   StartupAppEntry,
 } from "../types/system";
 
-type ToolSubTab = "network" | "display" | "storage" | "startup";
+type ToolSubTab = "network" | "display" | "storage" | "startup" | "security";
 
 interface ToolsViewProps {
   isElevated: boolean;
@@ -562,13 +563,14 @@ export function ToolsView({
           </p>
         </div>
 
-        <div className="inline-flex items-center p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+        <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
           {(
             [
               { id: "network", label: "Network", icon: Wifi },
               { id: "display", label: "Audio & Display", icon: Monitor },
               { id: "storage", label: "Storage", icon: HardDrive },
               { id: "startup", label: "Startup & Backups", icon: Power },
+              { id: "security", label: "Security & HWID", icon: ShieldCheck },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1612,6 +1614,13 @@ export function ToolsView({
             </div>
           </div>
         </div>
+      )}
+
+      {/* =================================================================== */}
+      {/* TAB 5: ANTI-CHEAT READINESS & READ-ONLY HARDWARE ID VIEWER          */}
+      {/* =================================================================== */}
+      {subTab === "security" && (
+        <SecurityReadinessPanel previewMode={previewMode} onNotify={onNotify} />
       )}
 
       {/* Subtle Safety Footnote */}

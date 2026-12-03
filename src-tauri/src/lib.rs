@@ -14,6 +14,7 @@ mod network;
 mod process_control;
 mod profiles;
 mod safety;
+mod security;
 mod specs;
 mod startup;
 mod storage;
@@ -23,6 +24,7 @@ use auto_trigger::{
     start_auto_trigger_watcher, AutoTriggerController, AutoTriggerStatus, PickedExecutable,
 };
 use backups::ConfigBackupsOverview;
+use security::SecurityReadinessReport;
 use cleaner::{CleanCategoryInfo, CleanExecutionResult};
 use debloat::{AppxPackageInfo, AppxRemovalResult, DebloatTweakStatus, RestorePointResult};
 use display::DisplayMonitorInfo;
@@ -1233,6 +1235,13 @@ async fn get_hardware_rig_specs() -> Result<HardwareRigSpecs, String> {
 }
 
 #[tauri::command]
+async fn get_security_readiness() -> Result<SecurityReadinessReport, String> {
+    tauri::async_runtime::spawn_blocking(security::get_security_readiness)
+        .await
+        .map_err(|e| format!("Failed to inspect security readiness: {e}"))
+}
+
+#[tauri::command]
 async fn list_config_backups() -> Result<ConfigBackupsOverview, String> {
     tauri::async_runtime::spawn_blocking(backups::list_config_backups)
         .await
@@ -1737,6 +1746,7 @@ pub fn run() {
             list_physical_disk_health,
             run_ssd_retrim,
             get_hardware_rig_specs,
+            get_security_readiness,
             list_config_backups,
             create_config_backup,
             add_custom_backup_folder,

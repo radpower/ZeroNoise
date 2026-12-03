@@ -453,3 +453,34 @@ export interface CleanExecutionResult {
   categories: CleanCategoryInfo[];
   message: string;
 }
+
+export interface SecurityCheckItem {
+  id: string;
+  name: string;
+  status: "enabled" | "disabled" | "supported" | "unknown";
+  value: string;
+  detail: string;
+  guidance: string | null;
+}
+
+export interface AntiCheatCompatItem {
+  id: string;
+  name: string;
+  games: string;
+  status: "ready" | "warning" | "missing";
+  summary: string;
+}
+
+export interface HardwareIdEntry {
+  label: string;
+  category: string;
+  value: string;
+}
+
+export interface SecurityReadinessReport {
+  isWindows11: boolean;
+  uefiMode: boolean;
+  checks: SecurityCheckItem[];
+  antiCheats: AntiCheatCompatItem[];
+  hardwareIds: HardwareIdEntry[];
+}
