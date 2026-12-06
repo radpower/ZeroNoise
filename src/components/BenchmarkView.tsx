@@ -245,7 +245,8 @@ export function BenchmarkView({
         );
       }
     }).then((fn) => {
-      unlisten = fn;
+      if (mounted) unlisten = fn;
+      else fn();
     });
 
     return () => {

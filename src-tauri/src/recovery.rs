@@ -40,6 +40,8 @@ pub struct RecoveryState {
     pub paused_services: Vec<String>,
     pub previous_audio_device_id: Option<String>,
     pub saved_display: Option<RecoveredDisplayMode>,
+    #[serde(default)]
+    pub previous_dnd_toasts_val: Option<u32>,
     pub active_since_epoch: u64,
 }
 
@@ -140,6 +142,15 @@ impl RecoveryManager {
         let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
         guard.saved_display = saved_display;
         if guard.saved_display.is_some() {
+            guard.active = true;
+        }
+        self.persist_locked(&guard);
+    }
+
+    pub fn update_dnd(&self, previous_dnd_toasts_val: Option<u32>) {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard.previous_dnd_toasts_val = previous_dnd_toasts_val;
+        if guard.previous_dnd_toasts_val.is_some() {
             guard.active = true;
         }
         self.persist_locked(&guard);
@@ -253,6 +264,10 @@ impl RecoveryManager {
             if crate::audio::set_default_audio_device(audio_id).is_ok() {
                 restored_audio = true;
             }
+        }
+
+        if let Some(prev_dnd) = saved.previous_dnd_toasts_val {
+            let _ = crate::v14_features::restore_windows_dnd_raw(prev_dnd);
         }
 
         let mut parts: Vec<String> = Vec::new();

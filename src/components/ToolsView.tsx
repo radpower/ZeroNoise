@@ -43,7 +43,12 @@ import { InputTestersPanel } from "./InputTestersPanel";
 import { MonitorTestModal } from "./MonitorTestModal";
 import { MousePollingTester } from "./MousePollingTester";
 import { PowerPlanCard } from "./PowerPlanCard";
-import { ProGamingToolsPanel } from "./ProGamingToolsPanel";
+import {
+  ClipsAndBigFilesCard,
+  GpuDriverAndConfigAuditorSection,
+  NicAndRouteToolsSection,
+  UsbPowerGuardCard,
+} from "./ProGamingToolsPanel";
 import { SecurityReadinessPanel } from "./SecurityReadinessPanel";
 import { Sparkline } from "./Sparkline";
 import { WingetUpdaterCard } from "./WingetUpdaterCard";
@@ -65,7 +70,7 @@ import type {
   StartupAppEntry,
 } from "../types/system";
 
-type ToolSubTab = "network" | "display" | "storage" | "startup" | "security" | "pro";
+type ToolSubTab = "network" | "display" | "storage" | "startup" | "security";
 
 interface ToolsViewProps {
   isElevated: boolean;
@@ -165,7 +170,8 @@ export function ToolsView({
         t.pingMs !== null ? t.pingMs : 0,
       ]);
     }).then((fn) => {
-      unlisten = fn;
+      if (active) unlisten = fn;
+      else fn();
     });
 
     return () => {
@@ -613,7 +619,6 @@ export function ToolsView({
               { id: "storage", label: "Storage", icon: HardDrive },
               { id: "startup", label: "Power & Startup", icon: Power },
               { id: "security", label: "Security & HWID", icon: ShieldCheck },
-              { id: "pro", label: "Pro Suite", icon: Sparkles },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -915,6 +920,9 @@ export function ToolsView({
 
           {/* Background Disk & Network Bandwidth Hogs */}
           <BandwidthHogsCard previewMode={previewMode} onNotify={onNotify} />
+
+          {/* NIC Advanced Gaming Tweaks + Hop-by-Hop Route Diagnostics */}
+          <NicAndRouteToolsSection onNotify={onNotify} />
         </div>
       )}
 
@@ -1210,6 +1218,9 @@ export function ToolsView({
 
           {/* Cross-Game Sensitivity Converter & 5-Round Reflex Reaction Test */}
           <AimReflexPanel />
+
+          {/* GPU Driver Freshness & Read-Only Game Config FPS Auditor */}
+          <GpuDriverAndConfigAuditorSection />
         </div>
       )}
 
@@ -1508,6 +1519,8 @@ export function ToolsView({
               );
             })}
           </div>
+          {/* Clips & Big Files Cleaner */}
+          <ClipsAndBigFilesCard onNotify={onNotify} />
         </div>
       )}
 
@@ -1518,6 +1531,9 @@ export function ToolsView({
         <div className="space-y-6 animate-view-enter">
           {/* Windows Power Plans & CPU Boost Manager */}
           <PowerPlanCard previewMode={previewMode} onNotify={onNotify} />
+
+          {/* USB Peripheral Power Guard */}
+          <UsbPowerGuardCard onNotify={onNotify} />
 
           {/* Windows winget Apps & Gaming Runtimes Updater */}
           <WingetUpdaterCard onNotify={onNotify} />
@@ -1742,8 +1758,6 @@ export function ToolsView({
           onNotify={onNotify}
         />
       )}
-
-      {subTab === "pro" && <ProGamingToolsPanel onNotify={onNotify} />}
 
       {/* Subtle Safety Footnote */}
       <div className="rounded-xl px-4 py-3 bg-white/[0.02] border border-white/[0.06] flex items-center gap-2.5 text-[12px] text-zinc-400">

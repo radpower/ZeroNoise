@@ -112,6 +112,7 @@ export interface GameBarPillProps {
   onToggleCrosshair?: () => void;
   onOpenMain?: () => void;
   onClose?: () => void;
+  onDragStart?: () => void;
 }
 
 export const GameBarPill = React.forwardRef<HTMLDivElement, GameBarPillProps>(
@@ -135,6 +136,7 @@ export const GameBarPill = React.forwardRef<HTMLDivElement, GameBarPillProps>(
       onToggleCrosshair,
       onOpenMain,
       onClose,
+      onDragStart,
     },
     ref
   ) {
@@ -177,7 +179,13 @@ export const GameBarPill = React.forwardRef<HTMLDivElement, GameBarPillProps>(
       settings.showOpenAppBtn ||
       settings.showCloseBtn;
 
-    const dragProps = preview ? {} : { "data-tauri-drag-region": true };
+    const dragProps = preview
+      ? {}
+      : {
+          "data-tauri-drag-region": true,
+          onMouseDown: onDragStart,
+        };
+    const isGhostTransparent = settings.opacity === 0 && !settings.showBorder;
 
     return (
       <div
@@ -243,7 +251,11 @@ export const GameBarPill = React.forwardRef<HTMLDivElement, GameBarPillProps>(
           <div
             {...dragProps}
             style={{ gap: `${Math.max(6, Math.round(8 * scaleFactor))}px` }}
-            className={`flex tabular-nums rounded-xl px-2.5 py-1 bg-white/[0.04] border border-white/[0.07] ${
+            className={`flex tabular-nums rounded-xl px-2.5 py-1 ${
+              isGhostTransparent
+                ? "bg-transparent border border-transparent"
+                : "bg-white/[0.04] border border-white/[0.07]"
+            } ${
               isVertical ? "flex-col items-start" : "flex-row items-center"
             }`}
           >

@@ -335,14 +335,14 @@ mod win_boost {
             let dup = run_hidden("powercfg", &["-duplicatescheme", ULTIMATE_PERF_BASE_GUID])?;
             let dup_str = String::from_utf8_lossy(&dup.stdout);
             extract_guid(&dup_str)
-                .ok_or_else(|| "Falha ao criar plano Ultimate Performance.".to_string())?
+                .ok_or_else(|| "Failed to create Ultimate Performance power plan.".to_string())?
         };
 
         let set = run_hidden("powercfg", &["/setactive", &target_guid])?;
         if set.status.success() {
             Ok(prev_guid)
         } else {
-            Err("Falha ao ativar Ultimate Performance.".to_string())
+            Err("Failed to activate Ultimate Performance power plan.".to_string())
         }
     }
 
@@ -351,7 +351,7 @@ mod win_boost {
         if out.status.success() {
             Ok(())
         } else {
-            Err("Falha ao restaurar plano de energia anterior.".to_string())
+            Err("Failed to restore previous power plan.".to_string())
         }
     }
 

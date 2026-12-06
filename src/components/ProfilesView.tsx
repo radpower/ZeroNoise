@@ -90,6 +90,12 @@ export function ProfilesView({
   const [usernameInput, setUsernameInput] = useState(
     identity?.username ?? "Player"
   );
+
+  useEffect(() => {
+    if (identity?.username) {
+      setUsernameInput(identity.username);
+    }
+  }, [identity?.username]);
   const [savingIdentity, setSavingIdentity] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
   const [monitors, setMonitors] = useState<MonitorTargetInfo[]>([]);
@@ -289,7 +295,10 @@ export function ProfilesView({
     }
   };
 
-  const handleUpdatePrefs = async (patch: Partial<AppPreferences>) => {
+  const handleUpdatePrefs = async (
+    patch: Partial<AppPreferences>,
+    silent = false
+  ) => {
     if (!isTauriRuntime() || !prefs) return;
     try {
       const snap = await invoke<ProfilesStateSnapshot>(
@@ -297,7 +306,9 @@ export function ProfilesView({
         { preferences: { ...prefs, ...patch } }
       );
       onStateChange(snap);
-      onNotify("success", "Preferences saved.");
+      if (!silent) {
+        onNotify("success", "Preferences saved.");
+      }
     } catch (err) {
       onNotify(
         "error",
@@ -1058,8 +1069,8 @@ export function ProfilesView({
             overlay={prefs.overlay}
             guard={prefs.guard}
             monitors={monitors}
-            onChange={(nextOverlay) =>
-              handleUpdatePrefs({ overlay: nextOverlay })
+            onChange={(nextOverlay, silent) =>
+              handleUpdatePrefs({ overlay: nextOverlay }, silent)
             }
           />
 

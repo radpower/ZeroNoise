@@ -218,11 +218,14 @@ pub fn set_nic_gaming_tweak(
 ) -> Result<Vec<NicTweakItem>, String> {
     let safe_adapter = adapter_name.replace('\'', "''");
     let safe_kw = registry_keyword.replace('\'', "''");
-    let target_val = if optimize { "0" } else { "1" };
+    let target_reg = if optimize { "0" } else { "1" };
+    let target_disp = if optimize { "Disabled" } else { "Enabled" };
 
+    // Try RegistryValue first; fall back to DisplayValue for Realtek/Killer/Qualcomm drivers
     let script = format!(
         "$ErrorActionPreference='Stop'; \
-         Set-NetAdapterAdvancedProperty -Name '{safe_adapter}' -RegistryKeyword '{safe_kw}' -RegistryValue '{target_val}' -NoRestart:$false"
+         try {{ Set-NetAdapterAdvancedProperty -Name '{safe_adapter}' -RegistryKeyword '{safe_kw}' -RegistryValue '{target_reg}' -NoRestart:$false }} \
+         catch {{ Set-NetAdapterAdvancedProperty -Name '{safe_adapter}' -RegistryKeyword '{safe_kw}' -DisplayValue '{target_disp}' -NoRestart:$false }}"
     );
     run_ps(&script)?;
     Ok(list_nic_gaming_tweaks())
@@ -486,8 +489,31 @@ pub fn set_usb_selective_suspend(disable_suspend: bool) -> Result<UsbPowerStatus
 // 4. Windows Focus Assist / Do Not Disturb (Toasts mute during Focus Mode)
 // ---------------------------------------------------------------------------
 
+static SAVED_DND_TOASTS: std::sync::OnceLock<std::sync::Mutex<Option<u32>>> =
+    std::sync::OnceLock::new();
+
+fn dnd_slot() -> &'static std::sync::Mutex<Option<u32>> {
+    SAVED_DND_TOASTS.get_or_init(|| std::sync::Mutex::new(None))
+}
+
 #[cfg(windows)]
-pub fn set_windows_dnd(enable_dnd: bool) -> Result<(), String> {
+pub fn restore_windows_dnd_raw(val: u32) -> Result<(), String> {
+    use winreg::enums::HKEY_CURRENT_USER;
+    use winreg::RegKey;
+
+    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
+    let (key, _) = hkcu
+        .create_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Notifications\Settings")
+        .map_err(|e| format!("Could not open Notification Settings key: {e}"))?;
+    key.set_value("NOC_GLOBAL_SETTING_TOASTS_ENABLED", &val)
+        .map_err(|e| format!("Could not update Focus Assist toast setting: {e}"))?;
+    Ok(())
+}
+
+/// Enables/restores Windows toast silencing while preserving the user's original setting.
+/// Returns `Some(previous_val)` when DND was newly engaged (for crash recovery).
+#[cfg(windows)]
+pub fn set_windows_dnd(enable_dnd: bool) -> Result<Option<u32>, String> {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
 
@@ -496,11 +522,31 @@ pub fn set_windows_dnd(enable_dnd: bool) -> Result<(), String> {
         .create_subkey(r"SOFTWARE\Microsoft\Windows\CurrentVersion\Notifications\Settings")
         .map_err(|e| format!("Could not open Notification Settings key: {e}"))?;
 
-    // 0 = Mute Windows toast popups (DND active), 1 = Allow toast popups
-    let val: u32 = if enable_dnd { 0 } else { 1 };
-    key.set_value("NOC_GLOBAL_SETTING_TOASTS_ENABLED", &val)
-        .map_err(|e| format!("Could not update Focus Assist toast setting: {e}"))?;
-    Ok(())
+    if enable_dnd {
+        let mut slot = dnd_slot().lock().unwrap_or_else(|e| e.into_inner());
+        let prev = if let Some(existing) = *slot {
+            existing
+        } else {
+            let current: u32 = key
+                .get_value("NOC_GLOBAL_SETTING_TOASTS_ENABLED")
+                .unwrap_or(1);
+            *slot = Some(current);
+            current
+        };
+        let zero: u32 = 0;
+        key.set_value("NOC_GLOBAL_SETTING_TOASTS_ENABLED", &zero)
+            .map_err(|e| format!("Could not enable Focus Assist toast mute: {e}"))?;
+        Ok(Some(prev))
+    } else {
+        let prev = {
+            let mut slot = dnd_slot().lock().unwrap_or_else(|e| e.into_inner());
+            slot.take()
+        };
+        if let Some(orig_val) = prev {
+            let _ = key.set_value("NOC_GLOBAL_SETTING_TOASTS_ENABLED", &orig_val);
+        }
+        Ok(None)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -734,16 +780,16 @@ pub fn delete_media_file(full_path: &str) -> Result<Vec<MediaBigFileItem>, Strin
     if !path.is_file() || !is_allowed_media_extension(path) {
         return Err("Refused to delete: only recognized video/media/archive files are allowed.".into());
     }
-    // Restrict deletions strictly inside USERPROFILE (never system directories)
+    // Canonicalize both paths to prevent any `..` directory traversal outside USERPROFILE
     let user_profile = std::env::var("USERPROFILE").unwrap_or_default();
-    if user_profile.is_empty()
-        || !full_path
-            .to_ascii_lowercase()
-            .starts_with(&user_profile.to_ascii_lowercase())
-    {
+    let canon_user = fs::canonicalize(&user_profile)
+        .map_err(|_| "Could not resolve user profile directory.".to_string())?;
+    let canon_target = fs::canonicalize(path)
+        .map_err(|e| format!("Could not resolve target file path: {e}"))?;
+    if !canon_target.starts_with(&canon_user) {
         return Err("Refused to delete files outside your user folder.".into());
     }
-    fs::remove_file(path).map_err(|e| format!("Failed to delete file: {e}"))?;
+    fs::remove_file(&canon_target).map_err(|e| format!("Failed to delete file: {e}"))?;
     Ok(scan_big_files_and_clips())
 }
 
@@ -926,7 +972,11 @@ pub fn set_usb_selective_suspend(_d: bool) -> Result<UsbPowerStatus, String> {
     Err("Windows only.".into())
 }
 #[cfg(not(windows))]
-pub fn set_windows_dnd(_e: bool) -> Result<(), String> {
+pub fn set_windows_dnd(_e: bool) -> Result<Option<u32>, String> {
+    Ok(None)
+}
+#[cfg(not(windows))]
+pub fn restore_windows_dnd_raw(_v: u32) -> Result<(), String> {
     Ok(())
 }
 #[cfg(not(windows))]

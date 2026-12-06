@@ -30,7 +30,7 @@ impl Default for UserIdentity {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlaySettings {
     // Metrics visibility
@@ -195,7 +195,7 @@ impl Default for GuardSettings {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CrosshairSettings {
     #[serde(default)]
@@ -596,6 +596,14 @@ impl ProfileManager {
                         }
                     }
                 }
+                // Deduplicate profiles by ID so imported/corrupted files never show duplicates
+                let mut seen_ids = std::collections::HashSet::new();
+                data.profiles
+                    .retain(|p| seen_ids.insert(p.id.to_ascii_lowercase()));
+                if data.profiles.is_empty() {
+                    data.profiles = build_preset_profiles();
+                }
+
                 let active = if data
                     .profiles
                     .iter()

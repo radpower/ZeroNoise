@@ -14,6 +14,7 @@ import {
   Radar,
   Search,
   ShieldCheck,
+  Sliders,
   Sparkles,
   Star,
   Thermometer,
@@ -84,6 +85,9 @@ export function GamesView({
   const [displayModes, setDisplayModes] = useState<DisplayModePreset[]>([]);
   const [sessions, setSessions] = useState<GameSessionRecord[]>([]);
   const [sessionsOpen, setSessionsOpen] = useState(false);
+  const [expandedOptionsId, setExpandedOptionsId] = useState<string | null>(
+    null
+  );
 
   const coverInputRef = useRef<HTMLInputElement | null>(null);
   const coverTargetGameIdRef = useRef<string | null>(null);
@@ -800,7 +804,7 @@ export function GamesView({
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-white/[0.08]">
+                  <div className="flex items-center justify-between gap-2 pt-2.5 border-t border-white/[0.08]">
                     <select
                       value={game.profileId ?? ""}
                       onChange={(e) =>
@@ -817,95 +821,35 @@ export function GamesView({
                       ))}
                     </select>
 
-                    {displayModes.length > 0 && (
-                      <select
-                        value={
-                          game.customResWidth && game.customResHeight
-                            ? `${game.customResWidth}x${game.customResHeight}x${
-                                game.customResHz ?? ""
-                              }`
-                            : ""
-                        }
-                        onChange={(e) =>
-                          handleAssignResolution(game.id, e.target.value)
-                        }
-                        title="Auto-switch display resolution on launch (auto-restores native on exit)"
-                        className="w-[126px] px-2 py-1.5 rounded-lg bg-[#09090B]/90 backdrop-blur-md border border-white/[0.1] text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-cyan-500/50 cursor-pointer"
-                      >
-                        <option value="">Res: Native</option>
-                        {displayModes.map((m) => (
-                          <option
-                            key={`${m.width}x${m.height}`}
-                            value={`${m.width}x${m.height}x${m.maxHz}`}
-                          >
-                            {m.width}×{m.height} {m.aspect} ({m.maxHz}Hz)
-                          </option>
-                        ))}
-                      </select>
-                    )}
-
-                    <select
-                      value={game.crosshairPreset ?? ""}
-                      onChange={(e) =>
-                        handleAssignCrosshairPreset(game.id, e.target.value)
-                      }
-                      title="Auto-enable crosshair preset on launch (auto-restores on exit)"
-                      className="w-[122px] px-2 py-1.5 rounded-lg bg-[#09090B]/90 backdrop-blur-md border border-white/[0.1] text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
-                    >
-                      <option value="">Crosshair: Off</option>
-                      {CROSSHAIR_GAME_PRESETS.map((preset) => (
-                        <option key={preset} value={preset}>
-                          {preset}
-                        </option>
-                      ))}
-                    </select>
-
-                    <select
-                      value={game.vibranceBoost ? String(game.vibranceBoost) : ""}
-                      onChange={(e) =>
-                        handleAssignExtraOptions(
-                          game,
-                          game.launchArgs ?? null,
-                          e.target.value ? Number(e.target.value) : null
-                        )
-                      }
-                      title="Per-game Digital Vibrance / Gamma boost (auto-restores on exit)"
-                      className="w-[104px] px-2 py-1.5 rounded-lg bg-[#09090B]/90 backdrop-blur-md border border-white/[0.1] text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-violet-500/50 cursor-pointer"
-                    >
-                      <option value="">Color: Off</option>
-                      <option value="35">Vibrance 35%</option>
-                      <option value="65">Vibrance 65%</option>
-                      <option value="100">Vibrance Max</option>
-                    </select>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const next = window.prompt(
-                          `Launch arguments for ${game.name} (e.g. -novid -high -dx12):`,
-                          game.launchArgs ?? ""
-                        );
-                        if (next !== null) {
-                          handleAssignExtraOptions(
-                            game,
-                            next.trim() || null,
-                            game.vibranceBoost ?? null
-                          );
-                        }
-                      }}
-                      title={
-                        game.launchArgs
-                          ? `Launch args: ${game.launchArgs}`
-                          : "Set custom launch arguments"
-                      }
-                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${
-                        game.launchArgs
-                          ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
-                          : "bg-[#09090B]/90 border-white/[0.1] text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      {game.launchArgs ? "Args ✓" : "Args"}
-                    </button>
+                    {(() => {
+                      const optionsCount =
+                        (game.customResWidth && game.customResHeight ? 1 : 0) +
+                        (game.crosshairPreset ? 1 : 0) +
+                        (game.vibranceBoost ? 1 : 0) +
+                        (game.launchArgs ? 1 : 0);
+                      const isOpen = expandedOptionsId === game.id;
+                      return (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedOptionsId(isOpen ? null : game.id)
+                          }
+                          title="Per-game launch options (Resolution, Crosshair, Vibrance, Launch Args)"
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-[11.5px] font-medium transition-colors cursor-pointer shrink-0 ${
+                            isOpen || optionsCount > 0
+                              ? "bg-cyan-500/15 border-cyan-500/35 text-cyan-200"
+                              : "bg-[#09090B]/90 border-white/[0.1] text-zinc-300 hover:text-zinc-100"
+                          }`}
+                        >
+                          <Sliders className="w-3.5 h-3.5" />
+                          <span>
+                            {optionsCount > 0
+                              ? `Options (${optionsCount})`
+                              : "Options"}
+                          </span>
+                        </button>
+                      );
+                    })()}
 
                     <button
                       type="button"
@@ -921,6 +865,102 @@ export function GamesView({
                       <span>{isRunning ? "Playing" : "Launch"}</span>
                     </button>
                   </div>
+
+                  {expandedOptionsId === game.id && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2.5 border-t border-white/[0.06] animate-view-enter">
+                      {displayModes.length > 0 && (
+                        <select
+                          value={
+                            game.customResWidth && game.customResHeight
+                              ? `${game.customResWidth}x${game.customResHeight}x${
+                                  game.customResHz ?? ""
+                                }`
+                              : ""
+                          }
+                          onChange={(e) =>
+                            handleAssignResolution(game.id, e.target.value)
+                          }
+                          title="Auto-switch display resolution on launch (auto-restores native on exit)"
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#09090B]/95 border border-white/[0.1] text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-cyan-500/50 cursor-pointer"
+                        >
+                          <option value="">Res: Native</option>
+                          {displayModes.map((m) => (
+                            <option
+                              key={`${m.width}x${m.height}`}
+                              value={`${m.width}x${m.height}x${m.maxHz}`}
+                            >
+                              {m.width}×{m.height} {m.aspect} ({m.maxHz}Hz)
+                            </option>
+                          ))}
+                        </select>
+                      )}
+
+                      <select
+                        value={game.crosshairPreset ?? ""}
+                        onChange={(e) =>
+                          handleAssignCrosshairPreset(game.id, e.target.value)
+                        }
+                        title="Auto-enable crosshair preset on launch (auto-restores on exit)"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#09090B]/95 border border-white/[0.1] text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
+                      >
+                        <option value="">Crosshair: Off</option>
+                        {CROSSHAIR_GAME_PRESETS.map((preset) => (
+                          <option key={preset} value={preset}>
+                            {preset}
+                          </option>
+                        ))}
+                      </select>
+
+                      <select
+                        value={game.vibranceBoost ? String(game.vibranceBoost) : ""}
+                        onChange={(e) =>
+                          handleAssignExtraOptions(
+                            game,
+                            game.launchArgs ?? null,
+                            e.target.value ? Number(e.target.value) : null
+                          )
+                        }
+                        title="Per-game Digital Vibrance / Gamma boost (auto-restores on exit)"
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#09090B]/95 border border-white/[0.1] text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-violet-500/50 cursor-pointer"
+                      >
+                        <option value="">Color: Off</option>
+                        <option value="35">Vibrance 35%</option>
+                        <option value="65">Vibrance 65%</option>
+                        <option value="100">Vibrance Max</option>
+                      </select>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const next = window.prompt(
+                            `Launch arguments for ${game.name} (e.g. -novid -high -dx12):`,
+                            game.launchArgs ?? ""
+                          );
+                          if (next !== null) {
+                            handleAssignExtraOptions(
+                              game,
+                              next.trim() || null,
+                              game.vibranceBoost ?? null
+                            );
+                          }
+                        }}
+                        title={
+                          game.launchArgs
+                            ? `Launch args: ${game.launchArgs}`
+                            : "Set custom launch arguments"
+                        }
+                        className={`w-full px-2.5 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer truncate ${
+                          game.launchArgs
+                            ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
+                            : "bg-[#09090B]/95 border-white/[0.1] text-zinc-400 hover:text-zinc-200"
+                        }`}
+                      >
+                        {game.launchArgs
+                          ? `Args: ${game.launchArgs}`
+                          : "+ Set Launch Args"}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
             );

@@ -47,26 +47,32 @@ mod win_single {
     }
 
     /// Acquires the single-instance lock.
-    /// Returns `Some(guard)` if this is the primary instance.
-    /// Returns `None` if another instance is already running (after signaling it to wake up).
+    /// Retries briefly if another instance is in the middle of exiting (e.g. during
+    /// `tauri-plugin-updater` relaunch) before signaling the existing instance and exiting.
     pub fn acquire_single_instance() -> Option<SingleInstanceGuard> {
         unsafe {
             let mutex_wide = to_wide(MUTEX_NAME);
-            let mutex_handle = CreateMutexW(None, true, PCWSTR(mutex_wide.as_ptr())).ok()?;
-            if GetLastError() == ERROR_ALREADY_EXISTS {
+            for attempt in 0..8 {
+                let mutex_handle = CreateMutexW(None, true, PCWSTR(mutex_wide.as_ptr())).ok()?;
+                if GetLastError() != ERROR_ALREADY_EXISTS {
+                    let event_wide = to_wide(WAKEUP_EVENT_NAME);
+                    let event_handle =
+                        CreateEventW(None, false, false, PCWSTR(event_wide.as_ptr()))
+                            .unwrap_or(HANDLE::default());
+                    return Some(SingleInstanceGuard {
+                        mutex_handle,
+                        event_handle,
+                    });
+                }
                 let _ = CloseHandle(mutex_handle);
-                signal_existing_instance();
-                return None;
+                // On first collision, signal the running instance; if it's shutting down
+                // during an update relaunch, retrying briefly lets us claim the mutex cleanly.
+                if attempt == 0 {
+                    signal_existing_instance();
+                }
+                std::thread::sleep(std::time::Duration::from_millis(120));
             }
-
-            let event_wide = to_wide(WAKEUP_EVENT_NAME);
-            let event_handle =
-                CreateEventW(None, false, false, PCWSTR(event_wide.as_ptr())).unwrap_or(HANDLE::default());
-
-            Some(SingleInstanceGuard {
-                mutex_handle,
-                event_handle,
-            })
+            None
         }
     }
 

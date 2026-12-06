@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Eye,
@@ -25,7 +26,7 @@ interface GameBarStudioPanelProps {
   overlay: OverlaySettings;
   guard: GuardSettings;
   monitors: MonitorTargetInfo[];
-  onChange: (next: OverlaySettings) => void;
+  onChange: (next: OverlaySettings, silent?: boolean) => void;
 }
 
 const isTauriRuntime = () =>
@@ -150,10 +151,71 @@ export function GameBarStudioPanel({
   monitors,
   onChange,
 }: GameBarStudioPanelProps) {
-  const cfg = mergeOverlaySettings(overlay);
+  const [cfg, setCfg] = useState<Required<OverlaySettings>>(() =>
+    mergeOverlaySettings(overlay)
+  );
+  const debounceRef = useRef<number | null>(null);
+  const lastLocalEditRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (Date.now() - lastLocalEditRef.current < 300) return;
+    setCfg(mergeOverlaySettings(overlay));
+  }, [overlay]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceRef.current !== null) {
+        window.clearTimeout(debounceRef.current);
+      }
+    };
+  }, []);
 
   const update = (patch: Partial<OverlaySettings>) => {
-    onChange({ ...cfg, ...patch });
+    lastLocalEditRef.current = Date.now();
+    const next = { ...cfg, ...patch };
+    setCfg(next);
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+      debounceRef.current = null;
+    }
+    onChange(next, true);
+  };
+
+  const updateLive = (patch: Partial<OverlaySettings>) => {
+    lastLocalEditRef.current = Date.now();
+    const next = { ...cfg, ...patch };
+    setCfg(next);
+    if (debounceRef.current !== null) {
+      window.clearTimeout(debounceRef.current);
+    }
+    debounceRef.current = window.setTimeout(() => {
+      debounceRef.current = null;
+      onChange(next, true);
+    }, 150);
+  };
+
+  const isPresetActive = (patch: Partial<OverlaySettings>) => {
+    const p = mergeOverlaySettings(patch);
+    return (
+      cfg.showBrand === p.showBrand &&
+      cfg.showCpu === p.showCpu &&
+      cfg.showCpuTemp === p.showCpuTemp &&
+      cfg.showRam === p.showRam &&
+      cfg.showGpu === p.showGpu &&
+      cfg.showVram === p.showVram &&
+      cfg.showPing === p.showPing &&
+      cfg.showClock === p.showClock &&
+      cfg.showFocusBtn === p.showFocusBtn &&
+      cfg.showRamBtn === p.showRamBtn &&
+      cfg.showAudioBtn === p.showAudioBtn &&
+      cfg.showCrosshairBtn === p.showCrosshairBtn &&
+      cfg.showOpenAppBtn === p.showOpenAppBtn &&
+      cfg.showCloseBtn === p.showCloseBtn &&
+      cfg.compactMode === p.compactMode &&
+      cfg.opacity === p.opacity &&
+      cfg.showBorder === p.showBorder &&
+      cfg.orientation === p.orientation
+    );
   };
 
   const handleToggleLiveOverlay = () => {
@@ -185,7 +247,12 @@ export function GameBarStudioPanel({
           </button>
           <button
             type="button"
-            onClick={() => onChange({ ...DEFAULT_OVERLAY_SETTINGS })}
+            onClick={() =>
+              update({
+                ...DEFAULT_OVERLAY_SETTINGS,
+                monitorIndex: cfg.monitorIndex,
+              })
+            }
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[11.5px] bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-300 cursor-pointer"
           >
             <RotateCcw className="w-3 h-3" />
@@ -196,16 +263,29 @@ export function GameBarStudioPanel({
 
       {/* Presets Strip */}
       <div className="flex flex-wrap items-center gap-1.5">
-        {STUDIO_PRESETS.map((p) => (
-          <button
-            key={p.name}
-            type="button"
-            onClick={() => onChange({ ...cfg, ...p.patch })}
-            className="px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-white/[0.03] hover:bg-white/[0.09] border border-white/[0.07] text-zinc-200 transition-colors cursor-pointer"
-          >
-            {p.name}
-          </button>
-        ))}
+        {STUDIO_PRESETS.map((p) => {
+          const active = isPresetActive(p.patch);
+          return (
+            <button
+              key={p.name}
+              type="button"
+              onClick={() =>
+                update({
+                  ...p.patch,
+                  monitorIndex: cfg.monitorIndex,
+                  clickThrough: cfg.clickThrough,
+                })
+              }
+              className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer ${
+                active
+                  ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-300"
+                  : "bg-white/[0.03] hover:bg-white/[0.09] border-white/[0.07] text-zinc-200"
+              }`}
+            >
+              {p.name}
+            </button>
+          );
+        })}
       </div>
 
       {/* Live Preview Stage */}
@@ -354,7 +434,7 @@ export function GameBarStudioPanel({
               max={18}
               step={1}
               value={cfg.fontSize}
-              onChange={(e) => update({ fontSize: Number(e.target.value) })}
+              onChange={(e) => updateLive({ fontSize: Number(e.target.value) })}
               className="w-full accent-emerald-500 cursor-pointer"
             />
           </div>
@@ -370,7 +450,7 @@ export function GameBarStudioPanel({
               max={150}
               step={5}
               value={cfg.scale}
-              onChange={(e) => update({ scale: Number(e.target.value) })}
+              onChange={(e) => updateLive({ scale: Number(e.target.value) })}
               className="w-full accent-emerald-500 cursor-pointer"
             />
           </div>
@@ -394,7 +474,7 @@ export function GameBarStudioPanel({
               max={100}
               step={5}
               value={cfg.opacity}
-              onChange={(e) => update({ opacity: Number(e.target.value) })}
+              onChange={(e) => updateLive({ opacity: Number(e.target.value) })}
               className="w-full accent-emerald-500 cursor-pointer"
             />
           </div>
@@ -410,7 +490,7 @@ export function GameBarStudioPanel({
               max={24}
               step={2}
               value={cfg.borderRadius}
-              onChange={(e) => update({ borderRadius: Number(e.target.value) })}
+              onChange={(e) => updateLive({ borderRadius: Number(e.target.value) })}
               className="w-full accent-emerald-500 cursor-pointer"
             />
           </div>
@@ -421,7 +501,7 @@ export function GameBarStudioPanel({
               <input
                 type="color"
                 value={cfg.accentColor}
-                onChange={(e) => update({ accentColor: e.target.value })}
+                onChange={(e) => updateLive({ accentColor: e.target.value })}
                 className="w-6 h-6 rounded bg-transparent border border-white/15 cursor-pointer"
               />
             </label>
@@ -448,7 +528,7 @@ export function GameBarStudioPanel({
               <input
                 type="color"
                 value={cfg.backgroundColor}
-                onChange={(e) => update({ backgroundColor: e.target.value })}
+                onChange={(e) => updateLive({ backgroundColor: e.target.value })}
                 className="w-6 h-6 rounded bg-transparent border border-white/15 cursor-pointer"
               />
             </label>
@@ -473,7 +553,7 @@ export function GameBarStudioPanel({
               <input
                 type="color"
                 value={cfg.textColor}
-                onChange={(e) => update({ textColor: e.target.value })}
+                onChange={(e) => updateLive({ textColor: e.target.value })}
                 className="w-6 h-6 rounded bg-transparent border border-white/15 cursor-pointer"
               />
             </label>

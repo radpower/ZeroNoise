@@ -46,6 +46,14 @@ export function OverlayApp() {
 
   const pillRef = useRef<HTMLDivElement | null>(null);
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
+  const userDraggedRef = useRef<boolean>(false);
+
+  // Reset manual drag flag when user explicitly changes snap position or monitor in settings
+  useEffect(() => {
+    if (overlayCfg.position !== "custom") {
+      userDraggedRef.current = false;
+    }
+  }, [overlayCfg.position, overlayCfg.monitorIndex]);
 
   // Auto-fit the Tauri overlay window to the EXACT rendered pill dimensions
   // so changing fonts, sizes, orientation, metrics, or buttons NEVER clips or leaves dead space!
@@ -68,9 +76,12 @@ export function OverlayApp() {
             Math.abs(h - lastSizeRef.current.h) > 1)
         ) {
           lastSizeRef.current = { w, h };
-          invoke("resize_overlay_window", { width: w, height: h }).catch(
-            () => {}
-          );
+          invoke("resize_overlay_window", {
+            width: w,
+            height: h,
+            preservePosition:
+              userDraggedRef.current || overlayCfg.position === "custom",
+          }).catch(() => {});
         }
       });
     };
@@ -185,6 +196,15 @@ export function OverlayApp() {
         // ignore
       }
 
+      const register = (fn: () => void) => {
+        if (!mounted) {
+          fn();
+          return false;
+        }
+        unlisteners.push(fn);
+        return true;
+      };
+
       const u1 = await listen<MetricsDelta>("metrics-delta", (event) => {
         if (!mounted) return;
         const d = event.payload;
@@ -203,6 +223,7 @@ export function OverlayApp() {
           gpu: d.gpu !== undefined ? d.gpu : prev?.gpu ?? null,
         }));
       });
+      if (!register(u1)) return;
 
       const u2 = await listen<FocusModeStatus>(
         "focus-status-changed",
@@ -210,6 +231,7 @@ export function OverlayApp() {
           if (mounted) setFocus(event.payload);
         }
       );
+      if (!register(u2)) return;
 
       const u3 = await listen<ProfilesStateSnapshot>(
         "profiles-changed",
@@ -231,6 +253,7 @@ export function OverlayApp() {
           else document.documentElement.dataset.theme = th;
         }
       );
+      if (!register(u3)) return;
 
       const u4 = await getCurrentWebviewWindow().listen<OverlaySettings>(
         "overlay-settings-changed",
@@ -240,8 +263,7 @@ export function OverlayApp() {
           }
         }
       );
-
-      unlisteners.push(u1, u2, u3, u4);
+      register(u4);
     };
 
     init();
@@ -347,6 +369,9 @@ export function OverlayApp() {
         onToggleCrosshair={handleToggleCrosshair}
         onOpenMain={handleOpenMain}
         onClose={handleClose}
+        onDragStart={() => {
+          userDraggedRef.current = true;
+        }}
       />
     </div>
   );

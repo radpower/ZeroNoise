@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { CrosshairSvg, DEFAULT_CROSSHAIR } from "./components/CrosshairSvg";
 import type { CrosshairSettings, ProfilesStateSnapshot } from "./types/system";
@@ -35,16 +34,6 @@ export function CrosshairOverlayApp() {
       if (!document.hidden) fetchInitial(0);
     };
     document.addEventListener("visibilitychange", onVisibility);
-
-    // Listen on both global event bus and this specific webview window
-    listen<CrosshairSettings>("crosshair-settings-changed", (event) => {
-      if (mounted) {
-        setSettings({ ...DEFAULT_CROSSHAIR, ...event.payload });
-      }
-    }).then((fn) => {
-      if (mounted) unlisteners.push(fn);
-      else fn();
-    });
 
     getCurrentWebviewWindow()
       .listen<CrosshairSettings>("crosshair-settings-changed", (event) => {

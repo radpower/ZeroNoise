@@ -64,7 +64,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "1.4.2",
+    version: "1.4.3",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -516,12 +516,22 @@ export default function App() {
 
       checkForAppUpdates(true);
 
+      const register = (fn: () => void) => {
+        if (!mounted) {
+          fn();
+          return false;
+        }
+        unlisteners.push(fn);
+        return true;
+      };
+
       const unlistenStatus = await listen<PollingStatusPayload>(
         "polling-status",
         (event) => {
           if (mounted) setPolling(event.payload);
         }
       );
+      if (!register(unlistenStatus)) return;
 
       const unlistenTick = await listen<PollingStatusPayload>(
         "polling-tick",
@@ -529,6 +539,7 @@ export default function App() {
           if (mounted) setPolling(event.payload);
         }
       );
+      if (!register(unlistenTick)) return;
 
       const unlistenDelta = await listen<MetricsDelta>(
         "metrics-delta",
@@ -559,6 +570,7 @@ export default function App() {
           });
         }
       );
+      if (!register(unlistenDelta)) return;
 
       const unlistenFocus = await listen<FocusModeStatus>(
         "focus-status-changed",
@@ -566,6 +578,7 @@ export default function App() {
           if (mounted) setFocusStatus(event.payload);
         }
       );
+      if (!register(unlistenFocus)) return;
 
       const unlistenBoost = await listen<GamingBoostStatus>(
         "gaming-boost-status",
@@ -573,6 +586,7 @@ export default function App() {
           if (mounted) setBoostStatus(event.payload);
         }
       );
+      if (!register(unlistenBoost)) return;
 
       const unlistenProfiles = await listen<ProfilesStateSnapshot>(
         "profiles-changed",
@@ -580,6 +594,7 @@ export default function App() {
           if (mounted) setProfilesState(event.payload);
         }
       );
+      if (!register(unlistenProfiles)) return;
 
       const unlistenTriggers = await listen<AutoTriggerStatus>(
         "auto-trigger-status",
@@ -602,6 +617,7 @@ export default function App() {
           });
         }
       );
+      if (!register(unlistenTriggers)) return;
 
       const unlistenSession = await listen<GameSessionRecord>(
         "game-session-ended",
@@ -610,17 +626,7 @@ export default function App() {
           setRecentSessionSummary(event.payload);
         }
       );
-
-      unlisteners.push(
-        unlistenStatus,
-        unlistenTick,
-        unlistenDelta,
-        unlistenFocus,
-        unlistenBoost,
-        unlistenProfiles,
-        unlistenTriggers,
-        unlistenSession
-      );
+      register(unlistenSession);
     };
 
     bootstrap();

@@ -545,7 +545,11 @@ pub(crate) fn apply_focus_extras(app: &AppHandle, enable: bool) {
         return;
     };
     if prefs.auto_dnd_on_focus {
-        let _ = v14_features::set_windows_dnd(enable);
+        if let Ok(prev_dnd) = v14_features::set_windows_dnd(enable) {
+            if let Some(rec) = app.try_state::<Arc<RecoveryManager>>() {
+                rec.update_dnd(if enable { prev_dnd } else { None });
+            }
+        }
     }
     if enable {
         if prefs.auto_volume_duck_enabled {
@@ -1402,27 +1406,49 @@ fn update_app_preferences(
     polling: State<'_, Arc<PollingController>>,
     preferences: AppPreferences,
 ) -> Result<ProfilesStateSnapshot, String> {
-    let (updated_prefs, snapshot) = {
+    let (prev_prefs, updated_prefs, snapshot) = {
         let mut pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
+        let prev = pm.preferences();
         let prefs = pm.update_preferences(preferences)?;
-        (prefs, pm.snapshot())
+        (prev, prefs, pm.snapshot())
     };
-    polling.set_interval_ms(&app, updated_prefs.polling_interval_ms);
-    apply_overlay_layout(&app, &updated_prefs.overlay);
-    apply_crosshair_window(&app, &updated_prefs.crosshair);
-    if let Some(hk) = app.try_state::<Arc<HotkeyController>>() {
-        let hk_status = hk.rebind(updated_prefs.hotkeys.clone());
-        let _ = app.emit("hotkey-status-changed", &hk_status);
+
+    if updated_prefs.polling_interval_ms != prev_prefs.polling_interval_ms {
+        polling.set_interval_ms(&app, updated_prefs.polling_interval_ms);
     }
-    if let Some(rpc) = app.try_state::<Arc<DiscordRpcController>>() {
-        let rpc_enabled = updated_prefs.discord_rpc_enabled;
-        let rpc_id = updated_prefs.discord_app_id.clone();
-        let rpc_arc = rpc.inner().clone();
-        std::thread::spawn(move || {
-            rpc_arc.configure(rpc_enabled, rpc_id);
-        });
+    if updated_prefs.overlay != prev_prefs.overlay {
+        let pos_or_mon_changed = updated_prefs.overlay.position != prev_prefs.overlay.position
+            || updated_prefs.overlay.monitor_index != prev_prefs.overlay.monitor_index
+            || updated_prefs.overlay.orientation != prev_prefs.overlay.orientation;
+        if let Some(overlay) = app.get_webview_window("overlay") {
+            let _ = overlay.set_ignore_cursor_events(updated_prefs.overlay.click_through);
+            let _ = overlay.emit("overlay-settings-changed", &updated_prefs.overlay);
+        }
+        if pos_or_mon_changed {
+            apply_overlay_layout(&app, &updated_prefs.overlay);
+        }
     }
-    let _ = app.emit("crosshair-settings-changed", &updated_prefs.crosshair);
+    if updated_prefs.crosshair != prev_prefs.crosshair {
+        apply_crosshair_window(&app, &updated_prefs.crosshair);
+    }
+    if updated_prefs.hotkeys != prev_prefs.hotkeys {
+        if let Some(hk) = app.try_state::<Arc<HotkeyController>>() {
+            let hk_status = hk.rebind(updated_prefs.hotkeys.clone());
+            let _ = app.emit("hotkey-status-changed", &hk_status);
+        }
+    }
+    if updated_prefs.discord_rpc_enabled != prev_prefs.discord_rpc_enabled
+        || updated_prefs.discord_app_id != prev_prefs.discord_app_id
+    {
+        if let Some(rpc) = app.try_state::<Arc<DiscordRpcController>>() {
+            let rpc_enabled = updated_prefs.discord_rpc_enabled;
+            let rpc_id = updated_prefs.discord_app_id.clone();
+            let rpc_arc = rpc.inner().clone();
+            std::thread::spawn(move || {
+                rpc_arc.configure(rpc_enabled, rpc_id);
+            });
+        }
+    }
     let _ = app.emit("profiles-changed", &snapshot);
     Ok(snapshot)
 }
@@ -1433,13 +1459,17 @@ fn resize_overlay_window(
     profiles: State<'_, Arc<Mutex<ProfileManager>>>,
     width: f64,
     height: f64,
+    preserve_position: Option<bool>,
 ) {
     let Some(overlay) = app.get_webview_window("overlay") else {
         return;
     };
-    let w = width.clamp(120.0, 1600.0).ceil();
-    let h = height.clamp(32.0, 900.0).ceil();
+    let w = width.clamp(80.0, 1600.0).ceil();
+    let h = height.clamp(28.0, 900.0).ceil();
     let _ = overlay.set_size(tauri::LogicalSize::new(w, h));
+    if preserve_position.unwrap_or(false) {
+        return;
+    }
     let settings = {
         let pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
         pm.preferences().overlay
@@ -1462,7 +1492,6 @@ fn preview_crosshair_settings(app: AppHandle, crosshair: CrosshairSettings) {
             let _ = win.emit("crosshair-settings-changed", &crosshair);
         }
     }
-    let _ = app.emit("crosshair-settings-changed", &crosshair);
 }
 
 #[tauri::command]
@@ -1477,7 +1506,6 @@ fn update_crosshair_settings(
         (ch, pm.snapshot())
     };
     apply_crosshair_window(&app, &saved);
-    let _ = app.emit("crosshair-settings-changed", &saved);
     let _ = app.emit("profiles-changed", &snapshot);
     Ok(snapshot)
 }
@@ -2260,23 +2288,57 @@ fn swap_crosshair_preset(
     app: AppHandle,
     profiles: State<'_, Arc<Mutex<ProfileManager>>>,
 ) -> Result<ProfilesStateSnapshot, String> {
+    const VALID_PRESETS: &[&str] = &[
+        "CS2 Pro Static",
+        "VALORANT Cyan Dot",
+        "T-Shape Headshot",
+        "Sniper Circle + Dot",
+        "Tactical Chevron",
+        "Neon X-Cross",
+    ];
     let (saved, snapshot) = {
         let mut pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
         let cur = pm.preferences().crosshair;
-        let next_name = cur
+        let mut next_name = cur
             .secondary_preset
             .clone()
-            .filter(|s| !s.trim().is_empty())
+            .filter(|s| VALID_PRESETS.contains(&s.as_str()))
             .unwrap_or_else(|| "VALORANT Cyan Dot".to_string());
-        let prev_name = cur.preset_name.clone();
-        let mut swapped = build_preset_crosshair(&cur, &next_name);
-        swapped.enabled = cur.enabled;
-        swapped.secondary_preset = Some(prev_name);
-        let saved = pm.update_crosshair(swapped);
+        if next_name == cur.preset_name {
+            next_name = VALID_PRESETS
+                .iter()
+                .find(|&&p| p != cur.preset_name)
+                .copied()
+                .unwrap_or("VALORANT Cyan Dot")
+                .to_string();
+        }
+        let next_secondary = if VALID_PRESETS.contains(&cur.preset_name.as_str())
+            && cur.preset_name != next_name
+        {
+            cur.preset_name.clone()
+        } else {
+            VALID_PRESETS
+                .iter()
+                .find(|&&p| p != next_name)
+                .copied()
+                .unwrap_or("CS2 Pro Static")
+                .to_string()
+        };
+        let mut base = CrosshairSettings {
+            enabled: cur.enabled,
+            monitor_index: cur.monitor_index,
+            offset_x: cur.offset_x,
+            offset_y: cur.offset_y,
+            ads_auto_hide: cur.ads_auto_hide,
+            secondary_preset: Some(next_secondary),
+            ..CrosshairSettings::default()
+        };
+        base = build_preset_crosshair(&base, &next_name);
+        base.enabled = cur.enabled;
+        let saved = pm.update_crosshair(base);
         (saved, pm.snapshot())
     };
     apply_crosshair_window(&app, &saved);
-    let _ = app.emit("crosshair-settings-changed", &saved);
     let _ = app.emit("profiles-changed", &snapshot);
     Ok(snapshot)
 }
@@ -2593,21 +2655,21 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
     let overlay_item = MenuItem::with_id(
         app,
         "toggle_overlay",
-        "Toggle Mini Game Bar (Ctrl+Alt+G)",
+        "Toggle Mini Game Bar",
         true,
         None::<&str>,
     )?;
     let toggle_focus_item = MenuItem::with_id(
         app,
         "toggle_focus",
-        "Toggle Game / Focus Mode (Ctrl+Alt+F)",
+        "Toggle Game / Focus Mode",
         true,
         None::<&str>,
     )?;
     let crosshair_item = MenuItem::with_id(
         app,
         "toggle_crosshair",
-        "Toggle Crosshair Overlay (Ctrl+Alt+C)",
+        "Toggle Crosshair Overlay",
         true,
         None::<&str>,
     )?;
@@ -2682,9 +2744,12 @@ pub fn run() {
         .setup(move |app| {
             let config_dir = app.path().app_data_dir().ok();
 
-            // Run crash recovery before initializing active runtime controllers
+            // Run crash recovery on a background thread so UI startup stays instant
             let recovery_manager = Arc::new(RecoveryManager::new(config_dir.clone()));
-            let _ = recovery_manager.recover_on_startup();
+            let rec_bg = recovery_manager.clone();
+            std::thread::spawn(move || {
+                let _ = rec_bg.recover_on_startup();
+            });
 
             // Keep single-instance guard alive for the entire app lifetime and wake main window on 2nd launch
             single_instance::start_wakeup_listener(&single_guard, app.handle().clone(), |handle| {

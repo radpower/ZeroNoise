@@ -453,7 +453,24 @@ export function CrosshairStudioPanel({
           <button
             key={p.name}
             type="button"
-            onClick={() => patch({ ...p.patch, presetName: p.name })}
+            onClick={() => {
+              const nextSecondary =
+                current.secondaryPreset === p.name
+                  ? (PRO_PRESETS.find((x) => x.name !== p.name)?.name ??
+                    "VALORANT Cyan Dot")
+                  : (current.secondaryPreset ?? "VALORANT Cyan Dot");
+              commit({
+                ...DEFAULT_CROSSHAIR,
+                ...p.patch,
+                presetName: p.name,
+                enabled: current.enabled,
+                monitorIndex: current.monitorIndex,
+                offsetX: current.offsetX,
+                offsetY: current.offsetY,
+                adsAutoHide: current.adsAutoHide,
+                secondaryPreset: nextSecondary,
+              });
+            }}
             className={`px-2.5 py-1 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer ${
               current.presetName === p.name
                 ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
@@ -554,12 +571,12 @@ export function CrosshairStudioPanel({
               <button
                 type="button"
                 onClick={() => patch({ adsAutoHide: !current.adsAutoHide })}
-                className={`w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
                   current.adsAutoHide ? "bg-emerald-500" : "bg-zinc-700"
                 }`}
               >
                 <span
-                  className={`block w-4 h-4 rounded-full bg-white absolute top-0.5 transition-transform ${
+                  className={`block w-4 h-4 rounded-full bg-white absolute top-0.75 transition-transform ${
                     current.adsAutoHide ? "translate-x-5" : "translate-x-0.5"
                   }`}
                 />
@@ -568,15 +585,24 @@ export function CrosshairStudioPanel({
 
             <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
               <select
-                value={current.secondaryPreset ?? "VALORANT Cyan Dot"}
+                value={
+                  current.secondaryPreset &&
+                  current.secondaryPreset !== current.presetName &&
+                  PRO_PRESETS.some((p) => p.name === current.secondaryPreset)
+                    ? current.secondaryPreset
+                    : (PRO_PRESETS.find((p) => p.name !== current.presetName)
+                        ?.name ?? "VALORANT Cyan Dot")
+                }
                 onChange={(e) => patch({ secondaryPreset: e.target.value })}
                 className="flex-1 px-2 py-1 rounded-lg bg-[#09090B] border border-white/[0.1] text-[11.5px] text-zinc-200 cursor-pointer"
               >
-                {PRO_PRESETS.map((p) => (
-                  <option key={p.name} value={p.name}>
-                    2nd: {p.name}
-                  </option>
-                ))}
+                {PRO_PRESETS.filter((p) => p.name !== current.presetName).map(
+                  (p) => (
+                    <option key={p.name} value={p.name}>
+                      2nd: {p.name}
+                    </option>
+                  )
+                )}
               </select>
               <button
                 type="button"
