@@ -235,7 +235,14 @@ export const GameBarPill = React.forwardRef<HTMLDivElement, GameBarPillProps>(
                 <span
                   {...dragProps}
                   className="font-bold tracking-tight block"
-                  style={{ fontSize: `${fontSizePx}px`, color: textCol }}
+                  style={{
+                    fontSize: `${fontSizePx}px`,
+                    color: textCol,
+                    fontFamily:
+                      settings.fontFamily !== "system"
+                        ? "'Space Grotesk', system-ui, sans-serif"
+                        : undefined,
+                  }}
                 >
                   ZeroNoise
                 </span>

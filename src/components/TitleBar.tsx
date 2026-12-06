@@ -94,7 +94,7 @@ export function TitleBar({
         <ZeroNoiseLogo size={24} activeGlow={focusActive} />
         <div className="flex items-baseline gap-2">
           <span
-            className="text-[14px] font-semibold tracking-tight text-zinc-100"
+            className="text-[14px] font-bold tracking-tight text-zinc-100"
             style={{ fontFamily: "var(--font-display)" }}
           >
             ZeroNoise

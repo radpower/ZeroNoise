@@ -104,7 +104,7 @@ export function StartupIntro({ onFinish }: StartupIntroProps) {
 
         {/* Animated tracking title reveal */}
         <h1
-          className="mt-4 text-[18px] font-bold uppercase text-zinc-100"
+          className="mt-4 text-[22px] font-bold uppercase text-zinc-100"
           style={{
             fontFamily: "var(--font-display)",
             animation:
