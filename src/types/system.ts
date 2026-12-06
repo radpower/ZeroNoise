@@ -3,6 +3,7 @@ export type NavTab =
   | "games"
   | "focus"
   | "overlays"
+  | "rgb"
   | "hookshield"
   | "debloat"
   | "tools"
@@ -954,4 +955,53 @@ export interface LiveHookScanResult {
   antiCheatSkipped: boolean;
   verdict: string;
   hooks: LoadedHookDll[];
+}
+
+export interface RgbPreferences {
+  colorHex: string;
+  brightness: number;
+  effect: "static" | "breathing" | "rainbow" | "off" | string;
+  stealthOnFocus: boolean;
+  syncDynamicLighting: boolean;
+  openrgbPort: number;
+}
+
+export interface RgbDeviceInfo {
+  id: string;
+  controllerIndex: number | null;
+  name: string;
+  vendor: string;
+  deviceType:
+    | "motherboard"
+    | "dram"
+    | "gpu"
+    | "cooler"
+    | "ledstrip"
+    | "keyboard"
+    | "mouse"
+    | "headset"
+    | "mousemat"
+    | "gamepad"
+    | "other"
+    | string;
+  source: "openrgb" | "usb_detected" | string;
+  ledCount: number;
+  modes: string[];
+  activeMode: string;
+  controllable: boolean;
+}
+
+export interface DynamicLightingStatus {
+  supported: boolean;
+  enabled: boolean;
+  brightness: number;
+}
+
+export interface RgbStudioSnapshot {
+  openrgbConnected: boolean;
+  openrgbInstalledPath: string | null;
+  openrgbPort: number;
+  dynamicLighting: DynamicLightingStatus;
+  devices: RgbDeviceInfo[];
+  preferences: RgbPreferences;
 }

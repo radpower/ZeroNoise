@@ -24,6 +24,11 @@ const FocusModeView = lazy(() =>
 const OverlaysView = lazy(() =>
   import("./components/OverlaysView").then((m) => ({ default: m.OverlaysView }))
 );
+const RgbStudioView = lazy(() =>
+  import("./components/RgbStudioView").then((m) => ({
+    default: m.RgbStudioView,
+  }))
+);
 const HookShieldPanel = lazy(() =>
   import("./components/HookShieldPanel").then((m) => ({
     default: m.HookShieldPanel,
@@ -117,7 +122,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "1.6.0",
+    version: "1.7.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -488,11 +493,12 @@ export default function App() {
         "2": "games",
         "3": "focus",
         "4": "overlays",
-        "5": "hookshield",
-        "6": "debloat",
-        "7": "tools",
-        "8": "benchmark",
-        "9": "profiles",
+        "5": "rgb",
+        "6": "hookshield",
+        "7": "debloat",
+        "8": "tools",
+        "9": "benchmark",
+        "0": "profiles",
       };
       if (map[e.key]) {
         e.preventDefault();
@@ -1002,6 +1008,13 @@ export default function App() {
               profilesState={profilesState}
               initialSubTab={overlaysSubTab}
               onStateChange={setProfilesState}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTab === "rgb" && (
+            <RgbStudioView
+              accentTheme={profilesState?.preferences.accentTheme}
               onNotify={showToast}
             />
           )}

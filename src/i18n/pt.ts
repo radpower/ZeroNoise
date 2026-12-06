@@ -9,6 +9,7 @@ export const pt: TranslationDict = {
     games: "Biblioteca",
     focus: "Modo Foco",
     overlays: "Overlays",
+    rgb: "RGB Studio",
     hookShield: "Hook Shield",
     debloat: "Tweaks",
     tools: "Ferramentas",

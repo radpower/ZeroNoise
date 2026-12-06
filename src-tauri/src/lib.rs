@@ -18,6 +18,7 @@ mod process_control;
 mod profiles;
 mod records;
 mod recovery;
+mod rgb;
 mod safety;
 mod security;
 mod single_instance;
@@ -560,6 +561,9 @@ pub(crate) fn apply_focus_extras(app: &AppHandle, enable: bool) {
         audio::restore_focus_audio_ducking();
         display::restore_game_vibrance_boost();
     }
+    std::thread::spawn(move || {
+        rgb::apply_focus_rgb_stealth(enable);
+    });
 }
 
 /// Zero-CPU-when-disabled background helper for:
@@ -2235,6 +2239,54 @@ async fn inspect_process_hooks(
         .map_err(|e| format!("Failed to inspect process hooks: {e}"))?
 }
 
+// ============================================================================
+// RGB Studio (OpenRGB SDK TCP + Windows 11 Dynamic Lighting)
+// ============================================================================
+
+#[tauri::command]
+async fn get_rgb_studio_snapshot() -> Result<rgb::RgbStudioSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(rgb::get_rgb_studio_snapshot)
+        .await
+        .map_err(|e| format!("Failed to scan RGB devices: {e}"))
+}
+
+#[tauri::command]
+async fn apply_rgb_settings(
+    color_hex: String,
+    brightness: u8,
+    effect: String,
+    controller_index: Option<u32>,
+    stealth_on_focus: Option<bool>,
+    sync_dynamic_lighting: Option<bool>,
+) -> Result<rgb::RgbStudioSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        rgb::apply_rgb_settings(
+            color_hex,
+            brightness,
+            effect,
+            controller_index,
+            stealth_on_focus,
+            sync_dynamic_lighting,
+        )
+    })
+    .await
+    .map_err(|e| format!("Failed to apply RGB settings: {e}"))?
+}
+
+#[tauri::command]
+async fn launch_openrgb_sdk_server() -> Result<rgb::RgbStudioSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(rgb::launch_openrgb_sdk_server)
+        .await
+        .map_err(|e| format!("Failed to launch OpenRGB SDK: {e}"))?
+}
+
+#[tauri::command]
+async fn install_openrgb_via_winget() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(rgb::install_openrgb_via_winget)
+        .await
+        .map_err(|e| format!("Failed to install OpenRGB: {e}"))?
+}
+
 #[tauri::command]
 async fn export_pc_report_html(
     records: State<'_, Arc<Mutex<UserRecordsManager>>>,
@@ -3171,6 +3223,10 @@ pub fn run() {
             toggle_vendor_bloat_service,
             list_inspectable_processes,
             inspect_process_hooks,
+            get_rgb_studio_snapshot,
+            apply_rgb_settings,
+            launch_openrgb_sdk_server,
+            install_openrgb_via_winget,
             scan_cleanable_junk,
             run_safe_cleanup,
             get_debloat_tweaks,

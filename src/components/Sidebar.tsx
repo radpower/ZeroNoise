@@ -7,6 +7,7 @@ import {
   Gamepad2,
   Library,
   Loader2,
+  Palette,
   Power,
   Settings,
   Shield,
@@ -60,21 +61,22 @@ export function Sidebar({
         { id: "games", label: t.nav.games, shortcut: "Ctrl+2", icon: Library },
         { id: "focus", label: t.nav.focus, shortcut: "Ctrl+3", icon: Gamepad2 },
         { id: "overlays", label: t.nav.overlays, shortcut: "Ctrl+4", icon: Crosshair },
+        { id: "rgb", label: t.nav.rgb, shortcut: "Ctrl+5", icon: Palette },
       ],
     },
     {
       title: t.nav.groupOptimize,
       items: [
-        { id: "hookshield", label: t.nav.hookShield, shortcut: "Ctrl+5", icon: ShieldCheck },
-        { id: "debloat", label: t.nav.debloat, shortcut: "Ctrl+6", icon: Shield },
+        { id: "hookshield", label: t.nav.hookShield, shortcut: "Ctrl+6", icon: ShieldCheck },
+        { id: "debloat", label: t.nav.debloat, shortcut: "Ctrl+7", icon: Shield },
       ],
     },
     {
       title: t.nav.groupSystem,
       items: [
-        { id: "tools", label: t.nav.tools, shortcut: "Ctrl+7", icon: Wrench },
-        { id: "benchmark", label: t.nav.benchmark, shortcut: "Ctrl+8", icon: Flame },
-        { id: "profiles", label: t.nav.profiles, shortcut: "Ctrl+9", icon: Settings },
+        { id: "tools", label: t.nav.tools, shortcut: "Ctrl+8", icon: Wrench },
+        { id: "benchmark", label: t.nav.benchmark, shortcut: "Ctrl+9", icon: Flame },
+        { id: "profiles", label: t.nav.profiles, shortcut: "Ctrl+0", icon: Settings },
       ],
     },
   ];

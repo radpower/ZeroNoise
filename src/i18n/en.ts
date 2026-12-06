@@ -7,6 +7,7 @@ export const en = {
     games: "Game Library",
     focus: "Focus Mode",
     overlays: "Overlays",
+    rgb: "RGB Studio",
     hookShield: "Hook Shield",
     debloat: "Tweaks",
     tools: "Tools",

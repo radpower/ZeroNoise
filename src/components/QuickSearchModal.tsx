@@ -132,6 +132,15 @@ export function QuickSearchModal({
         onSelect: () => onNavigate("overlays", "gamebar"),
       },
       {
+        id: "act-rgb-studio",
+        group: "Navigation",
+        title: "RGB Studio (Hardware & Peripherals Lighting)",
+        subtitle: "OpenRGB SDK, Win11 Dynamic Lighting, Theme Sync & Focus Blackout (Ctrl+5)",
+        keywords: "rgb led lighting openrgb dynamic lighting blackout stealth aura icue chroma ghub",
+        icon: Sparkles,
+        onSelect: () => onNavigate("rgb"),
+      },
+      {
         id: "act-hookshield",
         group: "Navigation",
         title: "Hook Shield (Block Overlays & Vulkan Layers)",
