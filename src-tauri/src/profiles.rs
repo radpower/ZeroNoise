@@ -908,9 +908,6 @@ fn set_windows_autostart(enable: bool, start_minimized: bool) -> Result<(), Stri
     use std::process::Command;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-    // Always clean up any legacy HKCU\...\Run entry so we never leave stale keys
-    cleanup_legacy_run_key();
-
     if enable {
         let exe = std::env::current_exe()
             .map_err(|e| format!("Could not resolve ZeroNoise executable path: {e}"))?;
@@ -955,6 +952,7 @@ fn set_windows_autostart(enable: bool, start_minimized: bool) -> Result<(), Stri
         let mut ps_err = String::new();
         if let Ok(out) = ps_out {
             if out.status.success() {
+                cleanup_legacy_run_key();
                 return Ok(());
             }
             ps_err = String::from_utf8_lossy(&out.stderr).trim().to_string();
@@ -990,7 +988,9 @@ fn set_windows_autostart(enable: bool, start_minimized: bool) -> Result<(), Stri
                 "Failed to configure Task Scheduler autostart (requires Administrator privileges): {detail}"
             ));
         }
+        cleanup_legacy_run_key();
     } else {
+        cleanup_legacy_run_key();
         let _ = Command::new("schtasks.exe")
             .args(["/Delete", "/TN", AUTOSTART_TASK_NAME, "/F"])
             .creation_flags(CREATE_NO_WINDOW)
