@@ -9,7 +9,6 @@ import {
   Download,
   Globe,
   Keyboard,
-  Monitor,
   Plus,
   RotateCcw,
   Sparkles,
@@ -18,6 +17,7 @@ import {
   User,
 } from "lucide-react";
 import { resizeImageFileToDataUrl } from "../utils/imageResize";
+import { GameBarStudioPanel } from "./GameBarStudioPanel";
 import { useI18n } from "../i18n";
 import type {
   AppPreferences,
@@ -1051,156 +1051,17 @@ export function ProfilesView({
         </div>
       )}
 
-      {/* TAB 2: Mini Game Bar Customization + Auto-RAM & Thermal Guards */}
+      {/* TAB 2: Mini Game Bar Studio (100% Customizable) + Auto-RAM & Thermal Guards */}
       {subTab === "overlay" && prefs && (
         <div className="space-y-5 animate-view-enter">
-          {/* Mini Game Bar Customization */}
-          <div className="glass-panel rounded-2xl p-5 space-y-4">
-            <div>
-              <h2 className="text-[14.5px] font-semibold text-zinc-100">
-                Mini Game Bar Customization (Ctrl+Alt+G)
-              </h2>
-              <p className="text-[12px] text-zinc-400 mt-0.5">
-                Choose visible metrics, snap position, opacity, and compact pill
-                mode.
-              </p>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-              {(
-                [
-                  { key: "showCpu" as const, label: "Show CPU %" },
-                  { key: "showCpuTemp" as const, label: t.settings.overlayShowCpuTemp },
-                  { key: "showRam" as const, label: "Show RAM GB" },
-                  { key: "showGpu" as const, label: "Show GPU % & °C" },
-                  { key: "showPing" as const, label: t.settings.overlayShowPing },
-                  { key: "showClock" as const, label: "Show Live Clock" },
-                  { key: "compactMode" as const, label: "Compact Pill Mode" },
-                ] as const
-              ).map((item) => {
-                const active = Boolean(prefs.overlay[item.key]);
-                return (
-                  <button
-                    key={item.key}
-                    type="button"
-                    onClick={() =>
-                      handleUpdatePrefs({
-                        overlay: { ...prefs.overlay, [item.key]: !active },
-                      })
-                    }
-                    className={`px-3.5 py-2.5 rounded-xl border text-[12px] font-medium flex items-center justify-between transition-colors cursor-pointer ${
-                      active
-                        ? "bg-emerald-500/12 border-emerald-500/30 text-emerald-200"
-                        : "bg-white/[0.02] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    <span>{item.label}</span>
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        active ? "bg-emerald-400" : "bg-zinc-600"
-                      }`}
-                    />
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-white/[0.06]">
-              <div className="space-y-1.5">
-                <span className="text-[12px] text-zinc-300 font-medium block">
-                  Snap Position
-                </span>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(
-                    [
-                      { id: "top-center", label: "Top Center" },
-                      { id: "top-left", label: "Top Left" },
-                      { id: "top-right", label: "Top Right" },
-                      { id: "bottom-center", label: "Bottom Center" },
-                    ] as const
-                  ).map((pos) => (
-                    <button
-                      key={pos.id}
-                      type="button"
-                      onClick={() =>
-                        handleUpdatePrefs({
-                          overlay: { ...prefs.overlay, position: pos.id },
-                        })
-                      }
-                      className={`px-2.5 py-1.5 rounded-lg text-[11.5px] font-medium border transition-colors cursor-pointer ${
-                        prefs.overlay.position === pos.id
-                          ? "bg-white/[0.1] border-emerald-500/40 text-zinc-100"
-                          : "bg-white/[0.02] border-white/[0.06] text-zinc-400 hover:text-zinc-200"
-                      }`}
-                    >
-                      {pos.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between text-[12px]">
-                  <span className="text-zinc-300 font-medium">
-                    Background Opacity
-                  </span>
-                  <span className="font-mono text-zinc-400">
-                    {prefs.overlay.opacity}%
-                  </span>
-                </div>
-                <input
-                  type="range"
-                  min={65}
-                  max={100}
-                  step={5}
-                  value={prefs.overlay.opacity}
-                  onChange={(e) =>
-                    handleUpdatePrefs({
-                      overlay: {
-                        ...prefs.overlay,
-                        opacity: Number(e.target.value),
-                      },
-                    })
-                  }
-                  className="w-full accent-emerald-500 cursor-pointer"
-                />
-              </div>
-            </div>
-
-            {monitors.length > 0 && (
-              <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
-                <div className="flex items-center gap-2 text-[12px] text-zinc-300 font-medium">
-                  <Monitor className="w-3.5 h-3.5 text-cyan-400" />
-                  <span>{t.settings.overlayMonitor}</span>
-                </div>
-                <select
-                  value={
-                    prefs.overlay.monitorIndex !== null &&
-                    prefs.overlay.monitorIndex !== undefined
-                      ? String(prefs.overlay.monitorIndex)
-                      : ""
-                  }
-                  onChange={(e) =>
-                    handleUpdatePrefs({
-                      overlay: {
-                        ...prefs.overlay,
-                        monitorIndex:
-                          e.target.value === "" ? null : Number(e.target.value),
-                      },
-                    })
-                  }
-                  className="px-3 py-1.5 rounded-lg bg-[#09090B] border border-white/[0.1] text-[12px] text-zinc-200 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
-                >
-                  <option value="">{t.crosshair.primaryAuto}</option>
-                  {monitors.map((m) => (
-                    <option key={m.index} value={String(m.index)}>
-                      {m.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-          </div>
+          <GameBarStudioPanel
+            overlay={prefs.overlay}
+            guard={prefs.guard}
+            monitors={monitors}
+            onChange={(nextOverlay) =>
+              handleUpdatePrefs({ overlay: nextOverlay })
+            }
+          />
 
           {/* Auto-RAM Guard & GPU Thermal Alert */}
           <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">

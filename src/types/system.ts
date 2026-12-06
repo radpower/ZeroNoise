@@ -194,16 +194,45 @@ export interface ToastMessage {
 }
 
 export interface OverlaySettings {
+  showBrand?: boolean;
   showCpu: boolean;
   showRam: boolean;
   showGpu: boolean;
+  showVram?: boolean;
   showClock: boolean;
   showCpuTemp?: boolean;
   showPing?: boolean;
+
+  showFocusBtn?: boolean;
+  showRamBtn?: boolean;
+  showAudioBtn?: boolean;
+  showCrosshairBtn?: boolean;
+  showOpenAppBtn?: boolean;
+  showCloseBtn?: boolean;
+
+  fontFamily?: "mono" | "sans" | "display" | "system" | string;
+  fontSize?: number;
+  scale?: number;
   compactMode: boolean;
   opacity: number;
-  position: "top-center" | "top-left" | "top-right" | "bottom-center" | string;
+  borderRadius?: number;
+  showBorder?: boolean;
+  backgroundColor?: string;
+  textColor?: string;
+  accentColor?: string;
+
+  orientation?: "horizontal" | "vertical" | string;
+  position:
+    | "top-center"
+    | "top-left"
+    | "top-right"
+    | "bottom-center"
+    | "bottom-left"
+    | "bottom-right"
+    | "custom"
+    | string;
   monitorIndex?: number | null;
+  clickThrough?: boolean;
 }
 
 export interface GuardSettings {

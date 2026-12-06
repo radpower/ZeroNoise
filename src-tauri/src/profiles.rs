@@ -33,6 +33,9 @@ impl Default for UserIdentity {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlaySettings {
+    // Metrics visibility
+    #[serde(default = "default_true")]
+    pub show_brand: bool,
     #[serde(default = "default_true")]
     pub show_cpu: bool,
     #[serde(default = "default_true")]
@@ -40,44 +43,123 @@ pub struct OverlaySettings {
     #[serde(default = "default_true")]
     pub show_gpu: bool,
     #[serde(default)]
+    pub show_vram: bool,
+    #[serde(default)]
     pub show_clock: bool,
     #[serde(default)]
     pub show_cpu_temp: bool,
     #[serde(default)]
     pub show_ping: bool,
+
+    // Action buttons visibility (each independently toggleable)
+    #[serde(default = "default_true")]
+    pub show_focus_btn: bool,
+    #[serde(default = "default_true")]
+    pub show_ram_btn: bool,
+    #[serde(default = "default_true")]
+    pub show_audio_btn: bool,
+    #[serde(default)]
+    pub show_crosshair_btn: bool,
+    #[serde(default = "default_true")]
+    pub show_open_app_btn: bool,
+    #[serde(default = "default_true")]
+    pub show_close_btn: bool,
+
+    // Typography, sizing & styling
+    #[serde(default = "default_overlay_font")]
+    pub font_family: String, // "mono" | "sans" | "display" | "system"
+    #[serde(default = "default_overlay_font_size")]
+    pub font_size: u8, // 10..=18 px
+    #[serde(default = "default_overlay_scale")]
+    pub scale: u8, // 75..=150 %
     #[serde(default)]
     pub compact_mode: bool,
     #[serde(default = "default_opacity")]
-    pub opacity: u8,
+    pub opacity: u8, // 0..=100 %
+    #[serde(default = "default_overlay_radius")]
+    pub border_radius: u8, // 0..=24 px
+    #[serde(default = "default_true")]
+    pub show_border: bool,
+    #[serde(default = "default_overlay_bg")]
+    pub background_color: String,
+    #[serde(default = "default_overlay_text")]
+    pub text_color: String,
+    #[serde(default = "default_ch_color")]
+    pub accent_color: String,
+
+    // Layout, positioning & behavior
+    #[serde(default = "default_overlay_orientation")]
+    pub orientation: String, // "horizontal" | "vertical"
     #[serde(default = "default_overlay_position")]
-    pub position: String, // "top-center" | "top-left" | "top-right" | "bottom-center"
+    pub position: String, // "top-center" | "top-left" | "top-right" | "bottom-center" | "bottom-left" | "bottom-right" | "custom"
     #[serde(default)]
     pub monitor_index: Option<usize>,
+    #[serde(default)]
+    pub click_through: bool,
 }
 
 fn default_true() -> bool {
     true
 }
 fn default_opacity() -> u8 {
-    95
+    92
 }
 fn default_overlay_position() -> String {
     "top-center".to_string()
+}
+fn default_overlay_font() -> String {
+    "mono".to_string()
+}
+fn default_overlay_font_size() -> u8 {
+    12
+}
+fn default_overlay_scale() -> u8 {
+    100
+}
+fn default_overlay_radius() -> u8 {
+    16
+}
+fn default_overlay_bg() -> String {
+    "#0b0b0f".to_string()
+}
+fn default_overlay_text() -> String {
+    "#f4f4f5".to_string()
+}
+fn default_overlay_orientation() -> String {
+    "horizontal".to_string()
 }
 
 impl Default for OverlaySettings {
     fn default() -> Self {
         Self {
+            show_brand: true,
             show_cpu: true,
             show_ram: true,
             show_gpu: true,
+            show_vram: false,
             show_clock: false,
             show_cpu_temp: false,
             show_ping: false,
+            show_focus_btn: true,
+            show_ram_btn: true,
+            show_audio_btn: true,
+            show_crosshair_btn: false,
+            show_open_app_btn: true,
+            show_close_btn: true,
+            font_family: default_overlay_font(),
+            font_size: default_overlay_font_size(),
+            scale: default_overlay_scale(),
             compact_mode: false,
-            opacity: 95,
-            position: "top-center".to_string(),
+            opacity: default_opacity(),
+            border_radius: default_overlay_radius(),
+            show_border: true,
+            background_color: default_overlay_bg(),
+            text_color: default_overlay_text(),
+            accent_color: default_ch_color(),
+            orientation: default_overlay_orientation(),
+            position: default_overlay_position(),
             monitor_index: None,
+            click_through: false,
         }
     }
 }

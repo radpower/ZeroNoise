@@ -309,21 +309,16 @@ fn resolve_target_monitor(
         .or_else(|| win.current_monitor().ok().flatten())
 }
 
-fn apply_overlay_layout(app: &AppHandle, settings: &OverlaySettings) {
-    let Some(overlay) = app.get_webview_window("overlay") else {
+fn position_overlay_for_size(
+    overlay: &tauri::WebviewWindow,
+    settings: &OverlaySettings,
+    width: f64,
+    height: f64,
+) {
+    if settings.position == "custom" {
         return;
-    };
-
-    let extra_pills = (settings.show_cpu_temp as u8) + (settings.show_ping as u8);
-    let width: f64 = if settings.compact_mode {
-        390.0 + (extra_pills as f64) * 58.0
-    } else {
-        584.0 + (extra_pills as f64) * 68.0
-    };
-    let height: f64 = if settings.compact_mode { 46.0 } else { 54.0 };
-    let _ = overlay.set_size(tauri::LogicalSize::new(width, height));
-
-    if let Some(monitor) = resolve_target_monitor(&overlay, settings.monitor_index) {
+    }
+    if let Some(monitor) = resolve_target_monitor(overlay, settings.monitor_index) {
         let scale = monitor.scale_factor();
         let mon_pos = monitor.position();
         let mon_size = monitor.size();
@@ -334,12 +329,46 @@ fn apply_overlay_layout(app: &AppHandle, settings: &OverlaySettings) {
 
         let (x, y) = match settings.position.as_str() {
             "top-left" => (base_x + 20.0, base_y + 20.0),
-            "top-right" => (base_x + mon_w - width - 20.0, base_y + 20.0),
-            "bottom-center" => (base_x + (mon_w - width) / 2.0, base_y + mon_h - height - 64.0),
-            _ => (base_x + (mon_w - width) / 2.0, base_y + 20.0), // top-center
+            "top-right" => (base_x + (mon_w - width - 20.0).max(8.0), base_y + 20.0),
+            "bottom-left" => (base_x + 20.0, base_y + (mon_h - height - 64.0).max(8.0)),
+            "bottom-right" => (
+                base_x + (mon_w - width - 20.0).max(8.0),
+                base_y + (mon_h - height - 64.0).max(8.0),
+            ),
+            "bottom-center" => (
+                base_x + ((mon_w - width) / 2.0).max(8.0),
+                base_y + (mon_h - height - 64.0).max(8.0),
+            ),
+            _ => (base_x + ((mon_w - width) / 2.0).max(8.0), base_y + 20.0), // top-center
         };
         let _ = overlay.set_position(tauri::LogicalPosition::new(x, y));
     }
+}
+
+fn apply_overlay_layout(app: &AppHandle, settings: &OverlaySettings) {
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+
+    let _ = overlay.set_shadow(false);
+    let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+    let _ = overlay.set_always_on_top(true);
+    let _ = overlay.set_ignore_cursor_events(settings.click_through);
+
+    // Compute a safe initial estimate; OverlayApp's ResizeObserver will immediately
+    // call `resize_overlay_window` with exact measured pixel dimensions so nothing ever clips.
+    let scale_f = (settings.scale.clamp(75, 150) as f64) / 100.0;
+    let is_vertical = settings.orientation == "vertical";
+    let (width, height) = if is_vertical {
+        (170.0 * scale_f, 320.0 * scale_f)
+    } else {
+        let base_w = if settings.compact_mode { 420.0 } else { 620.0 };
+        let base_h = if settings.compact_mode { 46.0 } else { 56.0 };
+        (base_w * scale_f, base_h * scale_f)
+    };
+    let _ = overlay.set_size(tauri::LogicalSize::new(width, height));
+    position_overlay_for_size(&overlay, settings, width, height);
+    let _ = overlay.emit("overlay-settings-changed", settings);
 }
 
 fn apply_crosshair_position(win: &tauri::WebviewWindow, ch: &CrosshairSettings) {
@@ -778,8 +807,18 @@ fn toggle_overlay_window(app: &AppHandle) {
             controller.set_overlay_visible(app, false);
         }
     } else {
+        if let Some(pm_state) = app.try_state::<Arc<Mutex<ProfileManager>>>() {
+            let overlay_cfg = {
+                let pm = pm_state.lock().unwrap_or_else(|e| e.into_inner());
+                pm.preferences().overlay
+            };
+            let _ = overlay.set_shadow(false);
+            let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+            let _ = overlay.set_always_on_top(true);
+            let _ = overlay.set_ignore_cursor_events(overlay_cfg.click_through);
+            let _ = overlay.emit("overlay-settings-changed", &overlay_cfg);
+        }
         let _ = overlay.show();
-        let _ = overlay.set_focus();
         if let Some(controller) = app.try_state::<Arc<PollingController>>() {
             controller.set_overlay_visible(app, true);
         }
@@ -1386,6 +1425,26 @@ fn update_app_preferences(
     let _ = app.emit("crosshair-settings-changed", &updated_prefs.crosshair);
     let _ = app.emit("profiles-changed", &snapshot);
     Ok(snapshot)
+}
+
+#[tauri::command]
+fn resize_overlay_window(
+    app: AppHandle,
+    profiles: State<'_, Arc<Mutex<ProfileManager>>>,
+    width: f64,
+    height: f64,
+) {
+    let Some(overlay) = app.get_webview_window("overlay") else {
+        return;
+    };
+    let w = width.clamp(120.0, 1600.0).ceil();
+    let h = height.clamp(32.0, 900.0).ceil();
+    let _ = overlay.set_size(tauri::LogicalSize::new(w, h));
+    let settings = {
+        let pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
+        pm.preferences().overlay
+    };
+    position_overlay_for_size(&overlay, &settings, w, h);
 }
 
 #[tauri::command]
@@ -2860,6 +2919,7 @@ pub fn run() {
             pick_exe_file,
             toggle_mini_overlay,
             hide_mini_overlay,
+            resize_overlay_window,
             open_main_window,
             hide_to_tray,
             quit_app,
