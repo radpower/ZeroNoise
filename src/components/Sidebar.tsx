@@ -115,7 +115,7 @@ export function Sidebar({
             className="pointer-events-none absolute left-0 right-0.5 h-[34px] rounded-lg bg-white/[0.06]"
             style={{
               transform: `translateY(${indicatorTop}px)`,
-              transition: "transform 220ms cubic-bezier(0.16, 1, 0.3, 1)",
+              transition: "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)",
             }}
           />
         )}

@@ -20,14 +20,11 @@ function formatNumber(
     : String(Math.round(value));
 }
 
-function prefersReducedMotion(): boolean {
-  if (typeof document !== "undefined" && document.documentElement.dataset.reducedMotion === "true") {
-    return true;
-  }
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  }
-  return false;
+function isReducedMotion(): boolean {
+  return (
+    typeof document !== "undefined" &&
+    document.documentElement.dataset.reducedMotion === "true"
+  );
 }
 
 export function AnimatedNumber({
@@ -50,7 +47,7 @@ export function AnimatedNumber({
       }
     };
 
-    if (prefersReducedMotion() || durationMs <= 0) {
+    if (isReducedMotion() || durationMs <= 0) {
       fromRef.current = value;
       commitText(formatNumber(value, decimals, formatLocale));
       return;

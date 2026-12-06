@@ -1,7 +1,7 @@
 {
   "name": "zeronoise",
   "private": true,
-  "version": "2.0.0",
+  "version": "2.0.1",
   "type": "module",
   "description": "Native Windows performance monitor, Game/Focus Mode, and reversible Windows debloater built with Rust and Tauri v2.",
   "scripts": {
