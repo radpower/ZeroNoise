@@ -38,8 +38,6 @@ import { AimReflexPanel } from "./AimReflexPanel";
 import { BandwidthHogsCard } from "./BandwidthHogsCard";
 import { BufferbloatCard } from "./BufferbloatCard";
 import { ConnectedDevicesCard } from "./ConnectedDevicesCard";
-import { CrosshairStudioPanel } from "./CrosshairStudioPanel";
-import { HookShieldPanel } from "./HookShieldPanel";
 import { InputTestersPanel } from "./InputTestersPanel";
 import { MonitorTestModal } from "./MonitorTestModal";
 import { MousePollingTester } from "./MousePollingTester";
@@ -71,15 +69,42 @@ import type {
   StartupAppEntry,
 } from "../types/system";
 
-type ToolSubTab = "network" | "display" | "storage" | "startup" | "security" | "hookshield";
+export type ToolSubTab = "network" | "display" | "storage" | "startup" | "security";
 
 interface ToolsViewProps {
   isElevated: boolean;
   preferences?: AppPreferences;
+  initialSubTab?: ToolSubTab;
   onProfilesStateChange?: (snap: ProfilesStateSnapshot) => void;
   previewMode?: boolean;
   onNotify: (kind: "success" | "info" | "error", text: string) => void;
 }
+
+const TOOL_DIRECTORY: {
+  id: string;
+  label: string;
+  keywords: string;
+  tab: ToolSubTab;
+  group?: string;
+}[] = [
+  { id: "speedtest", label: "Internet Speedtest", keywords: "speedtest ookla download upload", tab: "network", group: "speed" },
+  { id: "bufferbloat", label: "Bufferbloat Grade", keywords: "bufferbloat latency load jitter", tab: "network", group: "speed" },
+  { id: "packetloss", label: "Packet Loss & Ping Monitor", keywords: "packet loss ping live monitor", tab: "network", group: "speed" },
+  { id: "dns", label: "Gaming DNS Switcher", keywords: "dns cloudflare google flush dhcp", tab: "network", group: "dns_nic" },
+  { id: "nic", label: "NIC Gaming Tweaks & Route Tracer", keywords: "nic eee interrupt route tracer mtr", tab: "network", group: "dns_nic" },
+  { id: "hogs", label: "Disk & Network Bandwidth Hogs", keywords: "bandwidth hogs disk network process", tab: "network", group: "dns_nic" },
+  { id: "hz", label: "Display Refresh Rate (Hz) & Monitor Test", keywords: "hz refresh rate monitor dead pixel ufo", tab: "display", group: "av" },
+  { id: "audio", label: "Audio Switcher & Per-App Volume Mixer", keywords: "audio headset speaker volume mixer mute", tab: "display", group: "av" },
+  { id: "input", label: "Mouse Polling Hz, Double-Click & Keyboard NKRO", keywords: "mouse polling hz keyboard nkro double click chatter", tab: "display", group: "peripherals" },
+  { id: "aim", label: "Sensitivity Converter & Reflex Test", keywords: "sensitivity edpi cm360 reflex reaction aim", tab: "display", group: "peripherals" },
+  { id: "gpu", label: "GPU Driver Freshness & Config FPS Auditor", keywords: "gpu driver nvidia amd config auditor vsync", tab: "display", group: "gpu_cfg" },
+  { id: "smart", label: "S.M.A.R.T. Disk Health & SSD TRIM", keywords: "smart ssd nvme lifespan trim disk health", tab: "storage" },
+  { id: "cleaner", label: "Temp, Shader & Clips Cleaner", keywords: "clean temp shader cache clips shadowplay big files", tab: "storage" },
+  { id: "power", label: "Windows Power Plans & USB Power Guard", keywords: "power plan ultimate usb selective suspend wireless", tab: "startup", group: "power" },
+  { id: "winget", label: "Apps & Gaming Runtimes Updater (Winget)", keywords: "winget update apps runtimes", tab: "startup", group: "power" },
+  { id: "backups", label: "Game Config ZIP Backups & Startup Apps", keywords: "backup config zip startup apps boot", tab: "startup", group: "startup" },
+  { id: "security", label: "Anti-Cheat Readiness, HWID & Crash Logs", keywords: "tpm secure boot hvci vanguard faceit hwid bsod crash tdr", tab: "security" },
+];
 
 const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -95,11 +120,20 @@ const MONITOR_TARGETS = [
 export function ToolsView({
   isElevated,
   preferences,
+  initialSubTab = "network",
   onProfilesStateChange,
   previewMode,
   onNotify,
 }: ToolsViewProps) {
-  const [subTab, setSubTab] = useState<ToolSubTab>("network");
+  const [subTab, setSubTab] = useState<ToolSubTab>(initialSubTab);
+  const [toolSearch, setToolSearch] = useState("");
+  const [netGroup, setNetGroup] = useState<"speed" | "dns_nic">("speed");
+  const [displayGroup, setDisplayGroup] = useState<"av" | "peripherals" | "gpu_cfg">("av");
+  const [startupGroup, setStartupGroup] = useState<"power" | "startup">("power");
+
+  useEffect(() => {
+    setSubTab(initialSubTab);
+  }, [initialSubTab]);
 
   // Network state
   const [dnsList, setDnsList] = useState<DnsBenchmarkItem[]>([]);
@@ -618,8 +652,7 @@ export function ToolsView({
               { id: "network", label: "Network", icon: Wifi },
               { id: "display", label: "Audio & Display", icon: Monitor },
               { id: "storage", label: "Storage", icon: HardDrive },
-              { id: "startup", label: "Power & Startup", icon: Power },
-              { id: "hookshield", label: "Hook Shield", icon: Shield },
+              { id: "startup", label: "Power & Apps", icon: Power },
               { id: "security", label: "Security & HWID", icon: ShieldCheck },
             ] as const
           ).map((tab) => {
@@ -643,22 +676,91 @@ export function ToolsView({
         </div>
       </div>
 
+      {/* Quick Tool Finder Bar */}
+      <div className="relative">
+        <Search className="w-3.5 h-3.5 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
+        <input
+          type="text"
+          value={toolSearch}
+          onChange={(e) => setToolSearch(e.target.value)}
+          placeholder="Quick jump to any tool (e.g. DNS, Mixer, NKRO, S.M.A.R.T., Winget, BSOD, USB)..."
+          className="w-full pl-9 pr-3 py-2 rounded-xl bg-white/[0.025] border border-white/[0.07] text-[12.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:border-emerald-500/45"
+        />
+        {toolSearch.trim().length > 0 && (
+          <div className="mt-1.5 rounded-xl bg-[#0D0D11] border border-white/[0.1] p-1.5 flex flex-wrap gap-1.5">
+            {TOOL_DIRECTORY.filter((item) => {
+              const q = toolSearch.trim().toLowerCase();
+              return (
+                item.label.toLowerCase().includes(q) ||
+                item.keywords.includes(q)
+              );
+            }).map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => {
+                  setSubTab(item.tab);
+                  if (item.tab === "network" && item.group) {
+                    setNetGroup(item.group as "speed" | "dns_nic");
+                  } else if (item.tab === "display" && item.group) {
+                    setDisplayGroup(item.group as "av" | "peripherals" | "gpu_cfg");
+                  } else if (item.tab === "startup" && item.group) {
+                    setStartupGroup(item.group as "power" | "startup");
+                  }
+                  setToolSearch("");
+                }}
+                className="px-2.5 py-1 rounded-lg text-[11.5px] font-medium bg-emerald-500/12 hover:bg-emerald-500/22 border border-emerald-500/25 text-emerald-200 cursor-pointer"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* =================================================================== */}
-      {/* TAB 1: NETWORK (60FPS SPEEDTEST + HISTORY + PACKET LOSS + DNS)      */}
+      {/* TAB 1: NETWORK (SUB-GROUPED TO AVOID INFINITE SCROLL)               */}
       {/* =================================================================== */}
       {subTab === "network" && (
         <div className="space-y-5 animate-view-enter">
-          <OoklaSpeedtestCard previewMode={previewMode} onNotify={onNotify} />
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.025] border border-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setNetGroup("speed")}
+              className={`px-3 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer ${
+                netGroup === "speed"
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+              }`}
+            >
+              Speedtest, Bufferbloat &amp; Ping
+            </button>
+            <button
+              type="button"
+              onClick={() => setNetGroup("dns_nic")}
+              className={`px-3 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer ${
+                netGroup === "dns_nic"
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+              }`}
+            >
+              DNS, NIC Tweaks &amp; Route Trace
+            </button>
+          </div>
 
-          {/* Active Network Adapter Link & Bufferbloat Latency-Under-Load Grade */}
-          <BufferbloatCard
-            previewMode={previewMode}
-            privacyMode={Boolean(preferences?.privacyMode)}
-            onNotify={onNotify}
-          />
+          {netGroup === "speed" && (
+            <div className="space-y-5">
+              <OoklaSpeedtestCard previewMode={previewMode} onNotify={onNotify} />
 
-          {/* Continuous Packet Loss & Live Ping Monitor */}
-          <div className="glass-panel rounded-2xl p-5 space-y-4">
+              {/* Active Network Adapter Link & Bufferbloat Latency-Under-Load Grade */}
+              <BufferbloatCard
+                previewMode={previewMode}
+                privacyMode={Boolean(preferences?.privacyMode)}
+                onNotify={onNotify}
+              />
+
+              {/* Continuous Packet Loss & Live Ping Monitor */}
+              <div className="glass-panel rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Activity className="w-4 h-4 text-cyan-400" />
@@ -826,7 +928,11 @@ export function ToolsView({
               ))}
             </div>
           </div>
+            </div>
+          )}
 
+          {netGroup === "dns_nic" && (
+            <div className="space-y-5">
           {/* Gaming DNS Switcher */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -925,6 +1031,8 @@ export function ToolsView({
 
           {/* NIC Advanced Gaming Tweaks + Hop-by-Hop Route Diagnostics */}
           <NicAndRouteToolsSection onNotify={onNotify} />
+            </div>
+          )}
         </div>
       )}
 
@@ -933,6 +1041,44 @@ export function ToolsView({
       {/* =================================================================== */}
       {subTab === "display" && (
         <div className="space-y-5 animate-view-enter">
+          <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/[0.025] border border-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setDisplayGroup("av")}
+              className={`px-3 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer ${
+                displayGroup === "av"
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+              }`}
+            >
+              Display Hz &amp; Audio Mixer
+            </button>
+            <button
+              type="button"
+              onClick={() => setDisplayGroup("peripherals")}
+              className={`px-3 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer ${
+                displayGroup === "peripherals"
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+              }`}
+            >
+              Mouse, Keyboard &amp; Aim
+            </button>
+            <button
+              type="button"
+              onClick={() => setDisplayGroup("gpu_cfg")}
+              className={`px-3 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer ${
+                displayGroup === "gpu_cfg"
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+              }`}
+            >
+              GPU Driver &amp; Game Configs
+            </button>
+          </div>
+
+          {displayGroup === "av" && (
+            <div className="space-y-5">
           {/* Connected Monitors & Gaming Peripherals (Real EDID + USB Names) */}
           <ConnectedDevicesCard previewMode={previewMode} />
 
@@ -1204,25 +1350,28 @@ export function ToolsView({
               </div>
             )}
           </div>
+            </div>
+          )}
 
+          {displayGroup === "peripherals" && (
+            <div className="space-y-5">
           {/* Mouse Polling Rate (Hz) Tester */}
           <MousePollingTester />
 
           {/* Visual Glowing Keyboard NKRO Tester & Mouse Double-Click Detector */}
           <InputTestersPanel />
 
-          {/* Ultimate Custom Crosshair Overlay Studio (Ctrl+Alt+C) */}
-          <CrosshairStudioPanel
-            crosshair={preferences?.crosshair}
-            onProfilesStateChange={onProfilesStateChange}
-            onNotify={onNotify}
-          />
-
           {/* Cross-Game Sensitivity Converter & 5-Round Reflex Reaction Test */}
           <AimReflexPanel />
+            </div>
+          )}
 
+          {displayGroup === "gpu_cfg" && (
+            <div className="space-y-5">
           {/* GPU Driver Freshness & Read-Only Game Config FPS Auditor */}
           <GpuDriverAndConfigAuditorSection />
+            </div>
+          )}
         </div>
       )}
 
@@ -1530,7 +1679,34 @@ export function ToolsView({
       {/* TAB 4: STARTUP APPS + GAME CONFIG BACKUPS (.ZIP)                    */}
       {/* =================================================================== */}
       {subTab === "startup" && (
-        <div className="space-y-6 animate-view-enter">
+        <div className="space-y-5 animate-view-enter">
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.025] border border-white/[0.06]">
+            <button
+              type="button"
+              onClick={() => setStartupGroup("power")}
+              className={`px-3 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer ${
+                startupGroup === "power"
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+              }`}
+            >
+              Power Plans, USB &amp; Winget
+            </button>
+            <button
+              type="button"
+              onClick={() => setStartupGroup("startup")}
+              className={`px-3 py-1 rounded-lg text-[11.5px] font-medium cursor-pointer ${
+                startupGroup === "startup"
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+              }`}
+            >
+              Startup Apps &amp; Config Backups
+            </button>
+          </div>
+
+          {startupGroup === "power" && (
+            <div className="space-y-5">
           {/* Windows Power Plans & CPU Boost Manager */}
           <PowerPlanCard previewMode={previewMode} onNotify={onNotify} />
 
@@ -1539,7 +1715,11 @@ export function ToolsView({
 
           {/* Windows winget Apps & Gaming Runtimes Updater */}
           <WingetUpdaterCard onNotify={onNotify} />
+            </div>
+          )}
 
+          {startupGroup === "startup" && (
+            <div className="space-y-5">
           {/* Game Config & Save Backups (.zip snapshots) */}
           <div className="glass-panel rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1747,16 +1927,14 @@ export function ToolsView({
               })}
             </div>
           </div>
+            </div>
+          )}
         </div>
       )}
 
       {/* =================================================================== */}
       {/* TAB 5: ANTI-CHEAT READINESS & READ-ONLY HARDWARE ID VIEWER          */}
       {/* =================================================================== */}
-      {subTab === "hookshield" && (
-        <HookShieldPanel isElevated={isElevated} onNotify={onNotify} />
-      )}
-
       {subTab === "security" && (
         <SecurityReadinessPanel
           previewMode={previewMode}

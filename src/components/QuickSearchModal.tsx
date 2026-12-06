@@ -35,7 +35,7 @@ interface QuickSearchModalProps {
   profiles: UserProfile[];
   activeProfileId: string;
   focusActive: boolean;
-  onNavigate: (tab: NavTab) => void;
+  onNavigate: (tab: NavTab, subTab?: string) => void;
   onToggleFocus: () => void;
   onTrimRam: () => void;
   onToggleOverlay: () => void;
@@ -116,20 +116,92 @@ export function QuickSearchModal({
       {
         id: "act-crosshair",
         group: "Action",
-        title: "Open Ultimate Crosshair Overlay Studio",
-        subtitle: "Shortcut: Ctrl+Alt+C · Tools → Audio & Display",
+        title: "Open Crosshair Overlay Studio",
+        subtitle: "Shortcut: Ctrl+Alt+C · Overlays → Crosshair Studio",
         keywords: "crosshair mira dot reticle overlay aim ctrl alt c",
         icon: Monitor,
-        onSelect: () => onNavigate("tools"),
+        onSelect: () => onNavigate("overlays", "crosshair"),
+      },
+      {
+        id: "act-gamebar-studio",
+        group: "Action",
+        title: "Customize Mini Game Bar Studio",
+        subtitle: "Overlays → Mini Game Bar (fonts, size, colors, hotspot)",
+        keywords: "game bar studio customize font size opacity hotspot overlay",
+        icon: Monitor,
+        onSelect: () => onNavigate("overlays", "gamebar"),
+      },
+      {
+        id: "act-hookshield",
+        group: "Navigation",
+        title: "Hook Shield (Block Overlays & Vulkan Layers)",
+        subtitle: "Block Steam, Discord, Fossilize, OBS, NVIDIA & AMD hooks (Ctrl+5)",
+        keywords: "hook shield zerohook overlay dll block vulkan fossilize steam discord",
+        icon: Shield,
+        onSelect: () => onNavigate("hookshield", "overlays"),
+      },
+      {
+        id: "act-live-dll",
+        group: "Action",
+        title: "Live DLL Hook Inspector",
+        subtitle: "Hook Shield → Live DLL Inspector (Anti-Cheat Safe)",
+        keywords: "live dll hook inspector loaded modules reshade optiscaler",
+        icon: Search,
+        onSelect: () => onNavigate("hookshield", "inspector"),
+      },
+      {
+        id: "act-defender",
+        group: "Action",
+        title: "Windows Defender Game Exclusions",
+        subtitle: "Hook Shield → Defender Exclusions",
+        keywords: "defender antivirus exclusion stutter shader folder",
+        icon: Shield,
+        onSelect: () => onNavigate("hookshield", "defender"),
+      },
+      {
+        id: "act-fth",
+        group: "Action",
+        title: "Fault Tolerant Heap (FTH) & Game Mode List",
+        subtitle: "Hook Shield → FTH & Game Mode (Ryzen X3D CCD)",
+        keywords: "fth fault tolerant heap crash throttle game mode x3d ccd",
+        icon: Gamepad2,
+        onSelect: () => onNavigate("hookshield", "fth_gamemode"),
       },
       {
         id: "act-speedtest",
         group: "Action",
-        title: "Open Internet Speedtester & Game Server Ping",
+        title: "Internet Speedtest, Bufferbloat & DNS",
         subtitle: "Tools → Network",
-        keywords: "speedtest ookla internet download upload ping dns",
+        keywords: "speedtest ookla internet download upload ping dns bufferbloat nic route",
         icon: Gauge,
-        onSelect: () => onNavigate("tools"),
+        onSelect: () => onNavigate("tools", "network"),
+      },
+      {
+        id: "act-audio-display",
+        group: "Action",
+        title: "Display Hz, Volume Mixer & Input Testers",
+        subtitle: "Tools → Audio & Display",
+        keywords: "hz refresh rate audio mixer volume mouse polling nkro sensitivity reflex",
+        icon: Monitor,
+        onSelect: () => onNavigate("tools", "display"),
+      },
+      {
+        id: "act-storage",
+        group: "Action",
+        title: "S.M.A.R.T. Disk Health, TRIM & Junk/Clips Cleaner",
+        subtitle: "Tools → Storage",
+        keywords: "storage smart ssd nvme trim cleaner cache clips shadowplay",
+        icon: Wrench,
+        onSelect: () => onNavigate("tools", "storage"),
+      },
+      {
+        id: "act-security",
+        group: "Action",
+        title: "Anti-Cheat Readiness, HWID & BSOD Crash Logs",
+        subtitle: "Tools → Security & HWID",
+        keywords: "security tpm secure boot hvci vanguard faceit hwid bsod crash tdr",
+        icon: Shield,
+        onSelect: () => onNavigate("tools", "security"),
       },
       {
         id: "act-explorer",

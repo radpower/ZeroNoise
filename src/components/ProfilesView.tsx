@@ -17,17 +17,15 @@ import {
   User,
 } from "lucide-react";
 import { resizeImageFileToDataUrl } from "../utils/imageResize";
-import { GameBarStudioPanel } from "./GameBarStudioPanel";
 import { useI18n } from "../i18n";
 import type {
   AppPreferences,
   HotkeySettings,
   HotkeyStatusSnapshot,
-  MonitorTargetInfo,
   ProfilesStateSnapshot,
 } from "../types/system";
 
-type SettingsSubTab = "general" | "overlay" | "profiles";
+type SettingsSubTab = "general" | "profiles";
 
 interface ProfilesViewProps {
   profilesState: ProfilesStateSnapshot | null;
@@ -98,7 +96,6 @@ export function ProfilesView({
   }, [identity?.username]);
   const [savingIdentity, setSavingIdentity] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
-  const [monitors, setMonitors] = useState<MonitorTargetInfo[]>([]);
   const [hotkeyStatus, setHotkeyStatus] = useState<HotkeyStatusSnapshot | null>(null);
   const [recordingHotkey, setRecordingHotkey] = useState<keyof HotkeySettings | null>(null);
 
@@ -116,11 +113,6 @@ export function ProfilesView({
   useEffect(() => {
     if (!isTauriRuntime()) return;
     let active = true;
-    invoke<MonitorTargetInfo[]>("list_monitor_targets")
-      .then((list) => {
-        if (active) setMonitors(list);
-      })
-      .catch(() => {});
     invoke<HotkeyStatusSnapshot>("get_hotkey_status")
       .then((st) => {
         if (active) setHotkeyStatus(st);
@@ -352,17 +344,6 @@ export function ProfilesView({
             }`}
           >
             Profile &amp; App
-          </button>
-          <button
-            type="button"
-            onClick={() => setSubTab("overlay")}
-            className={`px-3.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
-              subTab === "overlay"
-                ? "bg-white/[0.09] text-zinc-100"
-                : "text-zinc-400 hover:text-zinc-200"
-            }`}
-          >
-            Game Bar &amp; Guards
           </button>
           <button
             type="button"
@@ -1062,142 +1043,7 @@ export function ProfilesView({
         </div>
       )}
 
-      {/* TAB 2: Mini Game Bar Studio (100% Customizable) + Auto-RAM & Thermal Guards */}
-      {subTab === "overlay" && prefs && (
-        <div className="space-y-5 animate-view-enter">
-          <GameBarStudioPanel
-            overlay={prefs.overlay}
-            guard={prefs.guard}
-            monitors={monitors}
-            onChange={(nextOverlay, silent) =>
-              handleUpdatePrefs({ overlay: nextOverlay }, silent)
-            }
-          />
-
-          {/* Auto-RAM Guard & GPU Thermal Alert */}
-          <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-              <div>
-                <div className="text-[13.5px] font-medium text-zinc-100">
-                  Auto-RAM Guard (Automatic Standby Trim)
-                </div>
-                <p className="text-[12px] text-zinc-400 mt-0.5">
-                  Automatically trims standby RAM when free memory drops below
-                  your threshold (60s cooldown).
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <select
-                  value={prefs.guard.autoRamTrimMinFreeGb}
-                  onChange={(e) =>
-                    handleUpdatePrefs({
-                      guard: {
-                        ...prefs.guard,
-                        autoRamTrimMinFreeGb: Number(e.target.value),
-                      },
-                    })
-                  }
-                  className="px-2.5 py-1 rounded-lg bg-zinc-950 border border-white/[0.09] text-[12px] font-mono text-zinc-200 cursor-pointer"
-                >
-                  {[1.5, 2.0, 3.0, 4.0].map((gb) => (
-                    <option key={gb} value={gb}>
-                      &lt; {gb.toFixed(1)} GB
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={prefs.guard.autoRamTrimEnabled}
-                  onClick={() =>
-                    handleUpdatePrefs({
-                      guard: {
-                        ...prefs.guard,
-                        autoRamTrimEnabled: !prefs.guard.autoRamTrimEnabled,
-                      },
-                    })
-                  }
-                  className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
-                    prefs.guard.autoRamTrimEnabled
-                      ? "bg-emerald-500"
-                      : "bg-zinc-800 border border-white/[0.1]"
-                  }`}
-                >
-                  <span
-                    className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-0.75 ${
-                      prefs.guard.autoRamTrimEnabled
-                        ? "translate-x-5"
-                        : "translate-x-0.75"
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
-              <div>
-                <div className="text-[13.5px] font-medium text-zinc-100">
-                  GPU Thermal Warning Alert
-                </div>
-                <p className="text-[12px] text-zinc-400 mt-0.5">
-                  Highlights GPU temperature in rose on the Mini Game Bar when
-                  it reaches your limit.
-                </p>
-              </div>
-              <div className="flex items-center gap-3">
-                <select
-                  value={prefs.guard.gpuTempThresholdC}
-                  onChange={(e) =>
-                    handleUpdatePrefs({
-                      guard: {
-                        ...prefs.guard,
-                        gpuTempThresholdC: Number(e.target.value),
-                      },
-                    })
-                  }
-                  className="px-2.5 py-1 rounded-lg bg-zinc-950 border border-white/[0.09] text-[12px] font-mono text-zinc-200 cursor-pointer"
-                >
-                  {[75, 80, 83, 85, 90].map((c) => (
-                    <option key={c} value={c}>
-                      ≥ {c}°C
-                    </option>
-                  ))}
-                </select>
-
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={prefs.guard.gpuTempAlertEnabled}
-                  onClick={() =>
-                    handleUpdatePrefs({
-                      guard: {
-                        ...prefs.guard,
-                        gpuTempAlertEnabled: !prefs.guard.gpuTempAlertEnabled,
-                      },
-                    })
-                  }
-                  className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
-                    prefs.guard.gpuTempAlertEnabled
-                      ? "bg-emerald-500"
-                      : "bg-zinc-800 border border-white/[0.1]"
-                  }`}
-                >
-                  <span
-                    className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-0.75 ${
-                      prefs.guard.gpuTempAlertEnabled
-                        ? "translate-x-5"
-                        : "translate-x-0.75"
-                    }`}
-                  />
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 3: Boost Profiles */}
+      {/* TAB 2: Boost Profiles */}
       {subTab === "profiles" && (
         <div className="space-y-4 animate-view-enter">
           <div className="flex items-center justify-end gap-2">

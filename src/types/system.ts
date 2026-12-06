@@ -2,6 +2,8 @@ export type NavTab =
   | "dashboard"
   | "games"
   | "focus"
+  | "overlays"
+  | "hookshield"
   | "debloat"
   | "tools"
   | "benchmark"

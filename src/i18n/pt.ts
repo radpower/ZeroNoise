@@ -3,11 +3,14 @@ import type { TranslationDict } from "./en";
 export const pt: TranslationDict = {
   nav: {
     groupGaming: "Gaming",
+    groupOptimize: "Otimizar",
     groupSystem: "Sistema",
     dashboard: "Resumo",
     games: "Biblioteca",
     focus: "Modo Foco",
-    debloat: "Otimizações",
+    overlays: "Overlays",
+    hookShield: "Hook Shield",
+    debloat: "Tweaks",
     tools: "Ferramentas",
     benchmark: "Benchmark",
     profiles: "Definições",

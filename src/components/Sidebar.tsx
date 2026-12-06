@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import {
   Activity,
+  Crosshair,
   DownloadCloud,
   Flame,
   Gamepad2,
@@ -9,6 +10,7 @@ import {
   Power,
   Settings,
   Shield,
+  ShieldCheck,
   Wrench,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
@@ -57,15 +59,22 @@ export function Sidebar({
         { id: "dashboard", label: t.nav.dashboard, shortcut: "Ctrl+1", icon: Activity },
         { id: "games", label: t.nav.games, shortcut: "Ctrl+2", icon: Library },
         { id: "focus", label: t.nav.focus, shortcut: "Ctrl+3", icon: Gamepad2 },
+        { id: "overlays", label: t.nav.overlays, shortcut: "Ctrl+4", icon: Crosshair },
+      ],
+    },
+    {
+      title: t.nav.groupOptimize,
+      items: [
+        { id: "hookshield", label: t.nav.hookShield, shortcut: "Ctrl+5", icon: ShieldCheck },
+        { id: "debloat", label: t.nav.debloat, shortcut: "Ctrl+6", icon: Shield },
       ],
     },
     {
       title: t.nav.groupSystem,
       items: [
-        { id: "debloat", label: t.nav.debloat, shortcut: "Ctrl+4", icon: Shield },
-        { id: "tools", label: t.nav.tools, shortcut: "Ctrl+5", icon: Wrench },
-        { id: "benchmark", label: t.nav.benchmark, shortcut: "Ctrl+6", icon: Flame },
-        { id: "profiles", label: t.nav.profiles, shortcut: "Ctrl+7", icon: Settings },
+        { id: "tools", label: t.nav.tools, shortcut: "Ctrl+7", icon: Wrench },
+        { id: "benchmark", label: t.nav.benchmark, shortcut: "Ctrl+8", icon: Flame },
+        { id: "profiles", label: t.nav.profiles, shortcut: "Ctrl+9", icon: Settings },
       ],
     },
   ];

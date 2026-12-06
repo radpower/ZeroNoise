@@ -1,6 +1,6 @@
 [package]
 name = "zeronoise"
-version = "1.5.0"
+version = "1.6.0"
 description = "ZeroNoise — Lightweight Windows resource monitor, Game/Focus Mode, and safe reversible debloater"
 authors = ["radpower"]
 license = "MIT"

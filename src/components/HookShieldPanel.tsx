@@ -28,18 +28,32 @@ import type {
   VendorServiceItem,
 } from "../types/system";
 
+export type HookShieldSection =
+  | "overlays"
+  | "inspector"
+  | "defender"
+  | "fth_gamemode"
+  | "services";
+
 interface HookShieldPanelProps {
   isElevated: boolean;
+  initialSection?: HookShieldSection;
   onNotify: (kind: "success" | "info" | "error", text: string) => void;
 }
-
-type SectionId = "overlays" | "inspector" | "defender" | "fth_gamemode" | "services";
 
 const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
-export function HookShieldPanel({ isElevated, onNotify }: HookShieldPanelProps) {
-  const [section, setSection] = useState<SectionId>("overlays");
+export function HookShieldPanel({
+  isElevated,
+  initialSection = "overlays",
+  onNotify,
+}: HookShieldPanelProps) {
+  const [section, setSection] = useState<HookShieldSection>(initialSection);
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
 
   // 1. Overlays & Vulkan
   const [overview, setOverview] = useState<HookShieldOverview | null>(null);
@@ -358,7 +372,22 @@ export function HookShieldPanel({ isElevated, onNotify }: HookShieldPanelProps) 
   };
 
   return (
-    <div className="space-y-5 animate-view-enter">
+    <section
+      key="hookshield"
+      className="animate-view-enter max-w-4xl mx-auto space-y-6 pb-8"
+    >
+      {/* Top Page Header */}
+      <div>
+        <h1 className="text-[22px] font-semibold tracking-tight text-zinc-100">
+          Hook Shield
+        </h1>
+        <p className="text-[13px] text-zinc-400 mt-0.5">
+          Keep games hook-free: block overlay DLLs &amp; Vulkan layers, inspect
+          loaded DLLs safely, manage Defender exclusions, FTH &amp; vendor
+          bloat.
+        </p>
+      </div>
+
       {/* Sub-navigation pills */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
@@ -1098,6 +1127,6 @@ export function HookShieldPanel({ isElevated, onNotify }: HookShieldPanelProps) 
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 }

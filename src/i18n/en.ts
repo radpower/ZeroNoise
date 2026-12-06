@@ -1,10 +1,13 @@
 export const en = {
   nav: {
     groupGaming: "Gaming",
+    groupOptimize: "Optimize",
     groupSystem: "System",
     dashboard: "Overview",
     games: "Game Library",
     focus: "Focus Mode",
+    overlays: "Overlays",
+    hookShield: "Hook Shield",
     debloat: "Tweaks",
     tools: "Tools",
     benchmark: "Benchmark",

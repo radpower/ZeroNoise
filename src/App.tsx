@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { check, type Update } from "@tauri-apps/plugin-updater";
@@ -6,17 +6,41 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { DashboardView } from "./components/DashboardView";
-import { GamesView } from "./components/GamesView";
-import { FocusModeView } from "./components/FocusModeView";
-import { DebloatView } from "./components/DebloatView";
-import { ToolsView } from "./components/ToolsView";
-import { BenchmarkView } from "./components/BenchmarkView";
-import { ProfilesView } from "./components/ProfilesView";
 import { QuickSearchModal } from "./components/QuickSearchModal";
 import { Toast } from "./components/Toast";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { OnboardingModal } from "./components/OnboardingModal";
 import { I18nProvider } from "./i18n";
+import type { OverlaysSubTab } from "./components/OverlaysView";
+import type { HookShieldSection } from "./components/HookShieldPanel";
+import type { ToolSubTab } from "./components/ToolsView";
+
+const GamesView = lazy(() =>
+  import("./components/GamesView").then((m) => ({ default: m.GamesView }))
+);
+const FocusModeView = lazy(() =>
+  import("./components/FocusModeView").then((m) => ({ default: m.FocusModeView }))
+);
+const OverlaysView = lazy(() =>
+  import("./components/OverlaysView").then((m) => ({ default: m.OverlaysView }))
+);
+const HookShieldPanel = lazy(() =>
+  import("./components/HookShieldPanel").then((m) => ({
+    default: m.HookShieldPanel,
+  }))
+);
+const DebloatView = lazy(() =>
+  import("./components/DebloatView").then((m) => ({ default: m.DebloatView }))
+);
+const ToolsView = lazy(() =>
+  import("./components/ToolsView").then((m) => ({ default: m.ToolsView }))
+);
+const BenchmarkView = lazy(() =>
+  import("./components/BenchmarkView").then((m) => ({ default: m.BenchmarkView }))
+);
+const ProfilesView = lazy(() =>
+  import("./components/ProfilesView").then((m) => ({ default: m.ProfilesView }))
+);
 import {
   BROWSER_PREVIEW_GAMES,
   BROWSER_PREVIEW_HEALTH,
@@ -55,6 +79,35 @@ export default function App() {
   const isBrowserPreview = !isTauriRuntime();
 
   const [activeTab, setActiveTab] = useState<NavTab>("dashboard");
+  const [overlaysSubTab, setOverlaysSubTab] = useState<OverlaysSubTab>("gamebar");
+  const [hookShieldSection, setHookShieldSection] =
+    useState<HookShieldSection>("overlays");
+  const [toolsSubTab, setToolsSubTab] = useState<ToolSubTab>("network");
+
+  const handleNavigate = useCallback((tab: NavTab, subTab?: string) => {
+    setActiveTab(tab);
+    if (tab === "overlays" && (subTab === "gamebar" || subTab === "crosshair")) {
+      setOverlaysSubTab(subTab);
+    } else if (
+      tab === "hookshield" &&
+      (subTab === "overlays" ||
+        subTab === "inspector" ||
+        subTab === "defender" ||
+        subTab === "fth_gamemode" ||
+        subTab === "services")
+    ) {
+      setHookShieldSection(subTab);
+    } else if (
+      tab === "tools" &&
+      (subTab === "network" ||
+        subTab === "display" ||
+        subTab === "storage" ||
+        subTab === "startup" ||
+        subTab === "security")
+    ) {
+      setToolsSubTab(subTab);
+    }
+  }, []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
   const onboardingCheckedRef = useRef(false);
@@ -64,7 +117,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "1.5.0",
+    version: "1.6.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -434,10 +487,12 @@ export default function App() {
         "1": "dashboard",
         "2": "games",
         "3": "focus",
-        "4": "debloat",
-        "5": "tools",
-        "6": "benchmark",
-        "7": "profiles",
+        "4": "overlays",
+        "5": "hookshield",
+        "6": "debloat",
+        "7": "tools",
+        "8": "benchmark",
+        "9": "profiles",
       };
       if (map[e.key]) {
         e.preventDefault();
@@ -889,6 +944,13 @@ export default function App() {
           className="flex-1 overflow-y-auto px-7 py-6"
         >
           <ErrorBoundary key={activeTab} scope={activeTab}>
+          <Suspense
+            fallback={
+              <div className="max-w-4xl mx-auto py-16 text-center text-[13px] text-zinc-500">
+                Loading view...
+              </div>
+            }
+          >
           {activeTab === "dashboard" && (
             <DashboardView
               metrics={metrics}
@@ -902,7 +964,7 @@ export default function App() {
               health={health}
               onRefreshHealth={refreshHealth}
               onRamTrimmed={handleRamTrimmed}
-              onNavigate={setActiveTab}
+              onNavigate={handleNavigate}
               onNotify={showToast}
             />
           )}
@@ -935,6 +997,23 @@ export default function App() {
             />
           )}
 
+          {activeTab === "overlays" && (
+            <OverlaysView
+              profilesState={profilesState}
+              initialSubTab={overlaysSubTab}
+              onStateChange={setProfilesState}
+              onNotify={showToast}
+            />
+          )}
+
+          {activeTab === "hookshield" && (
+            <HookShieldPanel
+              isElevated={envInfo.isElevated}
+              initialSection={hookShieldSection}
+              onNotify={showToast}
+            />
+          )}
+
           {activeTab === "debloat" && (
             <DebloatView
               isElevated={envInfo.isElevated}
@@ -948,6 +1027,7 @@ export default function App() {
             <ToolsView
               isElevated={envInfo.isElevated}
               preferences={profilesState?.preferences}
+              initialSubTab={toolsSubTab}
               onProfilesStateChange={setProfilesState}
               previewMode={isBrowserPreview}
               onNotify={showToast}
@@ -970,6 +1050,7 @@ export default function App() {
               onNotify={showToast}
             />
           )}
+          </Suspense>
           </ErrorBoundary>
         </main>
       </div>
@@ -992,7 +1073,7 @@ export default function App() {
         profiles={profilesState?.profiles ?? []}
         activeProfileId={profilesState?.activeProfileId ?? ""}
         focusActive={Boolean(focusStatus?.active)}
-        onNavigate={setActiveTab}
+        onNavigate={handleNavigate}
         onToggleFocus={handleQuickToggleFocus}
         onTrimRam={handleQuickTrimRam}
         onToggleOverlay={handleQuickToggleOverlay}
