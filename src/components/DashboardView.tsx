@@ -241,7 +241,7 @@ export function DashboardView({
       )}
 
       {/* Row 1: Unified 3-Column Telemetry Instrumentation Strip */}
-      <div className="glass-panel rounded-xl grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-white/[0.06] overflow-hidden">
+      <div className="glass-panel glass-panel-hover rounded-xl grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-white/[0.06] overflow-hidden stagger-grid">
         {/* CPU */}
         <div className="p-5 flex flex-col justify-between gap-4">
           <div>
@@ -374,10 +374,10 @@ export function DashboardView({
       </div>
 
       {/* Row 2: Balanced 2-Column Bento (Gaming Health + Runtime Control) */}
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4 stagger-grid">
         {/* Left (3 cols): Gaming Health Score */}
         {health && (
-          <div className="lg:col-span-3 glass-panel rounded-2xl p-5 flex flex-col justify-between space-y-4">
+          <div className="lg:col-span-3 glass-panel glass-panel-hover rounded-2xl p-5 flex flex-col justify-between space-y-4">
             <div className="flex items-center gap-4">
               <div className="relative w-18 h-18 shrink-0 flex items-center justify-center">
                 <svg className="w-18 h-18 -rotate-90 overflow-visible" viewBox="0 0 76 76">
@@ -485,7 +485,7 @@ export function DashboardView({
         <div
           className={`${
             health ? "lg:col-span-2" : "lg:col-span-5"
-          } glass-panel rounded-2xl p-5 flex flex-col justify-between space-y-4`}
+          } glass-panel glass-panel-hover rounded-2xl p-5 flex flex-col justify-between space-y-4`}
         >
           <div className="space-y-3">
             <div className="flex items-center justify-between">

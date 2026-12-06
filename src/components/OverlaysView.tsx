@@ -118,7 +118,7 @@ export function OverlaysView({
 
       {/* Tab 1: Mini Game Bar Studio + Live Guards */}
       {subTab === "gamebar" && prefs && (
-        <div className="space-y-5 animate-view-enter">
+        <div key="gamebar" className="space-y-5 animate-view-enter">
           <GameBarStudioPanel
             overlay={prefs.overlay}
             guard={prefs.guard}
@@ -253,7 +253,7 @@ export function OverlaysView({
 
       {/* Tab 2: Crosshair Overlay Studio */}
       {subTab === "crosshair" && (
-        <div className="animate-view-enter">
+        <div key="crosshair" className="animate-view-enter">
           <CrosshairStudioPanel
             crosshair={prefs?.crosshair}
             onProfilesStateChange={onStateChange}

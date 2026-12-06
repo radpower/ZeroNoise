@@ -269,7 +269,7 @@ export function BenchmarkView({
     });
   }, [metrics?.gpu?.name]);
 
-  // Static crisp 3D torus backdrop on mount/resize (0% GPU/CPU when idle; live 60fps only during GPU pass)
+  // Live 60fps 3D Particle/Torus Ambient Stage (auto-pauses when document.hidden / Tray for 0% idle GPU)
   useEffect(() => {
     const canvas = canvasRef.current;
     const heroEl = heroRef.current;
@@ -277,20 +277,45 @@ export function BenchmarkView({
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
-    const drawStaticFrame = () => {
-      if (gpuStressActiveRef.current) return;
+    let rafId = 0;
+    let angle = 0;
+
+    const resize = () => {
+      const rect = heroEl.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.max(480, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(240, Math.floor(rect.height * dpr));
+    };
+    resize();
+    const ro = new ResizeObserver(resize);
+    ro.observe(heroEl);
+    window.addEventListener("resize", resize);
+
+    const stars = Array.from({ length: 240 }, () => ({
+      x: (Math.random() - 0.5) * 6,
+      y: (Math.random() - 0.5) * 4,
+      z: Math.random() * 4 + 0.5,
+    }));
+
+    const drawAmbient = () => {
+      rafId = 0;
+      if (document.hidden) return;
+      if (gpuStressActiveRef.current) {
+        rafId = requestAnimationFrame(drawAmbient);
+        return;
+      }
       const w = canvas.width;
       const h = canvas.height;
-      const cx = w * 0.68;
+      const cx = w * 0.66;
       const cy = h * 0.5;
-      const angle = 0.62;
+      angle += 0.011;
 
       ctx.fillStyle = "#06070B";
       ctx.fillRect(0, 0, w, h);
 
-      const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, w * 0.42);
-      grad.addColorStop(0, "rgba(16, 185, 129, 0.10)");
-      grad.addColorStop(0.55, "rgba(255, 255, 255, 0.02)");
+      const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, w * 0.44);
+      grad.addColorStop(0, "rgba(16, 185, 129, 0.14)");
+      grad.addColorStop(0.5, "rgba(6, 182, 212, 0.05)");
       grad.addColorStop(1, "rgba(6, 7, 11, 0)");
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
@@ -320,34 +345,52 @@ export function BenchmarkView({
           const scale = 520 / (520 + z2);
           const px = cx + x1 * scale;
           const py = cy + y2 * scale;
-          const alpha = Math.max(0.1, Math.min(0.65, (scale - 0.65) * 1.2));
+          const alpha = Math.max(0.12, Math.min(0.82, (scale - 0.65) * 1.4));
           ctx.fillStyle =
             (i + j) % 3 === 0
-              ? `rgba(161, 161, 170, ${alpha * 0.7})`
+              ? `rgba(34, 211, 238, ${alpha})`
               : `rgba(16, 185, 129, ${alpha})`;
-          ctx.fillRect(px, py, 2 * scale, 2 * scale);
+          ctx.fillRect(px, py, 2.2 * scale, 2.2 * scale);
         }
+      }
+
+      ctx.fillStyle = "rgba(255,255,255,0.24)";
+      for (const s of stars) {
+        s.z -= 0.013;
+        if (s.z <= 0.2) s.z = 4.2;
+        const sx = cx + (s.x / s.z) * w * 0.25;
+        const sy = cy + (s.y / s.z) * h * 0.25;
+        if (sx >= 0 && sx <= w && sy >= 0 && sy <= h) {
+          ctx.fillRect(sx, sy, 1.5, 1.5);
+        }
+      }
+
+      rafId = requestAnimationFrame(drawAmbient);
+    };
+
+    const handleVisibility = () => {
+      if (document.hidden) {
+        if (rafId) {
+          cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+      } else if (!rafId) {
+        rafId = requestAnimationFrame(drawAmbient);
       }
     };
 
-    const resizeAndDraw = () => {
-      const rect = heroEl.getBoundingClientRect();
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      canvas.width = Math.max(480, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(240, Math.floor(rect.height * dpr));
-      drawStaticFrame();
-    };
-
-    resizeAndDraw();
-    const ro = new ResizeObserver(resizeAndDraw);
-    ro.observe(heroEl);
-    window.addEventListener("resize", resizeAndDraw);
+    document.addEventListener("visibilitychange", handleVisibility);
+    if (!document.hidden) {
+      rafId = requestAnimationFrame(drawAmbient);
+    }
 
     return () => {
+      if (rafId) cancelAnimationFrame(rafId);
       ro.disconnect();
-      window.removeEventListener("resize", resizeAndDraw);
+      window.removeEventListener("resize", resize);
+      document.removeEventListener("visibilitychange", handleVisibility);
     };
-  }, [runningMode]);
+  }, []);
 
   const runGpu3DPass = useCallback(async (): Promise<GpuBenchResult> => {
     const canvas = canvasRef.current;
@@ -1005,10 +1048,10 @@ export function BenchmarkView({
         )}
       </div>
 
-      {/* 4 Detailed Subsystem Cards (Flattened Typographic Metrics) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {/* 4 Detailed Subsystem Cards (Flattened Typographic Metrics + Staggered Cascade) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 stagger-grid">
         {/* 1. CPU Benchmark Card */}
-        <div className="glass-panel rounded-xl p-5 space-y-4">
+        <div className="glass-panel glass-panel-hover rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <Cpu className="w-4 h-4 text-zinc-400 shrink-0" />
@@ -1071,7 +1114,7 @@ export function BenchmarkView({
         </div>
 
         {/* 2. Memory (RAM) Card */}
-        <div className="glass-panel rounded-xl p-5 space-y-4">
+        <div className="glass-panel glass-panel-hover rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <MemoryStick className="w-4 h-4 text-zinc-400 shrink-0" />
@@ -1144,7 +1187,7 @@ export function BenchmarkView({
         </div>
 
         {/* 3. Storage Card */}
-        <div className="glass-panel rounded-xl p-5 space-y-4">
+        <div className="glass-panel glass-panel-hover rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <HardDrive className="w-4 h-4 text-zinc-400 shrink-0" />
@@ -1203,7 +1246,7 @@ export function BenchmarkView({
         </div>
 
         {/* 4. GPU 3D Card */}
-        <div className="glass-panel rounded-xl p-5 space-y-4">
+        <div className="glass-panel glass-panel-hover rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
               <Flame className="w-4 h-4 text-zinc-400 shrink-0" />

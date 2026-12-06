@@ -115,9 +115,11 @@ export function Sidebar({
             className="pointer-events-none absolute left-0 right-0.5 h-[34px] rounded-lg bg-white/[0.06]"
             style={{
               transform: `translateY(${indicatorTop}px)`,
-              transition: "transform 300ms cubic-bezier(0.22, 1, 0.36, 1)",
+              transition: "transform 340ms cubic-bezier(0.34, 1.32, 0.64, 1)",
             }}
-          />
+          >
+            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[2px] h-4 rounded-r-full bg-emerald-400" />
+          </div>
         )}
         {navGroups.map((group) => (
           <div key={group.title} className="space-y-0.5">
@@ -146,8 +148,8 @@ export function Sidebar({
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Icon
-                      className={`w-4 h-4 shrink-0 transition-colors duration-150 ${
-                        isActive ? "text-zinc-100" : "text-zinc-500"
+                      className={`w-4 h-4 shrink-0 transition-[color,transform] duration-200 ${
+                        isActive ? "text-zinc-100 scale-105" : "text-zinc-500"
                       }`}
                     />
                     <span className="text-[13px] font-medium truncate">

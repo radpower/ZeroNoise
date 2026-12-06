@@ -573,7 +573,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
 
       {/* TAB 1: Gaming Tweaks */}
       {subTab === "gaming" && (
-        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden animate-view-enter">
+        <div key="gaming" className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden animate-view-enter">
           {loadingTweaks && gamingTweaks.length === 0 ? (
             <div className="p-8 text-center text-[12.5px] text-zinc-500">
               Reading Windows Registry...
@@ -590,7 +590,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
 
       {/* TAB 2: Privacy & UI Tweaks */}
       {subTab === "privacy" && (
-        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden animate-view-enter">
+        <div key="privacy" className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden animate-view-enter">
           {loadingTweaks && privacyTweaks.length === 0 ? (
             <div className="p-8 text-center text-[12.5px] text-zinc-500">
               Reading Windows Registry...
@@ -607,7 +607,7 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
 
       {/* TAB 3: Safe Allowlisted Appx Bloatware */}
       {subTab === "appx" && (
-        <div className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden animate-view-enter">
+        <div key="appx" className="glass-panel rounded-2xl divide-y divide-white/[0.05] overflow-hidden animate-view-enter">
           {loadingAppx && appxList.length === 0 ? (
             <div className="p-8 text-center text-[12.5px] text-zinc-500">
               Scanning allowlisted Windows packages...

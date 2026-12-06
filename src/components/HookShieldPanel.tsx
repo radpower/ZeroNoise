@@ -430,7 +430,7 @@ export function HookShieldPanel({
       {/* 1. OVERLAY & HOOK DLL BLOCKER + VULKAN IMPLICIT LAYERS            */}
       {/* ================================================================= */}
       {section === "overlays" && (
-        <div className="space-y-4">
+        <div key="overlays" className="space-y-4 animate-view-enter">
           <div className="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
             <div>
               <h2 className="text-[15px] font-semibold text-zinc-100">
@@ -604,7 +604,7 @@ export function HookShieldPanel({
       {/* 2. LIVE DLL HOOK INSPECTOR (ANTI-CHEAT SAFE)                      */}
       {/* ================================================================= */}
       {section === "inspector" && (
-        <div className="glass-panel rounded-2xl p-5 space-y-4">
+        <div key="inspector" className="glass-panel rounded-2xl p-5 space-y-4 animate-view-enter">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-semibold text-zinc-100">
@@ -737,7 +737,7 @@ export function HookShieldPanel({
       {/* 3. WINDOWS DEFENDER EXCLUSIONS MANAGER                            */}
       {/* ================================================================= */}
       {section === "defender" && (
-        <div className="space-y-4">
+        <div key="defender" className="space-y-4 animate-view-enter">
           <div className="glass-panel rounded-2xl p-5 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
@@ -893,7 +893,7 @@ export function HookShieldPanel({
       {/* 4. FAULT TOLERANT HEAP (FTH) & WINDOWS GAME MODE LIST             */}
       {/* ================================================================= */}
       {section === "fth_gamemode" && (
-        <div className="space-y-4">
+        <div key="fth_gamemode" className="space-y-4 animate-view-enter">
           {/* FTH Card */}
           <div className="glass-panel rounded-2xl p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1066,7 +1066,7 @@ export function HookShieldPanel({
       {/* 5. VENDOR BLOATWARE SERVICES BLOCKER                              */}
       {/* ================================================================= */}
       {section === "services" && (
-        <div className="glass-panel rounded-2xl p-5 space-y-4">
+        <div key="services" className="glass-panel rounded-2xl p-5 space-y-4 animate-view-enter">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 className="text-[15px] font-semibold text-zinc-100">

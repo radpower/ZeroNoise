@@ -10,6 +10,7 @@ import { QuickSearchModal } from "./components/QuickSearchModal";
 import { Toast } from "./components/Toast";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { OnboardingModal } from "./components/OnboardingModal";
+import { StartupIntro } from "./components/StartupIntro";
 import { I18nProvider } from "./i18n";
 import type { OverlaysSubTab } from "./components/OverlaysView";
 import type { HookShieldSection } from "./components/HookShieldPanel";
@@ -115,6 +116,13 @@ export default function App() {
   }, []);
   const [searchOpen, setSearchOpen] = useState(false);
   const [onboardingOpen, setOnboardingOpen] = useState(false);
+  const [introDone, setIntroDone] = useState<boolean>(() => {
+    if (typeof document === "undefined") return true;
+    return (
+      document.visibilityState === "hidden" ||
+      document.documentElement.dataset.reducedMotion === "true"
+    );
+  });
   const onboardingCheckedRef = useRef(false);
   const [recentSessionSummary, setRecentSessionSummary] =
     useState<GameSessionRecord | null>(null);
@@ -122,7 +130,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "2.0.1",
+    version: "2.1.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -791,6 +799,53 @@ export default function App() {
     }
   }, [profilesState, showToast]);
 
+  const spotlightRafRef = useRef<number | null>(null);
+  const spotlightPendingRef = useRef<{
+    target: HTMLElement;
+    clientX: number;
+    clientY: number;
+  } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (spotlightRafRef.current !== null) {
+        cancelAnimationFrame(spotlightRafRef.current);
+      }
+    };
+  }, []);
+
+  // rAF-throttled cursor spotlight tracking on .glass-panel cards (1 update/frame max, 0% CPU when idle)
+  const handleSpotlightMove = useCallback(
+    (e: React.MouseEvent<HTMLElement>) => {
+      if (profilesState?.preferences.reducedMotion) return;
+      const target = (e.target as HTMLElement | null)?.closest?.(
+        ".glass-panel"
+      ) as HTMLElement | null;
+      if (!target) return;
+      spotlightPendingRef.current = {
+        target,
+        clientX: e.clientX,
+        clientY: e.clientY,
+      };
+      if (spotlightRafRef.current !== null) return;
+      spotlightRafRef.current = requestAnimationFrame(() => {
+        spotlightRafRef.current = null;
+        const pending = spotlightPendingRef.current;
+        if (!pending) return;
+        const rect = pending.target.getBoundingClientRect();
+        pending.target.style.setProperty(
+          "--mx",
+          `${pending.clientX - rect.left}px`
+        );
+        pending.target.style.setProperty(
+          "--my",
+          `${pending.clientY - rect.top}px`
+        );
+      });
+    },
+    [profilesState?.preferences.reducedMotion]
+  );
+
   const handleQuickLaunchGame = useCallback(
     async (gameId: string) => {
       if (!isTauriRuntime()) return;
@@ -934,7 +989,10 @@ export default function App() {
           onCheckUpdates={() => checkForAppUpdates(false)}
         />
 
-        <main className="flex-1 overflow-y-auto px-7 py-6">
+        <main
+          onMouseMove={handleSpotlightMove}
+          className="flex-1 overflow-y-auto px-7 py-6"
+        >
           <ErrorBoundary key={activeTab} scope={activeTab}>
           <Suspense
             fallback={
@@ -1082,6 +1140,7 @@ export default function App() {
       />
 
       <Toast toast={toast} onDismiss={() => setToast(null)} />
+      {!introDone && <StartupIntro onFinish={() => setIntroDone(true)} />}
     </div>
     </I18nProvider>
   );
