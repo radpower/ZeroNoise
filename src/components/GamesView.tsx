@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Clock,
-  Crosshair,
   FolderPlus,
   Gamepad2,
   History,
@@ -414,17 +413,7 @@ export function GamesView({
     );
   }, [catalog, catalogQuery]);
 
-  const sourceBadge = (source: string) => {
-    if (source === "steam") return "bg-sky-500/20 text-sky-200 border-sky-400/30";
-    if (source === "epic") return "bg-violet-500/20 text-violet-200 border-violet-400/30";
-    if (source === "riot") return "bg-rose-500/20 text-rose-200 border-rose-400/30";
-    if (source === "xbox") return "bg-emerald-500/20 text-emerald-200 border-emerald-400/30";
-    if (source === "battlenet") return "bg-blue-500/20 text-blue-200 border-blue-400/30";
-    if (source === "ea") return "bg-orange-500/20 text-orange-200 border-orange-400/30";
-    if (source === "ubisoft") return "bg-indigo-500/20 text-indigo-200 border-indigo-400/30";
-    if (source === "gog") return "bg-fuchsia-500/20 text-fuchsia-200 border-fuchsia-400/30";
-    return "bg-black/60 text-zinc-200 border-white/15";
-  };
+  const sourceBadge = () => "bg-black/65 text-zinc-300 border-white/[0.1]";
 
   const formatPlaytime = (secs: number) => {
     if (!secs || secs < 60) return null;
@@ -715,32 +704,17 @@ export function GamesView({
                   <div className="absolute inset-0 bg-gradient-to-r from-[#09090B]/70 via-transparent to-transparent" />
                 </div>
 
-                {/* Top Overlay Bar: Source Badge + Favorite & Actions */}
+                {/* Top Overlay Bar: Quiet Monochrome Source Label + Actions */}
                 <div className="relative z-10 flex items-center justify-between px-4 pt-3.5">
                   <div className="flex items-center gap-2">
                     <span
-                      className={`text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md border backdrop-blur-md ${sourceBadge(
-                        game.source
-                      )}`}
+                      className={`text-[10px] font-mono font-medium uppercase tracking-wider px-2 py-0.5 rounded border ${sourceBadge()}`}
                     >
                       {game.source}
                     </span>
-                    {game.customResWidth && game.customResHeight && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-400/30 backdrop-blur-md">
-                        <Monitor className="w-2.5 h-2.5" />
-                        {game.customResWidth}×{game.customResHeight}
-                        {game.customResHz ? ` · ${game.customResHz}Hz` : ""}
-                      </span>
-                    )}
-                    {game.crosshairPreset && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 backdrop-blur-md">
-                        <Crosshair className="w-2.5 h-2.5" />
-                        {game.crosshairPreset}
-                      </span>
-                    )}
                     {isRunning && (
-                      <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 backdrop-blur-md">
-                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                      <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono text-emerald-300 px-2 py-0.5 rounded bg-black/65 border border-emerald-500/30">
+                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                         Running
                       </span>
                     )}
@@ -755,10 +729,10 @@ export function GamesView({
                           ? "Remove from favorites"
                           : "Pin to favorites"
                       }
-                      className={`p-1.5 rounded-lg backdrop-blur-md border transition-all cursor-pointer ${
+                      className={`p-1.5 rounded-md border transition-opacity cursor-pointer ${
                         game.favorite
-                          ? "bg-amber-500/20 text-amber-300 border-amber-400/35 opacity-100"
-                          : "bg-black/60 text-zinc-400 hover:text-amber-300 border-white/10 opacity-0 group-hover:opacity-100"
+                          ? "bg-black/70 text-amber-300 border-amber-400/30 opacity-100"
+                          : "bg-black/60 text-zinc-300 hover:text-amber-300 border-white/10 opacity-60 group-hover:opacity-100"
                       }`}
                     >
                       <Star
@@ -772,7 +746,7 @@ export function GamesView({
                       type="button"
                       onClick={() => handleTriggerCoverUpload(game.id)}
                       title="Set custom cover image"
-                      className="p-1.5 rounded-lg bg-black/60 backdrop-blur-md text-zinc-300 hover:text-emerald-300 border border-white/10 opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
+                      className="p-1.5 rounded-md bg-black/60 text-zinc-300 hover:text-zinc-100 border border-white/10 opacity-60 group-hover:opacity-100 transition-opacity cursor-pointer"
                     >
                       <ImagePlus className="w-3.5 h-3.5" />
                     </button>
@@ -781,14 +755,14 @@ export function GamesView({
                       type="button"
                       onClick={() => handleRemoveGame(game.id)}
                       title="Remove from library"
-                      className="p-1.5 rounded-lg bg-black/60 backdrop-blur-md text-zinc-300 hover:text-rose-300 border border-white/10 opacity-0 group-hover:opacity-100 transition-all cursor-pointer"
+                      className="p-1.5 rounded-md bg-black/60 text-zinc-300 hover:text-rose-300 border border-white/10 opacity-60 group-hover:opacity-100 transition-opacity cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 </div>
 
-                {/* Bottom Content Overlay: Title + Profile Selector + Launch */}
+                {/* Bottom Content Overlay: Title + Metadata + Profile Selector + Launch */}
                 <div className="relative z-10 px-4 pb-4 pt-12 space-y-3">
                   <div className="min-w-0">
                     <h3 className="text-[16px] font-semibold text-zinc-100 truncate drop-shadow">
@@ -797,10 +771,14 @@ export function GamesView({
                     <p className="text-[11px] font-mono text-zinc-400 mt-0.5 truncate">
                       {game.processName || "Executable not detected"}
                       {formatPlaytime(game.totalPlaytimeSecs) &&
-                        ` • ${formatPlaytime(game.totalPlaytimeSecs)}`}
+                        ` · ${formatPlaytime(game.totalPlaytimeSecs)}`}
                       {game.launchCount > 0 &&
-                        ` • ${game.launchCount} launch${game.launchCount === 1 ? "" : "es"}`}
-                      {game.peakGpuTemp ? ` • Peak ${game.peakGpuTemp}°C` : ""}
+                        ` · ${game.launchCount} launch${game.launchCount === 1 ? "" : "es"}`}
+                      {game.peakGpuTemp ? ` · Peak ${game.peakGpuTemp}°C` : ""}
+                      {game.customResWidth && game.customResHeight
+                        ? ` · ${game.customResWidth}×${game.customResHeight}${game.customResHz ? `@${game.customResHz}Hz` : ""}`
+                        : ""}
+                      {game.crosshairPreset ? ` · ${game.crosshairPreset}` : ""}
                     </p>
                   </div>
 

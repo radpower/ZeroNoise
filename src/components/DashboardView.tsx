@@ -12,9 +12,9 @@ import {
   Minimize2,
   Monitor,
   ShieldCheck,
-  Sparkles,
   Wrench,
   XCircle,
+  Zap,
 } from "lucide-react";
 import { AnimatedNumber } from "./AnimatedNumber";
 import { Sparkline } from "./Sparkline";
@@ -143,8 +143,32 @@ export function DashboardView({
   const cpuPct = metrics?.cpuPercent ?? 0;
   const ramPct = metrics?.ramPercent ?? 0;
   const gpu = metrics?.gpu ?? null;
-  const gpuUsage = gpu?.usagePercent ?? 0;
+  const gpuTemp = gpu?.tempCelsius ?? 0;
   const score = health?.score ?? 0;
+
+  const cpuStroke = cpuPct >= 85 ? "#fb7185" : cpuPct >= 65 ? "#f59e0b" : "#a1a1aa";
+  const cpuFill =
+    cpuPct >= 85
+      ? "rgba(251, 113, 133, 0.12)"
+      : cpuPct >= 65
+      ? "rgba(245, 158, 11, 0.10)"
+      : "rgba(161, 161, 170, 0.08)";
+
+  const ramStroke = ramPct >= 85 ? "#fb7185" : ramPct >= 75 ? "#f59e0b" : "#a1a1aa";
+  const ramFill =
+    ramPct >= 85
+      ? "rgba(251, 113, 133, 0.12)"
+      : ramPct >= 75
+      ? "rgba(245, 158, 11, 0.10)"
+      : "rgba(161, 161, 170, 0.08)";
+
+  const gpuStroke = gpuTemp >= 80 ? "#fb7185" : gpuTemp >= 70 ? "#f59e0b" : "#a1a1aa";
+  const gpuFill =
+    gpuTemp >= 80
+      ? "rgba(251, 113, 133, 0.12)"
+      : gpuTemp >= 70
+      ? "rgba(245, 158, 11, 0.10)"
+      : "rgba(161, 161, 170, 0.08)";
 
   const radius = 32;
   const circumference = 2 * Math.PI * radius;
@@ -171,9 +195,9 @@ export function DashboardView({
             type="button"
             onClick={handleToggleOverlay}
             title="Toggle floating Mini Game Bar (Ctrl+Alt+G)"
-            className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-[12.5px] font-medium bg-white/[0.04] hover:bg-white/[0.09] text-zinc-200 border border-white/[0.08] transition-all cursor-pointer"
+            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg text-[12.5px] font-medium bg-white/[0.04] hover:bg-white/[0.08] text-zinc-200 border border-white/[0.08] transition-colors cursor-pointer"
           >
-            <Monitor className="w-3.5 h-3.5 text-cyan-400" />
+            <Monitor className="w-3.5 h-3.5 text-zinc-400" />
             <span>Game Bar</span>
           </button>
 
@@ -181,12 +205,12 @@ export function DashboardView({
             type="button"
             onClick={handleTrimRam}
             disabled={trimming}
-            className="btn-motion inline-flex items-center gap-2 px-4 py-2 rounded-xl text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 active:scale-[0.98] text-zinc-950 shadow-md shadow-emerald-500/25 transition-all cursor-pointer disabled:opacity-60"
+            className="btn-motion inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg text-[12.5px] font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition-colors cursor-pointer disabled:opacity-60"
           >
             {trimming ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
-              <Sparkles className="w-3.5 h-3.5" />
+              <Zap className="w-3.5 h-3.5" />
             )}
             <span>{trimming ? "Trimming..." : "Trim RAM"}</span>
           </button>
@@ -216,23 +240,23 @@ export function DashboardView({
         </div>
       )}
 
-      {/* Row 1: Clean 3-Column Primary Telemetry (CPU, RAM, GPU) */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 stagger-grid">
+      {/* Row 1: Unified 3-Column Telemetry Instrumentation Strip */}
+      <div className="glass-panel rounded-xl grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-white/[0.06] overflow-hidden">
         {/* CPU */}
-        <div className="glass-panel glass-panel-hover rounded-2xl p-5 flex flex-col justify-between">
+        <div className="p-5 flex flex-col justify-between gap-4">
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[12px] font-medium text-zinc-400">CPU</span>
-              <Cpu className="w-4 h-4 text-emerald-400" />
+              <Cpu className="w-3.5 h-3.5 text-zinc-500" />
             </div>
 
-            <div className="mt-3 flex items-baseline justify-between">
-              <span className="text-3xl font-semibold font-mono tabular-nums tracking-tight text-zinc-100">
+            <div className="mt-2.5 flex items-baseline justify-between gap-2">
+              <span className="text-[28px] leading-none font-semibold font-mono tabular-nums tracking-tight text-zinc-100">
                 {metrics ? `${cpuPct.toFixed(1)}%` : "—"}
               </span>
               {metrics && (
                 <span className="text-[11px] font-mono text-zinc-500">
-                  {metrics.cpuCores} threads
+                  {metrics.cpuCores}T
                   {metrics.cpuTempCelsius !== null &&
                   metrics.cpuTempCelsius !== undefined
                     ? ` · ${metrics.cpuTempCelsius}°C`
@@ -240,65 +264,47 @@ export function DashboardView({
                 </span>
               )}
             </div>
-
-            <div className="mt-3 h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-400 transition-all duration-500"
-                style={{ width: `${Math.min(cpuPct, 100)}%` }}
-              />
-            </div>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-white/[0.05]">
-            <Sparkline
-              data={cpuHistory}
-              strokeColor="#10b981"
-              fillColor="rgba(16, 185, 129, 0.1)"
-            />
-          </div>
+          <Sparkline
+            data={cpuHistory}
+            strokeColor={cpuStroke}
+            fillColor={cpuFill}
+          />
         </div>
 
         {/* RAM */}
-        <div className="glass-panel glass-panel-hover rounded-2xl p-5 flex flex-col justify-between">
+        <div className="p-5 flex flex-col justify-between gap-4">
           <div>
             <div className="flex items-center justify-between">
               <span className="text-[12px] font-medium text-zinc-400">
                 Memory
               </span>
-              <MemoryStick className="w-4 h-4 text-cyan-400" />
+              <MemoryStick className="w-3.5 h-3.5 text-zinc-500" />
             </div>
 
-            <div className="mt-3 flex items-baseline justify-between">
-              <span className="text-3xl font-semibold font-mono tabular-nums tracking-tight text-zinc-100">
+            <div className="mt-2.5 flex items-baseline justify-between gap-2">
+              <span className="text-[28px] leading-none font-semibold font-mono tabular-nums tracking-tight text-zinc-100">
                 {metrics ? metrics.ramUsedGb.toFixed(1) : "—"}
-                <span className="text-sm font-normal text-zinc-500 ml-1">
+                <span className="text-[13px] font-normal text-zinc-500 ml-1">
                   {metrics ? `/ ${metrics.ramTotalGb.toFixed(0)} GB` : "GB"}
                 </span>
               </span>
-              <span className="text-[11px] font-mono tabular-nums text-cyan-300/90">
+              <span className="text-[11px] font-mono tabular-nums text-zinc-500">
                 {metrics ? `${metrics.ramFreeGb.toFixed(1)}G free` : ""}
               </span>
             </div>
-
-            <div className="mt-3 h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-cyan-500 to-sky-400 transition-all duration-500"
-                style={{ width: `${Math.min(ramPct, 100)}%` }}
-              />
-            </div>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-white/[0.05]">
-            <Sparkline
-              data={ramHistory}
-              strokeColor="#06b6d4"
-              fillColor="rgba(6, 182, 212, 0.1)"
-            />
-          </div>
+          <Sparkline
+            data={ramHistory}
+            strokeColor={ramStroke}
+            fillColor={ramFill}
+          />
         </div>
 
         {/* GPU */}
-        <div className="glass-panel glass-panel-hover rounded-2xl p-5 flex flex-col justify-between">
+        <div className="p-5 flex flex-col justify-between gap-4">
           <div>
             <div className="flex items-center justify-between gap-2">
               <span className="text-[12px] font-medium text-zinc-400 truncate">
@@ -306,11 +312,11 @@ export function DashboardView({
                   ? gpu.name.replace(/^NVIDIA GeForce\s+/i, "")
                   : "Graphics"}
               </span>
-              <Flame className="w-4 h-4 text-amber-400 shrink-0" />
+              <Flame className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
             </div>
 
-            <div className="mt-3 flex items-baseline justify-between gap-2">
-              <span className="text-3xl font-semibold font-mono tabular-nums tracking-tight text-zinc-100">
+            <div className="mt-2.5 flex items-baseline justify-between gap-2">
+              <span className="text-[28px] leading-none font-semibold font-mono tabular-nums tracking-tight text-zinc-100">
                 {gpu?.usagePercent !== null && gpu?.usagePercent !== undefined
                   ? `${gpu.usagePercent}%`
                   : gpu
@@ -326,7 +332,7 @@ export function DashboardView({
                         ? "text-rose-400"
                         : gpu.tempCelsius >= 68
                         ? "text-amber-300"
-                        : "text-emerald-300"
+                        : "text-zinc-400"
                     }
                   >
                     {gpu.tempCelsius}°C
@@ -341,7 +347,7 @@ export function DashboardView({
                           ? "text-rose-400"
                           : gpu.hotspotTempCelsius >= 85
                           ? "text-amber-300"
-                          : "text-orange-300/90"
+                          : "text-zinc-500"
                       }
                     >
                       HS {gpu.hotspotTempCelsius}°
@@ -357,22 +363,13 @@ export function DashboardView({
                 )}
               </div>
             </div>
-
-            <div className="mt-3 h-1.5 w-full rounded-full bg-white/[0.06] overflow-hidden">
-              <div
-                className="h-full rounded-full bg-gradient-to-r from-amber-500 to-orange-400 transition-all duration-500"
-                style={{ width: `${Math.min(gpuUsage, 100)}%` }}
-              />
-            </div>
           </div>
 
-          <div className="mt-4 pt-3 border-t border-white/[0.05]">
-            <Sparkline
-              data={gpuHistory.length > 1 ? gpuHistory : [0, 0]}
-              strokeColor="#f59e0b"
-              fillColor="rgba(245, 158, 11, 0.1)"
-            />
-          </div>
+          <Sparkline
+            data={gpuHistory.length > 1 ? gpuHistory : [0, 0]}
+            strokeColor={gpuStroke}
+            fillColor={gpuFill}
+          />
         </div>
       </div>
 
@@ -438,15 +435,15 @@ export function DashboardView({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-3 border-t border-white/[0.06]">
+            <div className="divide-y divide-white/[0.05] pt-2 border-t border-white/[0.06]">
               {health.checks.map((item) => {
                 const isFixing = fixingCheckId === item.id;
                 return (
                   <div
                     key={item.id}
-                    className="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-white/[0.02] border border-white/[0.05] text-[12px]"
+                    className="flex items-center justify-between gap-2 py-2 text-[12.5px]"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
                       {item.passed ? (
                         <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                       ) : (
@@ -454,7 +451,7 @@ export function DashboardView({
                       )}
                       <span
                         className={`truncate ${
-                          item.passed ? "text-zinc-300" : "text-zinc-400"
+                          item.passed ? "text-zinc-300" : "text-zinc-200"
                         }`}
                       >
                         {item.label}
@@ -472,7 +469,7 @@ export function DashboardView({
                             item.actionTab
                           )
                         }
-                        className="text-[11px] font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer shrink-0 disabled:opacity-50"
+                        className="text-[11.5px] font-medium text-emerald-400 hover:text-emerald-300 cursor-pointer shrink-0 disabled:opacity-50"
                       >
                         {isFixing ? "..." : item.tweakId ? "Fix" : "Open"}
                       </button>

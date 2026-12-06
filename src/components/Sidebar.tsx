@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   Activity,
   Crosshair,
@@ -51,7 +51,7 @@ export function Sidebar({
   const { t } = useI18n();
   const navRef = useRef<HTMLElement | null>(null);
   const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
-  const [indicator, setIndicator] = useState<{ top: number; height: number } | null>(null);
+  const [indicatorTop, setIndicatorTop] = useState<number | null>(null);
 
   const navGroups: NavGroup[] = [
     {
@@ -81,16 +81,23 @@ export function Sidebar({
     },
   ];
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const navEl = navRef.current;
-    const btnEl = itemRefs.current[activeTab];
-    if (!navEl || !btnEl) return;
-    const navRect = navEl.getBoundingClientRect();
-    const btnRect = btnEl.getBoundingClientRect();
-    setIndicator({
-      top: btnRect.top - navRect.top,
-      height: btnRect.height,
-    });
+    if (!navEl) return;
+
+    const updateIndicator = () => {
+      const btnEl = itemRefs.current[activeTab];
+      if (!btnEl) return;
+      const navRect = navEl.getBoundingClientRect();
+      const btnRect = btnEl.getBoundingClientRect();
+      setIndicatorTop(btnRect.top - navRect.top + navEl.scrollTop);
+    };
+
+    updateIndicator();
+
+    const ro = new ResizeObserver(updateIndicator);
+    ro.observe(navEl);
+    return () => ro.disconnect();
   }, [activeTab]);
 
   const handleQuit = async () => {
@@ -99,25 +106,21 @@ export function Sidebar({
   };
 
   return (
-    <aside className="w-52 shrink-0 border-r border-white/[0.06] bg-[#09090B] flex flex-col justify-between px-3 py-4">
-      {/* Clean Grouped Navigation with Spring Sliding Active Pill */}
-      <nav ref={navRef} className="relative space-y-6">
-        {indicator && (
+    <aside className="w-52 shrink-0 border-r border-white/[0.06] bg-[#09090B] flex flex-col justify-between px-3 py-3.5 min-h-0">
+      {/* Clean Grouped Navigation with GPU-Only Sliding Active Surface */}
+      <nav ref={navRef} className="relative flex-1 overflow-y-auto min-h-0 space-y-4 pr-0.5">
+        {indicatorTop !== null && (
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute left-0 right-0 rounded-xl bg-white/[0.07] border border-white/[0.06]"
+            className="pointer-events-none absolute left-0 right-0.5 h-[34px] rounded-lg bg-white/[0.06]"
             style={{
-              height: `${indicator.height}px`,
-              transform: `translateY(${indicator.top}px)`,
-              transition:
-                "transform 280ms cubic-bezier(0.22, 1, 0.36, 1), height 200ms ease",
+              transform: `translateY(${indicatorTop}px)`,
+              transition: "transform 220ms cubic-bezier(0.16, 1, 0.3, 1)",
             }}
-          >
-            <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full bg-emerald-400 shadow-sm shadow-emerald-400/75" />
-          </div>
+          />
         )}
         {navGroups.map((group) => (
-          <div key={group.title} className="space-y-1">
+          <div key={group.title} className="space-y-0.5">
             <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
               {group.title}
             </p>
@@ -135,7 +138,7 @@ export function Sidebar({
                   type="button"
                   title={`${item.label} (${item.shortcut})`}
                   onClick={() => onSelectTab(item.id)}
-                  className={`relative z-10 w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition-colors duration-150 cursor-pointer ${
+                  className={`relative z-10 w-full h-[34px] flex items-center justify-between px-2.5 py-1.5 rounded-lg text-left transition-[color,background-color,transform] duration-150 active:scale-[0.985] cursor-pointer ${
                     isActive
                       ? "text-zinc-100"
                       : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.03]"
@@ -143,8 +146,8 @@ export function Sidebar({
                 >
                   <span className="flex items-center gap-2.5 min-w-0">
                     <Icon
-                      className={`w-4 h-4 shrink-0 transition-transform duration-200 ${
-                        isActive ? "text-emerald-400 scale-105" : "text-zinc-500"
+                      className={`w-4 h-4 shrink-0 transition-colors duration-150 ${
+                        isActive ? "text-zinc-100" : "text-zinc-500"
                       }`}
                     />
                     <span className="text-[13px] font-medium truncate">
@@ -153,11 +156,11 @@ export function Sidebar({
                   </span>
 
                   {showFocusDot && (
-                    <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/80 animate-pulse shrink-0" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
                   )}
                   {item.id === "rgb" && (
-                    <span className="text-[9px] font-mono font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 shrink-0">
-                      DEV
+                    <span className="text-[10px] font-mono text-zinc-500 shrink-0">
+                      beta
                     </span>
                   )}
                 </button>
@@ -168,14 +171,14 @@ export function Sidebar({
       </nav>
 
       {/* Subtle Footer Actions */}
-      <div className="space-y-1.5 pt-4 border-t border-white/[0.06]">
+      <div className="shrink-0 space-y-1 pt-3 mt-3 border-t border-white/[0.06]">
         <button
           type="button"
           onClick={onCheckUpdates}
           disabled={checkingUpdate}
-          className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-60 ${
+          className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer disabled:opacity-60 ${
             availableUpdateVersion
-              ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 hover:bg-emerald-500/20"
+              ? "text-zinc-200 hover:text-zinc-100 hover:bg-white/[0.05]"
               : "text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.04]"
           }`}
         >
@@ -194,14 +197,14 @@ export function Sidebar({
             </span>
           </span>
           {availableUpdateVersion && (
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
           )}
         </button>
 
         <button
           type="button"
           onClick={handleQuit}
-          className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[12px] font-medium text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+          className="w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-[12px] font-medium text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
         >
           <Power className="w-3.5 h-3.5" />
           <span>{t.nav.quit}</span>

@@ -388,9 +388,9 @@ export function HookShieldPanel({
         </p>
       </div>
 
-      {/* Sub-navigation pills */}
+      {/* Sub-navigation segmented control */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
+        <div className="inline-flex flex-wrap items-center p-1 rounded-xl bg-white/[0.03] border border-white/[0.06]">
           {(
             [
               { id: "overlays", label: "Overlays & Vulkan", icon: Layers },
@@ -406,10 +406,10 @@ export function HookShieldPanel({
                 key={item.id}
                 type="button"
                 onClick={() => setSection(item.id)}
-                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11.5px] font-medium transition-colors cursor-pointer ${
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium transition-colors cursor-pointer ${
                   section === item.id
-                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
-                    : "text-zinc-400 hover:text-zinc-200 border border-transparent"
+                    ? "bg-white/[0.09] text-zinc-100"
+                    : "text-zinc-400 hover:text-zinc-200"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5" />
@@ -420,7 +420,7 @@ export function HookShieldPanel({
         </div>
 
         {!isElevated && (
-          <span className="text-[11px] font-mono px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300">
+          <span className="text-[11px] font-mono text-amber-400/90">
             Admin required for ACL/Registry/Defender writes
           </span>
         )}
@@ -472,30 +472,33 @@ export function HookShieldPanel({
           </div>
 
           {/* Detected Overlay DLLs */}
-          <div className="glass-panel rounded-2xl p-5 space-y-3">
-            <div className="flex items-center justify-between">
+          <div className="glass-panel rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center justify-between">
               <h3 className="text-[13.5px] font-semibold text-zinc-100">
-                Detected Overlay &amp; Capture DLLs ({overview?.blockedDllCount ?? 0} / {overview?.dlls.length ?? 0} blocked)
+                Detected Overlay &amp; Capture DLLs
               </h3>
+              <span className="text-[11px] font-mono text-zinc-500">
+                {overview?.blockedDllCount ?? 0} / {overview?.dlls.length ?? 0} blocked
+              </span>
             </div>
             {overview && overview.dlls.length > 0 ? (
-              <div className="space-y-2 max-h-[340px] overflow-y-auto pr-1">
+              <div className="divide-y divide-white/[0.05] max-h-[340px] overflow-y-auto">
                 {overview.dlls.map((dll) => (
                   <div
                     key={dll.fullPath}
-                    className="rounded-xl px-3.5 py-2.5 bg-white/[0.02] border border-white/[0.06] flex flex-wrap items-center justify-between gap-3"
+                    className="px-5 py-3 hover:bg-white/[0.02] transition-colors flex flex-wrap items-center justify-between gap-3"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-[12.5px] font-semibold text-zinc-100">
+                        <span className="text-[13px] font-medium text-zinc-100">
                           {dll.app}
                         </span>
-                        <span className="text-[10.5px] font-mono text-zinc-400">
+                        <span className="text-[11px] font-mono text-zinc-400">
                           {dll.fileName}
                         </span>
                         {dll.excluded && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300">
-                            Excluded
+                          <span className="text-[10.5px] font-mono text-zinc-500">
+                            · Excluded
                           </span>
                         )}
                       </div>
@@ -508,7 +511,7 @@ export function HookShieldPanel({
                         type="button"
                         disabled={Boolean(busyKey)}
                         onClick={() => handleToggleExclude(dll.fullPath, !dll.excluded)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-400 hover:text-zinc-200 cursor-pointer"
+                        className="px-2.5 py-1 rounded-md text-[11px] bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-400 hover:text-zinc-200 cursor-pointer"
                       >
                         {dll.excluded ? "Unexclude" : "Exclude"}
                       </button>
@@ -516,10 +519,10 @@ export function HookShieldPanel({
                         type="button"
                         disabled={Boolean(busyKey) || !isElevated || dll.excluded}
                         onClick={() => handleToggleDll(dll.fullPath, !dll.blocked)}
-                        className={`px-3 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer disabled:opacity-50 ${
+                        className={`px-3 py-1 rounded-md text-[11px] font-medium border cursor-pointer disabled:opacity-50 ${
                           dll.blocked
-                            ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
-                            : "bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.1] text-zinc-200"
+                            ? "bg-emerald-500/12 border-emerald-500/30 text-emerald-300"
+                            : "bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-zinc-200"
                         }`}
                       >
                         {busyKey === dll.fullPath
@@ -533,7 +536,7 @@ export function HookShieldPanel({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-zinc-500">
+              <p className="px-5 py-6 text-xs text-zinc-500">
                 {loadingOverview
                   ? "Scanning installed overlay DLLs..."
                   : "No known overlay DLLs found in standard folders."}
@@ -542,23 +545,28 @@ export function HookShieldPanel({
           </div>
 
           {/* Vulkan Implicit Layers */}
-          <div className="glass-panel rounded-2xl p-5 space-y-3">
-            <h3 className="text-[13.5px] font-semibold text-zinc-100">
-              Vulkan Implicit Layers ({overview?.disabledVulkanCount ?? 0} / {overview?.vulkanLayers.length ?? 0} disabled)
-            </h3>
+          <div className="glass-panel rounded-xl overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-white/[0.06] flex items-center justify-between">
+              <h3 className="text-[13.5px] font-semibold text-zinc-100">
+                Vulkan Implicit Layers
+              </h3>
+              <span className="text-[11px] font-mono text-zinc-500">
+                {overview?.disabledVulkanCount ?? 0} / {overview?.vulkanLayers.length ?? 0} disabled
+              </span>
+            </div>
             {overview && overview.vulkanLayers.length > 0 ? (
-              <div className="space-y-2">
+              <div className="divide-y divide-white/[0.05]">
                 {overview.vulkanLayers.map((layer) => (
                   <div
                     key={layer.id}
-                    className="rounded-xl px-3.5 py-2.5 bg-white/[0.02] border border-white/[0.06] flex items-center justify-between gap-3"
+                    className="px-5 py-3 hover:bg-white/[0.02] transition-colors flex items-center justify-between gap-3"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="text-[12.5px] font-semibold text-zinc-100">
+                        <span className="text-[13px] font-medium text-zinc-100">
                           {layer.app}
                         </span>
-                        <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.05] text-zinc-400">
+                        <span className="text-[10.5px] font-mono text-zinc-500">
                           {layer.hive}
                         </span>
                       </div>
@@ -572,10 +580,10 @@ export function HookShieldPanel({
                       onClick={() =>
                         handleToggleVulkan(layer.hive, layer.manifestPath, !layer.disabled)
                       }
-                      className={`px-3 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer shrink-0 disabled:opacity-50 ${
+                      className={`px-3 py-1 rounded-md text-[11px] font-medium border cursor-pointer shrink-0 disabled:opacity-50 ${
                         layer.disabled
-                          ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
-                          : "bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.1] text-zinc-200"
+                          ? "bg-emerald-500/12 border-emerald-500/30 text-emerald-300"
+                          : "bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-zinc-200"
                       }`}
                     >
                       {layer.disabled ? "Disabled" : "Disable"}
@@ -584,7 +592,7 @@ export function HookShieldPanel({
                 ))}
               </div>
             ) : (
-              <p className="text-xs text-zinc-500">
+              <p className="px-5 py-6 text-xs text-zinc-500">
                 No third-party overlay Vulkan implicit layers registered.
               </p>
             )}
@@ -669,26 +677,26 @@ export function HookShieldPanel({
               </div>
 
               {scanResult.hooks.length > 0 && (
-                <div className="space-y-2">
+                <div className="divide-y divide-white/[0.05] border-t border-white/[0.06]">
                   {scanResult.hooks.map((h) => (
                     <div
                       key={h.fullPath}
-                      className="rounded-xl px-3.5 py-2.5 bg-white/[0.02] border border-white/[0.06] flex flex-wrap items-center justify-between gap-3"
+                      className="py-2.5 flex flex-wrap items-center justify-between gap-3"
                     >
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
                           <span
-                            className={`text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded ${
+                            className={`text-[10.5px] font-mono uppercase ${
                               h.kind === "overlay"
-                                ? "bg-rose-500/20 text-rose-300"
+                                ? "text-rose-400"
                                 : h.kind === "mod"
-                                ? "bg-amber-500/20 text-amber-300"
-                                : "bg-cyan-500/20 text-cyan-300"
+                                ? "text-amber-400"
+                                : "text-zinc-400"
                             }`}
                           >
                             {h.kind}
                           </span>
-                          <span className="text-[12.5px] font-semibold text-zinc-100">
+                          <span className="text-[13px] font-medium text-zinc-100">
                             {h.app}
                           </span>
                           <span className="text-[11px] font-mono text-zinc-400">
@@ -707,10 +715,10 @@ export function HookShieldPanel({
                             await handleToggleDll(h.fullPath, !h.blockedOnDisk);
                             await handleScanProcess();
                           }}
-                          className={`px-3 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer disabled:opacity-50 ${
+                          className={`px-3 py-1 rounded-md text-[11px] font-medium border cursor-pointer disabled:opacity-50 ${
                             h.blockedOnDisk
-                              ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
-                              : "bg-rose-500/15 border-rose-500/35 text-rose-300"
+                              ? "bg-emerald-500/12 border-emerald-500/30 text-emerald-300"
+                              : "bg-rose-500/12 border-rose-500/30 text-rose-300"
                           }`}
                         >
                           {h.blockedOnDisk ? "Blocked on Disk" : "Block DLL"}
@@ -839,22 +847,22 @@ export function HookShieldPanel({
 
             {/* Active Exclusions List */}
             {defender && defender.exclusions.length > 0 ? (
-              <div className="space-y-1.5 max-h-[280px] overflow-y-auto pr-1 pt-2 border-t border-white/[0.06]">
+              <div className="divide-y divide-white/[0.05] max-h-[280px] overflow-y-auto border-t border-white/[0.06]">
                 {defender.exclusions.map((ex) => (
                   <div
                     key={`${ex.kind}-${ex.value}`}
-                    className="rounded-xl px-3.5 py-2 bg-white/[0.02] border border-white/[0.06] flex items-center justify-between gap-2 text-[11.5px]"
+                    className="py-2.5 flex items-center justify-between gap-3 text-[12px]"
                   >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-400 shrink-0">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="text-[10.5px] font-mono uppercase text-zinc-500 w-14 shrink-0">
                         {ex.kind}
                       </span>
                       <span className="font-mono text-zinc-200 truncate">
                         {ex.value}
                       </span>
                       {ex.addedByZeronoise && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 shrink-0">
-                          ZeroNoise
+                        <span className="text-[10.5px] font-mono text-emerald-400/90 shrink-0">
+                          · ZeroNoise
                         </span>
                       )}
                     </div>
@@ -862,7 +870,7 @@ export function HookShieldPanel({
                       type="button"
                       disabled={Boolean(busyKey) || !isElevated}
                       onClick={() => handleRemoveExclusion(ex.kind, ex.value)}
-                      className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer shrink-0 disabled:opacity-40"
+                      className="p-1.5 rounded-md text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer shrink-0 disabled:opacity-40"
                       title="Remove exclusion"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -995,29 +1003,29 @@ export function HookShieldPanel({
             </div>
 
             {gameMode && gameMode.entries.length > 0 ? (
-              <div className="space-y-1.5 max-h-[260px] overflow-y-auto pr-1">
+              <div className="divide-y divide-white/[0.05] max-h-[260px] overflow-y-auto border-t border-white/[0.06]">
                 {gameMode.entries.map((entry) => (
                   <div
                     key={entry.subkey}
-                    className="rounded-xl px-3.5 py-2 bg-white/[0.02] border border-white/[0.06] flex items-center justify-between gap-2 text-[11.5px]"
+                    className="py-2.5 flex items-center justify-between gap-2 text-[12px]"
                   >
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <span className="font-semibold text-zinc-100 truncate">
+                        <span className="font-medium text-zinc-100 truncate">
                           {entry.title}
                         </span>
                         {!entry.installed && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300">
-                            Not Installed
+                          <span className="text-[10.5px] font-mono text-amber-400/90">
+                            · Missing
                           </span>
                         )}
                         {entry.addedByZeronoise && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300">
-                            ZeroNoise
+                          <span className="text-[10.5px] font-mono text-emerald-400/90">
+                            · ZeroNoise
                           </span>
                         )}
                       </div>
-                      <p className="text-[10.5px] font-mono text-zinc-500 truncate">
+                      <p className="text-[10.5px] font-mono text-zinc-500 truncate mt-0.5">
                         {entry.exePath}
                       </p>
                     </div>
@@ -1038,7 +1046,7 @@ export function HookShieldPanel({
                           setBusyKey(null);
                         }
                       }}
-                      className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                      className="p-1.5 rounded-md text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 cursor-pointer shrink-0"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -1080,18 +1088,18 @@ export function HookShieldPanel({
           </div>
 
           {services.length > 0 ? (
-            <div className="space-y-2 max-h-[360px] overflow-y-auto pr-1">
+            <div className="divide-y divide-white/[0.05] max-h-[360px] overflow-y-auto border-t border-white/[0.06]">
               {services.map((svc) => (
                 <div
                   key={svc.serviceName}
-                  className="rounded-xl px-3.5 py-2.5 bg-white/[0.02] border border-white/[0.06] flex items-center justify-between gap-3"
+                  className="py-3 flex items-center justify-between gap-3"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-white/[0.06] text-zinc-300">
+                      <span className="text-[10.5px] font-mono uppercase text-zinc-500">
                         {svc.vendor}
                       </span>
-                      <span className="text-[12.5px] font-semibold text-zinc-100 truncate">
+                      <span className="text-[13px] font-medium text-zinc-100 truncate">
                         {svc.displayName}
                       </span>
                     </div>
@@ -1103,10 +1111,10 @@ export function HookShieldPanel({
                     type="button"
                     disabled={Boolean(busyKey) || !isElevated}
                     onClick={() => handleToggleService(svc)}
-                    className={`px-3 py-1 rounded-lg text-[11px] font-semibold border cursor-pointer shrink-0 disabled:opacity-50 ${
+                    className={`px-3 py-1 rounded-md text-[11px] font-medium border cursor-pointer shrink-0 disabled:opacity-50 ${
                       svc.blocked
-                        ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
-                        : "bg-white/[0.05] hover:bg-white/[0.1] border-white/[0.1] text-zinc-200"
+                        ? "bg-emerald-500/12 border-emerald-500/30 text-emerald-300"
+                        : "bg-white/[0.04] hover:bg-white/[0.09] border-white/[0.08] text-zinc-200"
                     }`}
                   >
                     {busyKey === svc.serviceName

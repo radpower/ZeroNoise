@@ -47,43 +47,49 @@ export function OverlayApp() {
   const pillRef = useRef<HTMLDivElement | null>(null);
   const lastSizeRef = useRef<{ w: number; h: number }>({ w: 0, h: 0 });
   const userDraggedRef = useRef<boolean>(false);
+  const positionRef = useRef<string>(DEFAULT_OVERLAY_SETTINGS.position);
 
   // Reset manual drag flag when user explicitly changes snap position or monitor in settings
   useEffect(() => {
+    positionRef.current = overlayCfg.position;
     if (overlayCfg.position !== "custom") {
       userDraggedRef.current = false;
     }
   }, [overlayCfg.position, overlayCfg.monitorIndex]);
 
   // Auto-fit the Tauri overlay window to the EXACT rendered pill dimensions
-  // so changing fonts, sizes, orientation, metrics, or buttons NEVER clips or leaves dead space!
+  // Observed once on mount and debounced (60ms) to avoid mid-game window jitter.
   useEffect(() => {
     if (!isTauriRuntime()) return;
     const el = pillRef.current;
     if (!el) return;
 
     let rafId: number | null = null;
+    let debounceTimer: number | null = null;
     const syncSize = () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
-      rafId = requestAnimationFrame(() => {
-        const rect = el.getBoundingClientRect();
-        const w = Math.ceil(rect.width) + 2;
-        const h = Math.ceil(rect.height) + 2;
-        if (
-          w >= 80 &&
-          h >= 28 &&
-          (Math.abs(w - lastSizeRef.current.w) > 1 ||
-            Math.abs(h - lastSizeRef.current.h) > 1)
-        ) {
-          lastSizeRef.current = { w, h };
-          invoke("resize_overlay_window", {
-            width: w,
-            height: h,
-            preservePosition:
-              userDraggedRef.current || overlayCfg.position === "custom",
-          }).catch(() => {});
-        }
-      });
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
+      debounceTimer = window.setTimeout(() => {
+        if (rafId !== null) cancelAnimationFrame(rafId);
+        rafId = requestAnimationFrame(() => {
+          const rect = el.getBoundingClientRect();
+          const w = Math.ceil(rect.width) + 2;
+          const h = Math.ceil(rect.height) + 2;
+          if (
+            w >= 80 &&
+            h >= 28 &&
+            (Math.abs(w - lastSizeRef.current.w) > 1 ||
+              Math.abs(h - lastSizeRef.current.h) > 1)
+          ) {
+            lastSizeRef.current = { w, h };
+            invoke("resize_overlay_window", {
+              width: w,
+              height: h,
+              preservePosition:
+                userDraggedRef.current || positionRef.current === "custom",
+            }).catch(() => {});
+          }
+        });
+      }, 60);
     };
 
     syncSize();
@@ -91,9 +97,10 @@ export function OverlayApp() {
     ro.observe(el);
     return () => {
       ro.disconnect();
+      if (debounceTimer !== null) window.clearTimeout(debounceTimer);
       if (rafId !== null) cancelAnimationFrame(rafId);
     };
-  }, [overlayCfg, metrics, focus, clockText, livePingMs, flashMsg]);
+  }, []);
 
   useEffect(() => {
     if (!overlayCfg.showPing) {
@@ -191,6 +198,11 @@ export function OverlayApp() {
           const th = profs?.preferences?.accentTheme ?? "emerald";
           if (th === "emerald") delete document.documentElement.dataset.theme;
           else document.documentElement.dataset.theme = th;
+          if (profs?.preferences?.reducedMotion) {
+            document.documentElement.dataset.reducedMotion = "true";
+          } else {
+            delete document.documentElement.dataset.reducedMotion;
+          }
         }
       } catch {
         // ignore
@@ -251,6 +263,11 @@ export function OverlayApp() {
           const th = event.payload?.preferences?.accentTheme ?? "emerald";
           if (th === "emerald") delete document.documentElement.dataset.theme;
           else document.documentElement.dataset.theme = th;
+          if (event.payload?.preferences?.reducedMotion) {
+            document.documentElement.dataset.reducedMotion = "true";
+          } else {
+            delete document.documentElement.dataset.reducedMotion;
+          }
         }
       );
       if (!register(u3)) return;

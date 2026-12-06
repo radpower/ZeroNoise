@@ -287,30 +287,30 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
     }
   };
 
-  const applyModeBadge = (mode: string) => {
+  const applyModeLabel = (mode: string) => {
     if (mode === "instant") {
       return (
-        <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/12 text-emerald-300">
+        <span className="text-[10.5px] font-mono text-zinc-500 shrink-0">
           Instant
         </span>
       );
     }
     if (mode === "explorer") {
       return (
-        <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-cyan-500/12 text-cyan-300">
+        <span className="text-[10.5px] font-mono text-zinc-500 shrink-0">
           Explorer
         </span>
       );
     }
     if (mode === "reboot") {
       return (
-        <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-amber-500/12 text-amber-300">
+        <span className="text-[10.5px] font-mono text-amber-400/90 shrink-0">
           Reboot
         </span>
       );
     }
     return (
-      <span className="text-[9.5px] font-mono px-1.5 py-0.5 rounded bg-white/[0.05] text-zinc-400">
+      <span className="text-[10.5px] font-mono text-zinc-500 shrink-0">
         Next game
       </span>
     );
@@ -331,10 +331,9 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
             <span className="text-[13.5px] font-medium text-zinc-100">
               {tweak.title}
             </span>
-            {applyModeBadge(tweak.applyMode)}
             {adminWarn && (
-              <span className="text-[10px] font-medium px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
-                Admin
+              <span className="text-[10.5px] font-mono text-amber-400/90">
+                Admin required
               </span>
             )}
           </div>
@@ -343,28 +342,32 @@ export function DebloatView({ isElevated, previewTweaks }: DebloatViewProps) {
           </p>
         </div>
 
-        <button
-          type="button"
-          role="switch"
-          aria-checked={tweak.enabled}
-          disabled={Boolean(busyTweakId) || applyingPreset}
-          onClick={() => handleToggleTweak(tweak)}
-          className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer disabled:opacity-50 ${
-            tweak.enabled
-              ? "bg-emerald-500"
-              : "bg-zinc-800 border border-white/[0.1]"
-          }`}
-        >
-          {isBusy ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-white absolute top-1 left-3" />
-          ) : (
-            <span
-              className={`block w-4 h-4 rounded-full bg-white shadow transition-transform absolute top-0.75 ${
-                tweak.enabled ? "translate-x-5" : "translate-x-0.75"
-              }`}
-            />
-          )}
-        </button>
+        <div className="flex items-center gap-3.5 shrink-0">
+          {applyModeLabel(tweak.applyMode)}
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={tweak.enabled}
+            disabled={Boolean(busyTweakId) || applyingPreset}
+            onClick={() => handleToggleTweak(tweak)}
+            className={`w-9 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer disabled:opacity-50 ${
+              tweak.enabled
+                ? "bg-emerald-500"
+                : "bg-zinc-800 border border-white/[0.1]"
+            }`}
+          >
+            {isBusy ? (
+              <Loader2 className="w-3 h-3 animate-spin text-white absolute top-1 left-3" />
+            ) : (
+              <span
+                className={`toggle-spring block w-3.5 h-3.5 rounded-full bg-white shadow absolute top-0.75 ${
+                  tweak.enabled ? "translate-x-4.5" : "translate-x-0.75"
+                }`}
+              />
+            )}
+          </button>
+        </div>
       </div>
     );
   };

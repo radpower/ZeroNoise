@@ -15,7 +15,6 @@ import {
   MemoryStick,
   Play,
   Scale,
-  Sparkles,
   Thermometer,
   Trash2,
   Trophy,
@@ -270,7 +269,7 @@ export function BenchmarkView({
     });
   }, [metrics?.gpu?.name]);
 
-  // Ambient + High-Intensity Live 3D Particle/Torus GPU Stage Renderer
+  // Static crisp 3D torus backdrop on mount/resize (0% GPU/CPU when idle; live 60fps only during GPU pass)
   useEffect(() => {
     const canvas = canvasRef.current;
     const heroEl = heroRef.current;
@@ -278,42 +277,20 @@ export function BenchmarkView({
     const ctx = canvas.getContext("2d", { alpha: false });
     if (!ctx) return;
 
-    let rafId = 0;
-    let angle = 0;
-    const resize = () => {
-      const rect = heroEl.getBoundingClientRect();
-      const dpr = Math.min(2, window.devicePixelRatio || 1);
-      canvas.width = Math.max(480, Math.floor(rect.width * dpr));
-      canvas.height = Math.max(240, Math.floor(rect.height * dpr));
-    };
-    resize();
-    const ro = new ResizeObserver(resize);
-    ro.observe(heroEl);
-    window.addEventListener("resize", resize);
-
-    const stars = Array.from({ length: 240 }, () => ({
-      x: (Math.random() - 0.5) * 6,
-      y: (Math.random() - 0.5) * 4,
-      z: Math.random() * 4 + 0.5,
-    }));
-
-    const drawAmbient = () => {
-      if (gpuStressActiveRef.current) {
-        rafId = requestAnimationFrame(drawAmbient);
-        return;
-      }
+    const drawStaticFrame = () => {
+      if (gpuStressActiveRef.current) return;
       const w = canvas.width;
       const h = canvas.height;
-      const cx = w * 0.66; // Offset torus cleanly to right side behind empty space
+      const cx = w * 0.68;
       const cy = h * 0.5;
-      angle += 0.011;
+      const angle = 0.62;
 
       ctx.fillStyle = "#06070B";
       ctx.fillRect(0, 0, w, h);
 
-      const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, w * 0.44);
-      grad.addColorStop(0, "rgba(16, 185, 129, 0.14)");
-      grad.addColorStop(0.5, "rgba(6, 182, 212, 0.05)");
+      const grad = ctx.createRadialGradient(cx, cy, 10, cx, cy, w * 0.42);
+      grad.addColorStop(0, "rgba(16, 185, 129, 0.10)");
+      grad.addColorStop(0.55, "rgba(255, 255, 255, 0.02)");
       grad.addColorStop(1, "rgba(6, 7, 11, 0)");
       ctx.fillStyle = grad;
       ctx.fillRect(0, 0, w, h);
@@ -343,36 +320,34 @@ export function BenchmarkView({
           const scale = 520 / (520 + z2);
           const px = cx + x1 * scale;
           const py = cy + y2 * scale;
-          const alpha = Math.max(0.12, Math.min(0.82, (scale - 0.65) * 1.4));
+          const alpha = Math.max(0.1, Math.min(0.65, (scale - 0.65) * 1.2));
           ctx.fillStyle =
             (i + j) % 3 === 0
-              ? `rgba(34, 211, 238, ${alpha})`
+              ? `rgba(161, 161, 170, ${alpha * 0.7})`
               : `rgba(16, 185, 129, ${alpha})`;
-          ctx.fillRect(px, py, 2.2 * scale, 2.2 * scale);
+          ctx.fillRect(px, py, 2 * scale, 2 * scale);
         }
       }
-
-      ctx.fillStyle = "rgba(255,255,255,0.24)";
-      for (const s of stars) {
-        s.z -= 0.013;
-        if (s.z <= 0.2) s.z = 4.2;
-        const sx = cx + (s.x / s.z) * w * 0.25;
-        const sy = cy + (s.y / s.z) * h * 0.25;
-        if (sx >= 0 && sx <= w && sy >= 0 && sy <= h) {
-          ctx.fillRect(sx, sy, 1.5, 1.5);
-        }
-      }
-
-      rafId = requestAnimationFrame(drawAmbient);
     };
 
-    rafId = requestAnimationFrame(drawAmbient);
+    const resizeAndDraw = () => {
+      const rect = heroEl.getBoundingClientRect();
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.max(480, Math.floor(rect.width * dpr));
+      canvas.height = Math.max(240, Math.floor(rect.height * dpr));
+      drawStaticFrame();
+    };
+
+    resizeAndDraw();
+    const ro = new ResizeObserver(resizeAndDraw);
+    ro.observe(heroEl);
+    window.addEventListener("resize", resizeAndDraw);
+
     return () => {
-      cancelAnimationFrame(rafId);
       ro.disconnect();
-      window.removeEventListener("resize", resize);
+      window.removeEventListener("resize", resizeAndDraw);
     };
-  }, []);
+  }, [runningMode]);
 
   const runGpu3DPass = useCallback(async (): Promise<GpuBenchResult> => {
     const canvas = canvasRef.current;
@@ -802,39 +777,34 @@ export function BenchmarkView({
   return (
     <section
       key="benchmark"
-      className="animate-view-enter max-w-5xl mx-auto space-y-5 pb-10"
+      className="animate-view-enter max-w-4xl mx-auto space-y-5 pb-10"
     >
-      {/* Immersive Hero Stage: Live 3D GPU Canvas + Score Ring + Launch Controls */}
+      {/* Hero Stage: Static/Live 3D GPU Canvas + Score Ring + Launch Controls */}
       <div
         ref={heroRef}
-        className="relative rounded-3xl overflow-hidden border border-white/[0.09] bg-[#06070B] shadow-2xl"
+        className="relative rounded-2xl overflow-hidden border border-white/[0.08] bg-[#06070B]"
       >
         <canvas
           ref={canvasRef}
           className="absolute inset-0 w-full h-full block pointer-events-none"
         />
-        <div className="absolute inset-0 bg-gradient-to-t from-[#06070B] via-[#06070B]/45 to-transparent pointer-events-none" />
-        <div className="absolute inset-0 bg-gradient-to-r from-[#06070B]/92 via-[#06070B]/40 to-transparent pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-t from-[#06070B] via-[#06070B]/50 to-transparent pointer-events-none" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#06070B]/95 via-[#06070B]/45 to-transparent pointer-events-none" />
 
-        <div className="relative z-10 p-5 sm:p-6 flex flex-col justify-between gap-6 min-h-[255px]">
+        <div className="relative z-10 p-5 sm:p-6 flex flex-col justify-between gap-6 min-h-[240px]">
           {/* Top Bar */}
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10.5px] font-semibold uppercase tracking-wider mb-1.5">
-                <Sparkles className="w-3 h-3" />
-                <span>ZeroNoise Benchmark Suite</span>
-              </div>
-              <h1 className="text-[22px] sm:text-[25px] font-bold tracking-tight text-zinc-100">
-                Full Hardware Performance Lab
+              <h1 className="text-[22px] font-semibold tracking-tight text-zinc-100">
+                Benchmark
               </h1>
-              <p className="text-[12px] text-zinc-400">
-                Benchmarks CPU, RAM Bandwidth &amp; ns Latency, SSD/NVMe 4K IOPS,
-                GPU 3D Graphics &amp; Real Game FPS.
+              <p className="text-[12.5px] text-zinc-400 mt-0.5">
+                CPU compute, DRAM bandwidth &amp; latency, NVMe 4K IOPS, and GPU 3D frame pacing.
               </p>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <div className="px-3 py-1.5 rounded-xl bg-black/65 backdrop-blur-md border border-white/[0.09] flex items-center gap-3 text-[11px] font-mono text-zinc-300">
+              <div className="px-3 py-1.5 rounded-lg bg-black/65 border border-white/[0.08] flex items-center gap-3 text-[11px] font-mono text-zinc-300">
                 <span>CPU {metrics ? `${metrics.cpuPercent.toFixed(0)}%` : "—"}</span>
                 <span className="text-zinc-600">|</span>
                 <span>RAM {metrics ? `${metrics.ramPercent.toFixed(0)}%` : "—"}</span>
@@ -842,7 +812,7 @@ export function BenchmarkView({
                   metrics?.gpu?.tempCelsius !== undefined && (
                     <>
                       <span className="text-zinc-600">|</span>
-                      <span className="text-amber-300">
+                      <span className="text-zinc-200">
                         GPU {metrics.gpu.tempCelsius}°C
                       </span>
                     </>
@@ -862,9 +832,9 @@ export function BenchmarkView({
                 type="button"
                 onClick={handleExportHtml}
                 disabled={exportingHtml}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11.5px] font-medium bg-black/65 hover:bg-white/[0.1] backdrop-blur-md border border-white/[0.1] text-zinc-200 cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-black/65 hover:bg-white/[0.09] border border-white/[0.09] text-zinc-200 cursor-pointer whitespace-nowrap"
               >
-                <FileText className="w-3.5 h-3.5 text-cyan-400" />
+                <FileText className="w-3.5 h-3.5 text-zinc-400" />
                 <span>{exportingHtml ? "Exporting..." : "Export HTML"}</span>
               </button>
 
@@ -872,12 +842,12 @@ export function BenchmarkView({
                 <button
                   type="button"
                   onClick={handleCopyCard}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11.5px] font-medium bg-black/65 hover:bg-white/[0.1] backdrop-blur-md border border-white/[0.1] text-zinc-200 cursor-pointer whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-black/65 hover:bg-white/[0.09] border border-white/[0.09] text-zinc-200 cursor-pointer whitespace-nowrap"
                 >
                   {copiedCard ? (
                     <Check className="w-3.5 h-3.5 text-emerald-400" />
                   ) : (
-                    <Copy className="w-3.5 h-3.5" />
+                    <Copy className="w-3.5 h-3.5 text-zinc-400" />
                   )}
                   <span>{copiedCard ? "Copied!" : "Copy Card"}</span>
                 </button>
@@ -888,15 +858,15 @@ export function BenchmarkView({
           {/* Bottom Bar: Score Ring + Action Controls */}
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div className="flex items-center gap-4">
-              <div className="relative w-[104px] h-[104px] shrink-0 flex items-center justify-center">
-                <svg className="w-[104px] h-[104px] -rotate-90 overflow-visible" viewBox="0 0 108 108">
+              <div className="relative w-[100px] h-[100px] shrink-0 flex items-center justify-center">
+                <svg className="w-[100px] h-[100px] -rotate-90 overflow-visible" viewBox="0 0 108 108">
                   <circle
                     cx="54"
                     cy="54"
                     r={ringRadius}
                     fill="rgba(0,0,0,0.58)"
                     stroke="rgba(255,255,255,0.08)"
-                    strokeWidth="6.5"
+                    strokeWidth="6"
                   />
                   <circle
                     cx="54"
@@ -904,15 +874,13 @@ export function BenchmarkView({
                     r={ringRadius}
                     fill="none"
                     stroke="var(--color-emerald-400, #34d399)"
-                    strokeWidth="6.5"
+                    strokeWidth="6"
                     strokeLinecap="round"
                     strokeDasharray={ringCirc}
                     strokeDashoffset={ringOffset}
                     style={{
                       transition:
                         "stroke-dashoffset 420ms cubic-bezier(0.22,1,0.36,1)",
-                      filter:
-                        "drop-shadow(0 0 6px color-mix(in srgb, var(--color-emerald-400) 45%, transparent))",
                     }}
                   />
                 </svg>
@@ -1037,20 +1005,18 @@ export function BenchmarkView({
         )}
       </div>
 
-      {/* 4 Detailed Subsystem Cards (Staggered Reveal + Fixed Single-Line Buttons + Auto-Hydrated!) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 stagger-grid">
+      {/* 4 Detailed Subsystem Cards (Flattened Typographic Metrics) */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {/* 1. CPU Benchmark Card */}
-        <div className="glass-panel glass-panel-hover rounded-2xl p-5 space-y-4">
+        <div className="glass-panel rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-emerald-500/12 border border-emerald-500/25 flex items-center justify-center text-emerald-400 shrink-0">
-                <Cpu className="w-4 h-4" />
-              </div>
+              <Cpu className="w-4 h-4 text-zinc-400 shrink-0" />
               <div className="min-w-0">
                 <h2 className="text-[14px] font-semibold text-zinc-100 truncate">
                   CPU Compute Engine
                 </h2>
-                <p className="text-[11px] text-zinc-400 truncate">
+                <p className="text-[11px] text-zinc-500 truncate">
                   ALU, FP64, Branching &amp; Thread Scaling
                 </p>
               </div>
@@ -1059,18 +1025,18 @@ export function BenchmarkView({
               type="button"
               disabled={runningMode !== null}
               onClick={() => handleRunBenchmark("cpu")}
-              className="btn-motion px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-200 cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
+              className="btn-motion px-2.5 py-1 rounded-md text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-200 cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
             >
               {runningMode === "cpu" ? "Testing..." : "Test CPU"}
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+          <div className="grid grid-cols-3 divide-x divide-white/[0.06] pt-3 border-t border-white/[0.06]">
+            <div className="pr-3 min-w-0">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Single-Core
               </div>
-              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
+              <div className="text-[18px] font-mono font-semibold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
                 {cpuRes ? <AnimatedNumber value={cpuRes.singleCoreScore} /> : "—"}
               </div>
               <div className="mt-1">
@@ -1078,11 +1044,11 @@ export function BenchmarkView({
                   deltaBadge(cpuRes.singleCoreScore, prevRun?.cpuSingleScore)}
               </div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+            <div className="px-3 min-w-0">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Multi-Core
               </div>
-              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-emerald-400 mt-1">
+              <div className="text-[18px] font-mono font-semibold tabular-nums whitespace-nowrap text-emerald-400 mt-1">
                 {cpuRes ? <AnimatedNumber value={cpuRes.multiCoreScore} /> : "—"}
               </div>
               <div className="mt-1">
@@ -1090,32 +1056,30 @@ export function BenchmarkView({
                   deltaBadge(cpuRes.multiCoreScore, prevRun?.cpuMultiScore)}
               </div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+            <div className="pl-3 min-w-0">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Scaling
               </div>
-              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-cyan-300 mt-1">
+              <div className="text-[18px] font-mono font-semibold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
                 {cpuRes ? `${cpuRes.scalingRatio}×` : "—"}
               </div>
-              <div className="text-[10px] text-zinc-500 mt-1 truncate">
-                {cpuRes ? `${cpuRes.threadsUsed} threads` : "Ready"}
+              <div className="text-[10.5px] font-mono text-zinc-500 mt-1 truncate">
+                {cpuRes ? `${cpuRes.threadsUsed}T` : "Ready"}
               </div>
             </div>
           </div>
         </div>
 
         {/* 2. Memory (RAM) Card */}
-        <div className="glass-panel glass-panel-hover rounded-2xl p-5 space-y-4">
+        <div className="glass-panel rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-cyan-500/12 border border-cyan-500/25 flex items-center justify-center text-cyan-400 shrink-0">
-                <MemoryStick className="w-4 h-4" />
-              </div>
+              <MemoryStick className="w-4 h-4 text-zinc-400 shrink-0" />
               <div className="min-w-0">
                 <h2 className="text-[14px] font-semibold text-zinc-100 truncate">
                   Memory (DRAM) &amp; Latency
                 </h2>
-                <p className="text-[11px] text-zinc-400 truncate">
+                <p className="text-[11px] text-zinc-500 truncate">
                   64 MB Uncached Bandwidth &amp; Pointer Chase (ns)
                 </p>
               </div>
@@ -1124,13 +1088,13 @@ export function BenchmarkView({
               type="button"
               disabled={runningMode !== null}
               onClick={() => handleRunBenchmark("memory")}
-              className="btn-motion px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-200 cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
+              className="btn-motion px-2.5 py-1 rounded-md text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-200 cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
             >
               {runningMode === "memory" ? "Testing..." : "Test RAM"}
             </button>
           </div>
 
-          <div className="grid grid-cols-4 gap-2">
+          <div className="grid grid-cols-4 divide-x divide-white/[0.06] pt-3 border-t border-white/[0.06]">
             {[
               {
                 label: "Read",
@@ -1148,7 +1112,7 @@ export function BenchmarkView({
                 label: "Copy",
                 val: memRes ? memRes.copyGbs : null,
                 unit: "GB/s",
-                cls: "text-cyan-300",
+                cls: "text-zinc-100",
               },
               {
                 label: "Latency",
@@ -1156,15 +1120,15 @@ export function BenchmarkView({
                 unit: "ns",
                 cls: "text-emerald-400",
               },
-            ].map((m) => (
+            ].map((m, idx) => (
               <div
                 key={m.label}
-                className="rounded-xl p-2.5 bg-white/[0.02] border border-white/[0.06] min-w-0"
+                className={`${idx === 0 ? "pr-2.5" : idx === 3 ? "pl-2.5" : "px-2.5"} min-w-0`}
               >
                 <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                   {m.label}
                 </div>
-                <div className={`text-[15.5px] font-mono font-bold tabular-nums whitespace-nowrap mt-1 ${m.cls}`}>
+                <div className={`text-[16px] font-mono font-semibold tabular-nums whitespace-nowrap mt-1 ${m.cls}`}>
                   {m.val !== null ? (
                     <AnimatedNumber value={m.val} decimals={1} />
                   ) : (
@@ -1180,17 +1144,15 @@ export function BenchmarkView({
         </div>
 
         {/* 3. Storage Card */}
-        <div className="glass-panel glass-panel-hover rounded-2xl p-5 space-y-4">
+        <div className="glass-panel rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-violet-500/12 border border-violet-500/25 flex items-center justify-center text-violet-400 shrink-0">
-                <HardDrive className="w-4 h-4" />
-              </div>
+              <HardDrive className="w-4 h-4 text-zinc-400 shrink-0" />
               <div className="min-w-0">
                 <h2 className="text-[14px] font-semibold text-zinc-100 truncate">
                   Storage &amp; 4K IOPS ({diskRes?.drive ?? selectedDrive})
                 </h2>
-                <p className="text-[11px] text-zinc-400 truncate">
+                <p className="text-[11px] text-zinc-500 truncate">
                   128 MB Flushed Seq Read/Write + Random 4K
                 </p>
               </div>
@@ -1199,36 +1161,36 @@ export function BenchmarkView({
               type="button"
               disabled={runningMode !== null}
               onClick={() => handleRunBenchmark("storage")}
-              className="btn-motion px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-200 cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
+              className="btn-motion px-2.5 py-1 rounded-md text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-200 cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
             >
               {runningMode === "storage" ? "Testing..." : "Test Disk"}
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+          <div className="grid grid-cols-3 divide-x divide-white/[0.06] pt-3 border-t border-white/[0.06]">
+            <div className="pr-3 min-w-0">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Seq Read
               </div>
-              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
+              <div className="text-[18px] font-mono font-semibold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
                 {diskRes ? <AnimatedNumber value={diskRes.seqReadMbs} /> : "—"}
               </div>
               <div className="text-[10px] font-mono text-zinc-500">MB/s</div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+            <div className="px-3 min-w-0">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Seq Write
               </div>
-              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-violet-300 mt-1">
+              <div className="text-[18px] font-mono font-semibold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
                 {diskRes ? <AnimatedNumber value={diskRes.seqWriteMbs} /> : "—"}
               </div>
               <div className="text-[10px] font-mono text-zinc-500">MB/s</div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+            <div className="pl-3 min-w-0">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Random 4K
               </div>
-              <div className="text-[16px] font-mono font-bold tabular-nums whitespace-nowrap text-emerald-400 mt-1">
+              <div className="text-[17px] font-mono font-semibold tabular-nums whitespace-nowrap text-emerald-400 mt-1">
                 {diskRes ? (
                   <AnimatedNumber value={diskRes.rand4kIops} formatLocale />
                 ) : (
@@ -1241,17 +1203,15 @@ export function BenchmarkView({
         </div>
 
         {/* 4. GPU 3D Card */}
-        <div className="glass-panel glass-panel-hover rounded-2xl p-5 space-y-4">
+        <div className="glass-panel rounded-xl p-5 space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
-              <div className="w-8 h-8 rounded-xl bg-amber-500/12 border border-amber-500/25 flex items-center justify-center text-amber-400 shrink-0">
-                <Flame className="w-4 h-4" />
-              </div>
+              <Flame className="w-4 h-4 text-zinc-400 shrink-0" />
               <div className="min-w-0">
                 <h2 className="text-[14px] font-semibold text-zinc-100 truncate">
                   GPU 3D &amp; Frame Pacing
                 </h2>
-                <p className="text-[11px] text-zinc-400 truncate">
+                <p className="text-[11px] text-zinc-500 truncate">
                   {gpuRes?.renderer ?? metrics?.gpu?.name ?? "Hardware Accelerated 3D"}
                 </p>
               </div>
@@ -1260,18 +1220,18 @@ export function BenchmarkView({
               type="button"
               disabled={runningMode !== null}
               onClick={() => handleRunBenchmark("gpu")}
-              className="btn-motion px-3 py-1.5 rounded-lg text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-200 cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
+              className="btn-motion px-2.5 py-1 rounded-md text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-200 cursor-pointer disabled:opacity-40 whitespace-nowrap shrink-0"
             >
               {runningMode === "gpu" ? "Testing..." : "Test GPU 3D"}
             </button>
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5">
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+          <div className="grid grid-cols-3 divide-x divide-white/[0.06] pt-3 border-t border-white/[0.06]">
+            <div className="pr-3 min-w-0">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 GPU Score
               </div>
-              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-amber-300 mt-1">
+              <div className="text-[18px] font-mono font-semibold tabular-nums whitespace-nowrap text-emerald-400 mt-1">
                 {gpuRes ? (
                   <AnimatedNumber value={gpuRes.score} formatLocale />
                 ) : (
@@ -1280,25 +1240,25 @@ export function BenchmarkView({
               </div>
               <div className="text-[10px] font-mono text-zinc-500">pts</div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+            <div className="px-3 min-w-0">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Avg FPS
               </div>
-              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
+              <div className="text-[18px] font-mono font-semibold tabular-nums whitespace-nowrap text-zinc-100 mt-1">
                 {gpuRes ? <AnimatedNumber value={gpuRes.avgFps} decimals={1} /> : "—"}
               </div>
-              <div className="text-[10px] font-mono text-zinc-400 whitespace-nowrap truncate">
+              <div className="text-[10px] font-mono text-zinc-500 whitespace-nowrap truncate">
                 {gpuRes ? `1% Low: ${gpuRes.low1Fps}` : "FPS"}
               </div>
             </div>
-            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] min-w-0">
+            <div className="pl-3 min-w-0">
               <div className="text-[10px] uppercase tracking-wider text-zinc-500 truncate">
                 Peak Temp
               </div>
-              <div className="text-[17px] font-mono font-bold tabular-nums whitespace-nowrap text-emerald-400 mt-1 inline-flex items-center gap-1">
+              <div className="text-[18px] font-mono font-semibold tabular-nums whitespace-nowrap text-zinc-100 mt-1 inline-flex items-center gap-1">
                 {peakGpuTemp !== null ? (
                   <>
-                    <Thermometer className="w-3.5 h-3.5 shrink-0" />
+                    <Thermometer className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
                     {peakGpuTemp}°C
                   </>
                 ) : (

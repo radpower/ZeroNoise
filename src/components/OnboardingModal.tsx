@@ -189,8 +189,8 @@ export function OnboardingModal({
   };
 
   return createPortal(
-    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 backdrop-blur-md p-4">
-      <div className="relative w-full max-w-xl rounded-2xl border border-white/[0.1] bg-[#0B0B0F] shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-black/75 backdrop-blur-md p-4 transition-opacity duration-150">
+      <div className="relative w-full max-w-xl rounded-2xl border border-white/[0.1] bg-[#0B0B0F] shadow-2xl overflow-hidden animate-pop-in">
         {/* Top bar */}
         <div className="flex items-center justify-between px-6 py-4 border-b border-white/[0.06] bg-white/[0.02]">
           <div className="flex items-center gap-2.5">
@@ -213,10 +213,10 @@ export function OnboardingModal({
         </div>
 
         {/* Progress strip */}
-        <div className="h-1 bg-white/[0.04]">
+        <div className="h-1 bg-white/[0.04] overflow-hidden">
           <div
-            className="h-full bg-emerald-400 transition-all duration-300"
-            style={{ width: `${(step / 3) * 100}%` }}
+            className="h-full w-full origin-left bg-emerald-400 transition-transform duration-300"
+            style={{ transform: `scaleX(${step / 3})` }}
           />
         </div>
 
@@ -362,7 +362,7 @@ export function OnboardingModal({
                   }`}
                 >
                   <span
-                    className={`absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white transition-transform ${
+                    className={`toggle-spring absolute top-0.5 left-0.5 w-5 h-5 rounded-full bg-white ${
                       autoTriggerEnabled ? "translate-x-5" : "translate-x-0"
                     }`}
                   />
@@ -462,7 +462,7 @@ export function OnboardingModal({
                 if (step === 1) await handleSaveUsername();
                 setStep((s) => (s < 3 ? ((s + 1) as 1 | 2 | 3) : s));
               }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-colors cursor-pointer"
+              className="btn-motion inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold cursor-pointer"
             >
               {t.onboarding.next}
               <ChevronRight className="w-3.5 h-3.5" />
@@ -471,7 +471,7 @@ export function OnboardingModal({
             <button
               type="button"
               onClick={handleComplete}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-colors cursor-pointer"
+              className="btn-motion inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold cursor-pointer"
             >
               <Check className="w-3.5 h-3.5" />
               {t.onboarding.finish}

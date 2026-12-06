@@ -75,6 +75,7 @@ export function QuickSearchModal({
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
   useEffect(() => {
     if (open) {
@@ -144,7 +145,7 @@ export function QuickSearchModal({
         id: "act-hookshield",
         group: "Navigation",
         title: "Hook Shield (Block Overlays & Vulkan Layers)",
-        subtitle: "Block Steam, Discord, Fossilize, OBS, NVIDIA & AMD hooks (Ctrl+5)",
+        subtitle: "Block Steam, Discord, Fossilize, OBS, NVIDIA & AMD hooks (Ctrl+6)",
         keywords: "hook shield zerohook overlay dll block vulkan fossilize steam discord",
         icon: Shield,
         onSelect: () => onNavigate("hookshield", "overlays"),
@@ -270,7 +271,7 @@ export function QuickSearchModal({
         id: "nav-benchmark",
         group: "Navigation",
         title: "Benchmark Suite",
-        subtitle: "Full CPU, RAM Latency/Bandwidth, Storage 4K IOPS & 3D GPU Benchmark (Ctrl+6)",
+        subtitle: "Full CPU, RAM Latency/Bandwidth, Storage 4K IOPS & 3D GPU Benchmark (Ctrl+9)",
         keywords: "benchmark cpu ram memory latency bandwidth ssd nvme disk iops gpu 3d fps score",
         icon: Gauge,
         onSelect: () => onNavigate("benchmark"),
@@ -356,6 +357,11 @@ export function QuickSearchModal({
 
   useEffect(() => {
     if (!open) return;
+    itemRefs.current[selectedIdx]?.scrollIntoView({ block: "nearest" });
+  }, [open, selectedIdx]);
+
+  useEffect(() => {
+    if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         e.preventDefault();
@@ -389,9 +395,9 @@ export function QuickSearchModal({
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4 animate-pop-in"
+      className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-start justify-center pt-[12vh] px-4 transition-opacity duration-150"
     >
-      <div className="w-full max-w-xl rounded-2xl bg-[#0D0D11]/98 border border-white/[0.11] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden">
+      <div className="w-full max-w-xl rounded-2xl bg-[#0D0D11]/98 border border-white/[0.11] shadow-[0_24px_64px_rgba(0,0,0,0.85)] overflow-hidden animate-pop-in">
         {/* Search Input */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-white/[0.07]">
           <Search className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -425,6 +431,9 @@ export function QuickSearchModal({
               return (
                 <button
                   key={item.id}
+                  ref={(el) => {
+                    itemRefs.current[idx] = el;
+                  }}
                   type="button"
                   onMouseEnter={() => setSelectedIdx(idx)}
                   onClick={() => {
@@ -438,15 +447,11 @@ export function QuickSearchModal({
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center shrink-0 ${
-                        isSelected
-                          ? "bg-emerald-500/20 text-emerald-300"
-                          : "bg-white/[0.04] text-zinc-400"
+                    <Icon
+                      className={`w-[15px] h-[15px] shrink-0 transition-colors ${
+                        isSelected ? "text-emerald-400" : "text-zinc-500"
                       }`}
-                    >
-                      <Icon className="w-3.5 h-3.5" />
-                    </div>
+                    />
                     <div className="min-w-0">
                       <p className="text-[13px] font-medium truncate">
                         {item.title}
@@ -457,7 +462,7 @@ export function QuickSearchModal({
                     </div>
                   </div>
 
-                  <span className="text-[10px] font-mono uppercase tracking-wider px-1.5 py-0.5 rounded bg-white/[0.04] text-zinc-500 shrink-0">
+                  <span className="text-[10px] font-mono uppercase tracking-wider text-zinc-500 shrink-0">
                     {item.group}
                   </span>
                 </button>

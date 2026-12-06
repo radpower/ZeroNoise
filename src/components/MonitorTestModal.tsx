@@ -80,6 +80,10 @@ export function MonitorTestModal({ open, onClose }: MonitorTestModalProps) {
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       document.removeEventListener("fullscreenchange", onFsChange);
+      if (hudTimerRef.current !== null) {
+        window.clearTimeout(hudTimerRef.current);
+        hudTimerRef.current = null;
+      }
       if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
       }
@@ -101,9 +105,15 @@ export function MonitorTestModal({ open, onClose }: MonitorTestModalProps) {
     const speeds = [480, 960, 1440]; // px/sec
     const positions = [0, 0, 0];
 
+    let cssW = window.innerWidth;
+    let cssH = window.innerHeight;
     const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
+      const dpr = window.devicePixelRatio || 1;
+      cssW = window.innerWidth;
+      cssH = window.innerHeight;
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     };
     resize();
     window.addEventListener("resize", resize);
@@ -122,8 +132,8 @@ export function MonitorTestModal({ open, onClose }: MonitorTestModalProps) {
         fpsWindowStart = now;
       }
 
-      const w = canvas.width;
-      const h = canvas.height;
+      const w = cssW;
+      const h = cssH;
       ctx.fillStyle = "#090B10";
       ctx.fillRect(0, 0, w, h);
 

@@ -16,7 +16,6 @@ import {
   Play,
   Power,
   RefreshCw,
-  ShieldCheck,
   Sparkles,
   Sun,
   Waves,
@@ -222,197 +221,99 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
     }
   };
 
-  const activeHex = effect === "off" ? "#18181b" : colorHex;
-  const glowAlpha = effect === "off" ? 0 : Math.max(0.08, (brightness / 100) * 0.28);
-
   return (
     <section
       key="rgb"
       className="animate-view-enter max-w-4xl mx-auto space-y-6 pb-10"
     >
-      {/* Premium Ambient Hero Stage */}
-      <div
-        className="relative rounded-3xl overflow-hidden border border-white/[0.09] bg-[#0B0B0F] p-6 space-y-5 shadow-2xl"
-        style={{
-          boxShadow:
-            effect === "off"
-              ? undefined
-              : `0 0 60px -18px ${activeHex}55`,
-        }}
-      >
-        {/* Dynamic Ambient Radial Backdrop */}
-        <div
-          aria-hidden="true"
-          className="pointer-events-none absolute -top-24 -right-24 w-80 h-80 rounded-full blur-3xl transition-all duration-500"
-          style={{
-            background:
-              effect === "rainbow"
-                ? "conic-gradient(from 90deg, #f43f5e, #f59e0b, #10b981, #06b6d4, #8b5cf6, #ec4899, #f43f5e)"
-                : activeHex,
-            opacity: glowAlpha,
-          }}
-        />
-
-        <div className="relative z-10 flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-2">
-              <span
-                className="w-2.5 h-2.5 rounded-full shadow-sm"
-                style={{
-                  backgroundColor: effect === "off" ? "#52525b" : colorHex,
-                  boxShadow:
-                    effect === "off" ? undefined : `0 0 12px ${colorHex}`,
-                }}
-              />
-              <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-400">
-                Hardware &amp; Peripherals Lighting
-              </span>
-            </div>
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <h1 className="text-[24px] font-semibold tracking-tight text-zinc-100">
-                RGB Studio
-              </h1>
-              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-300">
-                In Development
-              </span>
-            </div>
-            <p className="text-[12.5px] text-zinc-400 max-w-xl">
-              Control Motherboards, RAM, GPUs, Fans, Keyboards, Mice &amp; Headsets
-              from one ultra-light OLED studio — zero vendor bloat, 100% anti-cheat safe.
-            </p>
-            <p className="text-[11.5px] text-amber-300/90 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-1.5 max-w-xl">
-              Experimental feature under active development — hardware LED support
-              varies by vendor SDK (G HUB illumination control / OpenRGB SDK).
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={loadSnapshot}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[12px] font-medium bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-zinc-200 transition-colors cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-              <span>Rescan</span>
-            </button>
-            <button
-              type="button"
-              disabled={applying}
-              onClick={() => {
-                setEffect("off");
-                applyMaster("#000000", 0, "off");
-              }}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-[12px] font-semibold bg-white/[0.04] hover:bg-rose-500/20 hover:text-rose-200 border border-white/[0.09] hover:border-rose-500/35 text-zinc-200 transition-all cursor-pointer"
-            >
-              <Power className="w-3.5 h-3.5" />
-              <span>Blackout</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Live 16-Diode Virtual LED Lightbar Preview */}
-        <div className="relative z-10 rounded-2xl bg-black/50 border border-white/[0.07] px-4 py-3.5 space-y-2.5">
-          <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
-            <span>LIVE LED PREVIEW</span>
-            <span>
-              {effect === "off"
-                ? "STEALTH OFF"
-                : `${effect.toUpperCase()} · ${colorHex.toUpperCase()} · ${brightness}%`}
+      {/* Clean Page Header */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <div className="flex items-baseline gap-2.5">
+            <h1 className="text-[22px] font-semibold tracking-tight text-zinc-100">
+              RGB Studio
+            </h1>
+            <span className="text-[11px] font-mono text-zinc-500">
+              Experimental
             </span>
           </div>
-          <div className="grid grid-cols-16 gap-1.5">
-            {RAINBOW_DIODES.map((rbHex, idx) => {
-              const diodeColor =
-                effect === "off"
-                  ? "#27272a"
-                  : effect === "rainbow"
-                  ? rbHex
-                  : colorHex;
-              const diodeOpacity =
-                effect === "off" ? 0.35 : Math.max(0.18, brightness / 100);
-              return (
-                <div
-                  key={idx}
-                  className={`h-2.5 rounded-full transition-all duration-300 ${
-                    effect === "breathing" ? "animate-pulse" : ""
-                  }`}
-                  style={{
-                    backgroundColor: diodeColor,
-                    opacity: diodeOpacity,
-                    boxShadow:
-                      effect === "off"
-                        ? undefined
-                        : `0 0 14px ${diodeColor}aa`,
-                  }}
-                />
-              );
-            })}
-          </div>
+          <p className="text-[13px] text-zinc-400 mt-0.5">
+            Unified lighting control across Logitech G HUB, Razer Chroma, and OpenRGB SDK.
+          </p>
         </div>
 
-        {/* Engine Status Strip */}
-        <div className="relative z-10 flex flex-wrap items-center gap-2 text-[11.5px]">
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium ${
-              snapshot?.engines.logitechConnected
-                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
-                : "bg-white/[0.03] border-white/[0.08] text-zinc-500"
-            }`}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={loadSnapshot}
+            disabled={loading}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-200 transition-colors cursor-pointer"
           >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                snapshot?.engines.logitechConnected ? "bg-emerald-400 animate-pulse" : "bg-zinc-600"
-              }`}
-            />
-            <span>Logitech G HUB: {snapshot?.engines.logitechConnected ? "Connected" : "Off"}</span>
-          </span>
-
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium ${
-              snapshot?.engines.razerConnected
-                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
-                : "bg-white/[0.03] border-white/[0.08] text-zinc-500"
-            }`}
+            <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+            <span>Rescan</span>
+          </button>
+          <button
+            type="button"
+            disabled={applying}
+            onClick={() => {
+              setEffect("off");
+              applyMaster("#000000", 0, "off");
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[12px] font-medium bg-white/[0.04] hover:bg-rose-500/15 hover:text-rose-200 border border-white/[0.08] hover:border-rose-500/30 text-zinc-200 transition-colors cursor-pointer"
           >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                snapshot?.engines.razerConnected ? "bg-emerald-400 animate-pulse" : "bg-zinc-600"
-              }`}
-            />
-            <span>Razer Chroma: {snapshot?.engines.razerConnected ? "Connected" : "Off"}</span>
-          </span>
-
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium ${
-              snapshot?.engines.openrgbConnected
-                ? "bg-cyan-500/15 border-cyan-500/35 text-cyan-300"
-                : "bg-white/[0.03] border-white/[0.08] text-zinc-400"
-            }`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                snapshot?.engines.openrgbConnected ? "bg-cyan-400 animate-pulse" : "bg-zinc-600"
-              }`}
-            />
-            <span>OpenRGB SDK: {snapshot?.engines.openrgbConnected ? "Connected" : "Off"}</span>
-          </span>
-
-          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border bg-white/[0.02] border-white/[0.07] text-zinc-400 ml-auto">
-            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Direct Hardware SDKs</span>
-          </span>
+            <Power className="w-3.5 h-3.5" />
+            <span>Blackout</span>
+          </button>
         </div>
+      </div>
+
+      {/* Quiet Inline Engine Status Strip */}
+      <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-[11.5px] text-zinc-400 px-1">
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              snapshot?.engines.logitechConnected ? "bg-emerald-400" : "bg-zinc-600"
+            }`}
+          />
+          <span className={snapshot?.engines.logitechConnected ? "text-zinc-200" : "text-zinc-500"}>
+            Logitech G HUB
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              snapshot?.engines.razerConnected ? "bg-emerald-400" : "bg-zinc-600"
+            }`}
+          />
+          <span className={snapshot?.engines.razerConnected ? "text-zinc-200" : "text-zinc-500"}>
+            Razer Chroma
+          </span>
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              snapshot?.engines.openrgbConnected ? "bg-emerald-400" : "bg-zinc-600"
+            }`}
+          />
+          <span className={snapshot?.engines.openrgbConnected ? "text-zinc-200" : "text-zinc-500"}>
+            OpenRGB SDK
+          </span>
+        </span>
+        <span className="ml-auto font-mono text-[11px] text-zinc-500">
+          {effect === "off"
+            ? "Stealth Off"
+            : `${effect.toUpperCase()} · ${colorHex.toUpperCase()} · ${brightness}%`}
+        </span>
       </div>
 
       {/* Main 2-Column Studio Bento */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
         {/* Left (7 cols): Color, Presets, Brightness & Effects */}
-        <div className="lg:col-span-7 glass-panel rounded-2xl p-5 space-y-5">
+        <div className="lg:col-span-7 glass-panel rounded-xl p-5 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Palette className="w-4 h-4 text-emerald-400" />
-              <h2 className="text-[14.5px] font-semibold text-zinc-100">
+              <Palette className="w-4 h-4 text-zinc-400" />
+              <h2 className="text-[14px] font-semibold text-zinc-100">
                 Master Color &amp; Effects
               </h2>
             </div>
@@ -424,16 +325,45 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                 setEffect("static");
                 applyMaster(themeHex, brightness, "static");
               }}
-              className="inline-flex items-center gap-1.5 px-3 py-1 rounded-lg text-[11.5px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/35 text-emerald-300 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11.5px] font-medium bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-300 hover:text-zinc-100 transition-colors cursor-pointer"
             >
-              <Sparkles className="w-3 h-3" />
-              <span>Sync to ZeroNoise Theme</span>
+              <span>Sync to App Theme</span>
             </button>
           </div>
 
+          {/* Integrated Slim 16-Segment LED Preview Bar */}
+          <div
+            className="grid gap-1"
+            style={{ gridTemplateColumns: "repeat(16, minmax(0, 1fr))" }}
+            aria-label="Live LED strip preview"
+          >
+            {RAINBOW_DIODES.map((rbHex, idx) => {
+              const diodeColor =
+                effect === "off"
+                  ? "#27272a"
+                  : effect === "rainbow"
+                  ? rbHex
+                  : colorHex;
+              const diodeOpacity =
+                effect === "off" ? 0.4 : Math.max(0.2, brightness / 100);
+              return (
+                <div
+                  key={idx}
+                  className={`h-1.5 rounded-full transition-colors duration-200 ${
+                    effect === "breathing" ? "animate-pulse" : ""
+                  }`}
+                  style={{
+                    backgroundColor: diodeColor,
+                    opacity: diodeOpacity,
+                  }}
+                />
+              );
+            })}
+          </div>
+
           {/* Color Picker + Hex Readout */}
-          <div className="flex items-center gap-4 p-3.5 rounded-2xl bg-white/[0.02] border border-white/[0.06]">
-            <label className="relative w-12 h-12 rounded-xl overflow-hidden border-2 border-white/20 cursor-pointer shrink-0 shadow-lg">
+          <div className="flex items-center gap-4 pt-1">
+            <label className="relative w-10 h-10 rounded-lg overflow-hidden border border-white/15 cursor-pointer shrink-0">
               <input
                 type="color"
                 value={colorHex}
@@ -445,10 +375,10 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
               />
             </label>
             <div className="flex-1 min-w-0">
-              <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-semibold">
+              <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-medium">
                 Selected Color
               </div>
-              <div className="text-[16px] font-mono font-semibold text-zinc-100 uppercase">
+              <div className="text-[15px] font-mono font-semibold text-zinc-100 uppercase">
                 {colorHex}
               </div>
             </div>
@@ -456,10 +386,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
               type="button"
               disabled={applying}
               onClick={() => applyMaster(colorHex, brightness, effect)}
-              style={{
-                backgroundColor: effect === "off" ? undefined : colorHex,
-              }}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-[12px] font-semibold text-zinc-950 bg-emerald-500 hover:brightness-110 transition-all cursor-pointer shrink-0 disabled:opacity-50 shadow-lg"
+              className="btn-motion inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-[12px] font-semibold text-zinc-950 bg-emerald-500 hover:bg-emerald-400 transition-colors cursor-pointer shrink-0 disabled:opacity-50"
             >
               {applying ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -470,10 +397,10 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
             </button>
           </div>
 
-          {/* Curated Pro Swatches */}
-          <div className="space-y-2">
-            <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-semibold">
-              Pro Gaming Palette
+          {/* Curated Swatches */}
+          <div className="space-y-2 pt-3 border-t border-white/[0.06]">
+            <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-medium">
+              Presets
             </div>
             <div className="grid grid-cols-5 sm:grid-cols-10 gap-2">
               {RGB_PRESETS.map((p) => {
@@ -489,15 +416,12 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                       setEffect(nextEff);
                       applyMaster(p.hex, brightness, nextEff, stealthOnFocus, true);
                     }}
-                    className={`h-8 rounded-xl border-2 transition-all cursor-pointer ${
+                    className={`h-7 rounded-md border transition-transform cursor-pointer ${
                       selected
-                        ? "border-white scale-110 shadow-lg"
+                        ? "border-white ring-1 ring-white/40 scale-105"
                         : "border-white/15 hover:scale-105"
                     }`}
-                    style={{
-                      backgroundColor: p.hex,
-                      boxShadow: selected ? `0 0 16px ${p.hex}88` : undefined,
-                    }}
+                    style={{ backgroundColor: p.hex }}
                   />
                 );
               })}
@@ -505,11 +429,11 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
           </div>
 
           {/* Effect Mode Selector */}
-          <div className="space-y-2">
-            <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-semibold">
+          <div className="space-y-2 pt-3 border-t border-white/[0.06]">
+            <div className="text-[11px] uppercase tracking-wider text-zinc-500 font-medium">
               Lighting Mode
             </div>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 rounded-lg bg-white/[0.03] border border-white/[0.06]">
               {(
                 [
                   { id: "static", label: "Static", icon: Sun },
@@ -528,10 +452,10 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                       setEffect(m.id);
                       applyMaster(colorHex, brightness, m.id, stealthOnFocus, true);
                     }}
-                    className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-[12px] font-medium border transition-all cursor-pointer ${
+                    className={`flex items-center justify-center gap-1.5 py-1.5 rounded-md text-[12px] font-medium transition-colors cursor-pointer ${
                       active
-                        ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-200"
-                        : "bg-white/[0.025] hover:bg-white/[0.06] border-white/[0.07] text-zinc-300"
+                        ? "bg-white/[0.09] text-zinc-100"
+                        : "text-zinc-400 hover:text-zinc-200"
                     }`}
                   >
                     <Icon className="w-3.5 h-3.5" />
@@ -543,7 +467,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
           </div>
 
           {/* Brightness Slider */}
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 pt-3 border-t border-white/[0.06]">
             <div className="flex items-center justify-between text-[12px]">
               <span className="text-zinc-300 font-medium">Master Brightness</span>
               <span className="font-mono text-zinc-200 tabular-nums">{brightness}%</span>
@@ -566,14 +490,14 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
         {/* Right (5 cols): Smart Automation & OpenRGB SDK Bridge */}
         <div className="lg:col-span-5 space-y-4">
           {/* Focus Mode Stealth Card */}
-          <div className="glass-panel rounded-2xl p-5 space-y-4">
+          <div className="glass-panel rounded-xl p-5">
             <div className="flex items-center justify-between gap-3">
               <div>
                 <h3 className="text-[13.5px] font-semibold text-zinc-100">
-                  Focus Mode Stealth (Blackout)
+                  Focus Mode Stealth
                 </h3>
-                <p className="text-[11.5px] text-zinc-400 mt-0.5">
-                  Automatically turns off all RGB LEDs while gaming in Focus Mode and restores your lighting on exit.
+                <p className="text-[12px] text-zinc-400 mt-0.5">
+                  Automatically turns off all RGB LEDs in Focus Mode and restores on exit.
                 </p>
               </div>
               <button
@@ -585,15 +509,15 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                   setStealthOnFocus(next);
                   applyMaster(colorHex, brightness, effect, next, true);
                 }}
-                className={`relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
                   stealthOnFocus
                     ? "bg-emerald-500 border-emerald-400"
-                    : "bg-zinc-800 border-white/10"
+                    : "bg-zinc-800 border-white/[0.1]"
                 }`}
               >
                 <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                    stealthOnFocus ? "translate-x-5" : "translate-x-0.5"
+                  className={`toggle-spring inline-block h-3.5 w-3.5 rounded-full bg-white shadow ${
+                    stealthOnFocus ? "translate-x-4.5" : "translate-x-0.5"
                   }`}
                 />
               </button>
@@ -601,29 +525,30 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
           </div>
 
           {/* OpenRGB SDK Bridge Card */}
-          <div className="glass-panel rounded-2xl p-5 space-y-3">
+          <div className="glass-panel rounded-xl p-5 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-[13.5px] font-semibold text-zinc-100">
                 OpenRGB Hardware Bridge
               </h3>
-              <span className="text-[10.5px] font-mono text-zinc-500">
-                TCP :{snapshot?.engines.openrgbPort ?? 6742}
+              <span className="text-[11px] font-mono text-zinc-500">
+                :{snapshot?.engines.openrgbPort ?? 6742}
               </span>
             </div>
-            <p className="text-[11.5px] text-zinc-400">
-              Unlocks direct per-LED control for <strong>Corsair, ASUS Aura, MSI Mystic Light, Gigabyte, G.SKILL, Kingston, RAM, Motherboards &amp; GPUs</strong> (Logitech &amp; Razer already work directly!).
+            <p className="text-[12px] text-zinc-400">
+              Enables per-LED control for Corsair, ASUS Aura, MSI Mystic Light, Gigabyte, RAM, Motherboards, and GPUs.
             </p>
 
             {snapshot?.engines.openrgbConnected ? (
-              <div className="rounded-xl px-3 py-2 bg-emerald-500/12 border border-emerald-500/25 text-[12px] text-emerald-300 font-medium">
-                Live SDK connected — full hardware &amp; peripheral control active.
+              <div className="flex items-center gap-2 text-[12px] text-emerald-400 font-medium pt-1">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span>SDK connected — hardware control active.</span>
               </div>
             ) : snapshot?.engines.openrgbInstalledPath ? (
               <button
                 type="button"
                 disabled={launchingSdk}
                 onClick={handleLaunchSdk}
-                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-[12px] font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition-colors cursor-pointer disabled:opacity-50"
+                className="btn-motion w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-[12px] font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 transition-colors cursor-pointer disabled:opacity-50"
               >
                 {launchingSdk ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -637,7 +562,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                 type="button"
                 disabled={installingOpenRgb}
                 onClick={handleInstallOpenRgb}
-                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-xl text-[12px] font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-200 transition-colors cursor-pointer disabled:opacity-50"
+                className="w-full inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-lg text-[12px] font-medium bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-zinc-100 transition-colors cursor-pointer disabled:opacity-50"
               >
                 {installingOpenRgb ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -647,7 +572,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                 <span>
                   {installingOpenRgb
                     ? "Installing OpenRGB via Winget..."
-                    : "1-Click Install OpenRGB (Winget)"}
+                    : "Install OpenRGB (Winget)"}
                 </span>
               </button>
             )}
@@ -655,44 +580,36 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
         </div>
       </div>
 
-      {/* Detected Hardware & Peripherals Grid */}
-      <div className="glass-panel rounded-2xl p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
+      {/* Detected Hardware & Peripherals */}
+      <div className="glass-panel rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-white/[0.06] flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-[14.5px] font-semibold text-zinc-100">
-              Detected RGB Hardware &amp; Peripherals ({snapshot?.devices.length ?? 0})
+            <h2 className="text-[14px] font-semibold text-zinc-100">
+              Detected Devices ({snapshot?.devices.length ?? 0})
             </h2>
-            <p className="text-[11.5px] text-zinc-400 mt-0.5">
-              Click any device swatch to customize its individual color or turn it off independently.
+            <p className="text-[12px] text-zinc-400 mt-0.5">
+              Customize individual controller colors or turn off LEDs independently.
             </p>
           </div>
         </div>
 
         {snapshot && snapshot.devices.length > 0 ? (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="divide-y divide-white/[0.05]">
             {snapshot.devices.map((dev) => {
               const Icon = deviceIcon(dev.deviceType);
               const devHex = deviceColors[dev.id] ?? colorHex;
               return (
                 <div
                   key={dev.id}
-                  className="rounded-xl p-3.5 bg-white/[0.02] border border-white/[0.07] hover:border-white/[0.14] transition-colors flex items-center justify-between gap-3"
+                  className="px-5 py-3 hover:bg-white/[0.02] transition-colors flex items-center justify-between gap-3"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <div
-                      className="w-10 h-10 rounded-xl border border-white/[0.1] flex items-center justify-center shrink-0"
-                      style={{
-                        backgroundColor: `${devHex}18`,
-                        color: devHex,
-                      }}
-                    >
-                      <Icon className="w-4.5 h-4.5" />
-                    </div>
+                    <Icon className="w-4 h-4 text-zinc-400 shrink-0" />
                     <div className="min-w-0">
-                      <div className="text-[13px] font-semibold text-zinc-100 truncate">
+                      <div className="text-[13px] font-medium text-zinc-100 truncate">
                         {dev.name}
                       </div>
-                      <div className="flex items-center gap-2 text-[10.5px] font-mono text-zinc-500 mt-0.5">
+                      <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-500 mt-0.5">
                         <span>{dev.vendor}</span>
                         <span>·</span>
                         <span className="uppercase">{dev.deviceType}</span>
@@ -715,14 +632,14 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                           const next = e.target.value;
                           setDeviceColors((prev) => ({ ...prev, [dev.id]: next }));
                         }}
-                        className="w-7 h-7 rounded-lg bg-transparent border border-white/15 cursor-pointer"
+                        className="w-6 h-6 rounded bg-transparent border border-white/15 cursor-pointer"
                         title="Pick device color"
                       />
                       <button
                         type="button"
                         disabled={applying}
                         onClick={() => applySingleDevice(dev, devHex, "static")}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 cursor-pointer"
+                        className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-200 cursor-pointer"
                       >
                         Set
                       </button>
@@ -730,18 +647,18 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                         type="button"
                         disabled={applying}
                         onClick={() => applySingleDevice(dev, "#000000", "off")}
-                        className="p-1.5 rounded-lg bg-white/[0.04] hover:bg-rose-500/20 text-zinc-400 hover:text-rose-300 border border-white/[0.08] cursor-pointer"
+                        className="p-1.5 rounded-md bg-white/[0.04] hover:bg-rose-500/15 text-zinc-400 hover:text-rose-300 border border-white/[0.08] cursor-pointer"
                         title="Turn off device LEDs"
                       >
                         <Power className="w-3.5 h-3.5" />
                       </button>
                     </div>
                   ) : dev.controllable ? (
-                    <span className="text-[10.5px] font-mono px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 shrink-0">
+                    <span className="text-[11px] font-mono text-emerald-400 shrink-0">
                       {dev.activeMode}
                     </span>
                   ) : (
-                    <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.07] text-zinc-400 shrink-0">
+                    <span className="text-[11px] font-mono text-zinc-500 shrink-0">
                       Needs OpenRGB SDK
                     </span>
                   )}
@@ -750,10 +667,10 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
             })}
           </div>
         ) : (
-          <div className="rounded-xl p-6 bg-white/[0.015] border border-white/[0.05] text-center text-[12.5px] text-zinc-500">
+          <div className="px-5 py-8 text-center text-[12.5px] text-zinc-500">
             {loading
               ? "Scanning OpenRGB SDK & USB RGB peripherals..."
-              : "No RGB controllers detected yet. Start the OpenRGB SDK Server or connect a Dynamic Lighting peripheral."}
+              : "No RGB controllers detected yet. Start the OpenRGB SDK Server or connect a supported peripheral."}
           </div>
         )}
       </div>

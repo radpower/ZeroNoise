@@ -8,7 +8,6 @@ import {
   Search,
   Settings2,
   ShieldAlert,
-  ShieldCheck,
   User,
   X,
 } from "lucide-react";
@@ -85,7 +84,7 @@ export function TitleBar({
   return (
     <header
       data-tauri-drag-region
-      className="relative z-40 h-12 shrink-0 flex items-center justify-between px-4 border-b border-white/[0.06] bg-[#09090B]/95 backdrop-blur-md select-none"
+      className="relative z-40 h-12 shrink-0 flex items-center justify-between pl-4 pr-0 border-b border-white/[0.07] bg-[#09090B] select-none"
     >
       {/* Left: Brand Identity */}
       <div
@@ -111,7 +110,7 @@ export function TitleBar({
         type="button"
         onClick={onOpenSearch}
         title="Quick Search (Ctrl+K)"
-        className="hidden md:flex items-center justify-between gap-3 w-64 lg:w-72 px-3 py-1 rounded-full bg-white/[0.035] hover:bg-white/[0.065] border border-white/[0.07] hover:border-white/[0.14] text-zinc-400 hover:text-zinc-200 transition-all cursor-pointer"
+        className="hidden md:flex items-center justify-between gap-3 h-7 w-64 lg:w-72 px-2.5 rounded-md bg-white/[0.035] hover:bg-white/[0.065] border border-white/[0.07] hover:border-white/[0.13] text-zinc-400 hover:text-zinc-200 transition-colors cursor-pointer"
       >
         <span className="flex items-center gap-2 text-[11.5px] truncate">
           <Search className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
@@ -122,21 +121,21 @@ export function TitleBar({
         </kbd>
       </button>
 
-      {/* Right: User Profile + Active Profile Pill, Admin Indicator & Window Controls */}
-      <div className="flex items-center gap-2">
-        {/* User Profile Pill (Avatar + Username + Active Profile Switcher) */}
+      {/* Right: User Profile + Active Profile Switcher, Privacy, UAC Warning & Window Controls */}
+      <div className="h-full flex items-center gap-2">
+        {/* User Profile Control */}
         <div className="relative" ref={popoverRef}>
           <button
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
             title="Switch local profile or edit account"
-            className={`flex items-center gap-2 pl-1 pr-2.5 py-0.5 rounded-full border transition-all duration-150 cursor-pointer ${
+            className={`h-7 flex items-center gap-2 pl-1 pr-2 rounded-md border transition-colors duration-150 cursor-pointer ${
               menuOpen
-                ? "bg-white/[0.08] border-emerald-500/40 text-zinc-100"
-                : "bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.07] hover:border-white/[0.14] text-zinc-200"
+                ? "bg-white/[0.08] border-white/[0.16] text-zinc-100"
+                : "bg-white/[0.03] hover:bg-white/[0.06] border-white/[0.07] hover:border-white/[0.13] text-zinc-200"
             }`}
           >
-            <div className="w-6 h-6 rounded-full overflow-hidden bg-gradient-to-br from-emerald-500/30 to-cyan-500/30 border border-emerald-400/35 flex items-center justify-center shrink-0">
+            <div className="w-5 h-5 rounded overflow-hidden bg-zinc-800 border border-white/[0.09] flex items-center justify-center shrink-0">
               {identity.avatarDataUrl ? (
                 <img
                   src={identity.avatarDataUrl}
@@ -144,32 +143,32 @@ export function TitleBar({
                   className="w-full h-full object-cover"
                 />
               ) : initials ? (
-                <span className="text-[10px] font-semibold text-emerald-200">
+                <span className="text-[9.5px] font-semibold text-zinc-200">
                   {initials}
                 </span>
               ) : (
-                <User className="w-3.5 h-3.5 text-emerald-300" />
+                <User className="w-3 h-3 text-zinc-300" />
               )}
             </div>
             <span className="text-[11.5px] font-medium max-w-[100px] truncate">
               {privacyMode ? "Streamer" : identity.username}
             </span>
             {activeProfile && (
-              <span className="hidden sm:inline text-[10px] text-emerald-400/90 border-l border-white/[0.1] pl-2 max-w-[110px] truncate">
+              <span className="hidden sm:inline text-[10.5px] text-zinc-400 border-l border-white/[0.09] pl-2 max-w-[110px] truncate">
                 {activeProfile.name}
               </span>
             )}
             <ChevronDown
               className={`w-3 h-3 text-zinc-500 transition-transform duration-150 ${
-                menuOpen ? "rotate-180 text-emerald-400" : ""
+                menuOpen ? "rotate-180 text-zinc-200" : ""
               }`}
             />
           </button>
 
           {menuOpen && (
-            <div className="absolute right-0 mt-2 w-64 rounded-2xl glass-panel border-white/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.8)] p-3 space-y-2.5 animate-pop-in">
+            <div className="absolute right-0 mt-2 w-64 rounded-xl bg-[#17171C] border border-white/[0.1] shadow-[0_18px_48px_rgba(0,0,0,0.75)] p-3 space-y-2.5 animate-pop-in">
               <div className="flex items-center gap-3 pb-2.5 border-b border-white/[0.07]">
-                <div className="w-9 h-9 rounded-full overflow-hidden bg-gradient-to-br from-emerald-500/30 to-cyan-500/30 border border-emerald-400/40 flex items-center justify-center shrink-0">
+                <div className="w-9 h-9 rounded-lg overflow-hidden bg-zinc-800 border border-white/[0.1] flex items-center justify-center shrink-0">
                   {identity.avatarDataUrl ? (
                     <img
                       src={identity.avatarDataUrl}
@@ -177,7 +176,7 @@ export function TitleBar({
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <span className="text-[12px] font-semibold text-emerald-200">
+                    <span className="text-[12px] font-semibold text-zinc-200">
                       {initials || "P"}
                     </span>
                   )}
@@ -186,7 +185,7 @@ export function TitleBar({
                   <div className="text-[13px] font-semibold text-zinc-100 truncate">
                     {privacyMode ? "Streamer" : identity.username}
                   </div>
-                  <div className="text-[11px] text-emerald-400/90 truncate">
+                  <div className="text-[11px] text-zinc-400 truncate">
                     {activeProfile?.name ?? "Default Profile"}
                   </div>
                 </div>
@@ -209,7 +208,7 @@ export function TitleBar({
                         }}
                         className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-[12px] transition-colors cursor-pointer ${
                           isActive
-                            ? "bg-emerald-500/15 text-emerald-200"
+                            ? "bg-white/[0.08] text-zinc-100 font-medium"
                             : "text-zinc-300 hover:bg-white/[0.05]"
                         }`}
                       >
@@ -229,9 +228,9 @@ export function TitleBar({
                   onNavigate("profiles");
                   setMenuOpen(false);
                 }}
-                className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl text-[12px] font-medium bg-white/[0.06] hover:bg-white/[0.11] text-zinc-100 border border-white/[0.08] transition-colors cursor-pointer"
+                className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-lg text-[12px] font-medium bg-white/[0.06] hover:bg-white/[0.11] text-zinc-100 border border-white/[0.08] transition-colors cursor-pointer"
               >
-                <Settings2 className="w-3.5 h-3.5 text-emerald-400" />
+                <Settings2 className="w-3.5 h-3.5 text-zinc-300" />
                 <span>Profile &amp; Settings</span>
               </button>
             </div>
@@ -248,9 +247,9 @@ export function TitleBar({
                 ? "Stream / Privacy Mode ON (Hides IPs, HWIDs & Username)"
                 : "Enable Stream / Privacy Mode (Hide IPs, HWIDs & Username)"
             }
-            className={`w-7 h-7 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+            className={`w-7 h-7 rounded-md flex items-center justify-center border transition-colors cursor-pointer ${
               privacyMode
-                ? "bg-cyan-500/20 border-cyan-400/45 text-cyan-300 shadow-[0_0_12px_rgba(34,211,238,0.25)]"
+                ? "bg-white/[0.09] border-white/[0.16] text-emerald-400"
                 : "bg-white/[0.03] hover:bg-white/[0.07] border-white/[0.07] text-zinc-400 hover:text-zinc-200"
             }`}
           >
@@ -262,47 +261,37 @@ export function TitleBar({
           </button>
         )}
 
-        {/* Compact UAC Shield Icon */}
-        <div
-          className={`w-7 h-7 rounded-full flex items-center justify-center border ${
-            isElevated
-              ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
-              : "bg-amber-500/10 border-amber-500/20 text-amber-400"
-          }`}
-          title={
-            isElevated
-              ? "Administrator (UAC Elevated)"
-              : "Standard Mode (Some Registry tweaks require Admin)"
-          }
-        >
-          {isElevated ? (
-            <ShieldCheck className="w-3.5 h-3.5" />
-          ) : (
+        {/* Non-Admin UAC Warning (hidden when already elevated) */}
+        {!isElevated && (
+          <div
+            className="w-7 h-7 rounded-md flex items-center justify-center border bg-amber-500/10 border-amber-500/20 text-amber-400"
+            title="Standard Mode (Some Registry tweaks require Administrator)"
+          >
             <ShieldAlert className="w-3.5 h-3.5" />
-          )}
+          </div>
+        )}
+
+        <div className="h-full flex items-center ml-1 border-l border-white/[0.06]">
+          <button
+            type="button"
+            onClick={handleMinimize}
+            aria-label="Minimize window"
+            title="Minimize"
+            className="h-full w-10 rounded-none flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors cursor-pointer"
+          >
+            <Minus className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleCloseToTray}
+            aria-label="Hide to System Tray"
+            title="Hide to System Tray (~0% CPU)"
+            className="h-full w-10 rounded-none flex items-center justify-center text-zinc-400 hover:text-white hover:bg-rose-500/80 transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
-
-        <div className="w-px h-4 bg-white/[0.08] mx-0.5" />
-
-        <button
-          type="button"
-          onClick={handleMinimize}
-          aria-label="Minimize window"
-          title="Minimize"
-          className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.07] transition-colors cursor-pointer"
-        >
-          <Minus className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          type="button"
-          onClick={handleCloseToTray}
-          aria-label="Hide to System Tray"
-          title="Hide to System Tray (~0% CPU)"
-          className="w-7 h-7 rounded-md flex items-center justify-center text-zinc-400 hover:text-emerald-300 hover:bg-emerald-500/15 transition-colors cursor-pointer"
-        >
-          <X className="w-3.5 h-3.5" />
-        </button>
       </div>
     </header>
   );

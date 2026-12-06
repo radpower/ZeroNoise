@@ -122,7 +122,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "1.7.2",
+    version: "2.0.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -791,21 +791,6 @@ export default function App() {
     }
   }, [profilesState, showToast]);
 
-  // Lightweight GPU-composited cursor spotlight tracking on .glass-panel cards (0% CPU when mouse idle)
-  const handleSpotlightMove = useCallback(
-    (e: React.MouseEvent<HTMLElement>) => {
-      if (profilesState?.preferences.reducedMotion) return;
-      const target = (e.target as HTMLElement | null)?.closest?.(
-        ".glass-panel"
-      ) as HTMLElement | null;
-      if (!target) return;
-      const rect = target.getBoundingClientRect();
-      target.style.setProperty("--mx", `${e.clientX - rect.left}px`);
-      target.style.setProperty("--my", `${e.clientY - rect.top}px`);
-    },
-    [profilesState?.preferences.reducedMotion]
-  );
-
   const handleQuickLaunchGame = useCallback(
     async (gameId: string) => {
       if (!isTauriRuntime()) return;
@@ -857,16 +842,7 @@ export default function App() {
   return (
     <I18nProvider language={profilesState?.preferences.language}>
     <div className="h-screen w-screen flex flex-col bg-[#09090B] text-zinc-100 overflow-hidden border border-white/[0.06]">
-      {/* Subtle OLED ambient glow */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none fixed inset-0 overflow-hidden"
-      >
-        <div className="absolute -top-32 left-1/3 w-96 h-64 rounded-full bg-emerald-500/[0.045] blur-3xl" />
-        <div className="absolute -bottom-32 right-1/4 w-96 h-64 rounded-full bg-cyan-500/[0.035] blur-3xl" />
-      </div>
-
-      {/* Custom Frameless Title Bar with Quick Search & User Profile Pill */}
+      {/* Custom Frameless Title Bar with Quick Search & User Profile */}
       <TitleBar
         version={envInfo.version}
         isElevated={envInfo.isElevated}
@@ -883,44 +859,57 @@ export default function App() {
         onOpenSearch={() => setSearchOpen(true)}
       />
 
-      {/* In-App GitHub Auto-Updater Banner */}
+      {/* Recent Game Session Summary Banner */}
       {recentSessionSummary && (
-        <div className="relative z-20 px-4 py-2 bg-emerald-500/[0.08] border-b border-emerald-500/20 flex flex-wrap items-center justify-between gap-3 text-[12px]">
-          <div className="flex flex-wrap items-center gap-2.5 text-zinc-200">
-            <span className="px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 font-semibold text-[11px]">
-              Session Summary
+        <div className="relative z-20 px-4 py-2 bg-[#141418] border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-[12px] animate-view-enter">
+          <div className="flex flex-wrap items-center gap-2.5 text-zinc-300">
+            <span className="text-[10.5px] font-mono uppercase tracking-wider text-zinc-500">
+              Session
             </span>
-            <strong className="text-zinc-100">
+            <strong className="font-medium text-zinc-100">
               {recentSessionSummary.gameName}
             </strong>
-            <span className="font-mono text-zinc-300">
+            <span className="text-zinc-600">·</span>
+            <span className="font-mono tabular-nums text-zinc-300">
               {Math.max(1, Math.round(recentSessionSummary.durationSecs / 60))}m
             </span>
             {recentSessionSummary.peakGpuTemp !== null && (
-              <span className="font-mono text-amber-300">
-                Peak GPU {recentSessionSummary.peakGpuTemp}°C
-              </span>
+              <>
+                <span className="text-zinc-600">·</span>
+                <span className="font-mono tabular-nums text-zinc-300">
+                  Peak GPU {recentSessionSummary.peakGpuTemp}°C
+                </span>
+              </>
             )}
             {recentSessionSummary.peakRamPercent !== null && (
-              <span className="font-mono text-cyan-300">
-                Peak RAM {recentSessionSummary.peakRamPercent.toFixed(0)}%
-              </span>
+              <>
+                <span className="text-zinc-600">·</span>
+                <span className="font-mono tabular-nums text-zinc-300">
+                  Peak RAM {recentSessionSummary.peakRamPercent.toFixed(0)}%
+                </span>
+              </>
             )}
             {recentSessionSummary.restoredResolution && (
-              <span className="font-mono text-zinc-400">
-                Display restored to {recentSessionSummary.restoredResolution}
-              </span>
+              <>
+                <span className="text-zinc-600">·</span>
+                <span className="font-mono text-zinc-400">
+                  Restored {recentSessionSummary.restoredResolution}
+                </span>
+              </>
             )}
             {recentSessionSummary.healthTip && (
-              <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-200 text-[11px]">
-                {recentSessionSummary.healthTip}
-              </span>
+              <>
+                <span className="text-zinc-600">·</span>
+                <span className="text-amber-300/90 text-[11.5px]">
+                  {recentSessionSummary.healthTip}
+                </span>
+              </>
             )}
           </div>
           <button
             type="button"
             onClick={() => setRecentSessionSummary(null)}
-            className="text-zinc-400 hover:text-zinc-100 text-[11px] px-2 py-0.5 rounded hover:bg-white/[0.06] cursor-pointer"
+            className="text-zinc-400 hover:text-zinc-100 text-[11px] px-2 py-0.5 rounded hover:bg-white/[0.06] transition-colors cursor-pointer"
           >
             Dismiss
           </button>
@@ -945,10 +934,7 @@ export default function App() {
           onCheckUpdates={() => checkForAppUpdates(false)}
         />
 
-        <main
-          onMouseMove={handleSpotlightMove}
-          className="flex-1 overflow-y-auto px-7 py-6"
-        >
+        <main className="flex-1 overflow-y-auto px-7 py-6">
           <ErrorBoundary key={activeTab} scope={activeTab}>
           <Suspense
             fallback={
