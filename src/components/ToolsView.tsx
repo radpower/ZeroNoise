@@ -43,6 +43,7 @@ import { InputTestersPanel } from "./InputTestersPanel";
 import { MonitorTestModal } from "./MonitorTestModal";
 import { MousePollingTester } from "./MousePollingTester";
 import { PowerPlanCard } from "./PowerPlanCard";
+import { ProGamingToolsPanel } from "./ProGamingToolsPanel";
 import { SecurityReadinessPanel } from "./SecurityReadinessPanel";
 import { Sparkline } from "./Sparkline";
 import { WingetUpdaterCard } from "./WingetUpdaterCard";
@@ -64,7 +65,7 @@ import type {
   StartupAppEntry,
 } from "../types/system";
 
-type ToolSubTab = "network" | "display" | "storage" | "startup" | "security";
+type ToolSubTab = "network" | "display" | "storage" | "startup" | "security" | "pro";
 
 interface ToolsViewProps {
   isElevated: boolean;
@@ -612,6 +613,7 @@ export function ToolsView({
               { id: "storage", label: "Storage", icon: HardDrive },
               { id: "startup", label: "Power & Startup", icon: Power },
               { id: "security", label: "Security & HWID", icon: ShieldCheck },
+              { id: "pro", label: "Pro Suite", icon: Sparkles },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -1740,6 +1742,8 @@ export function ToolsView({
           onNotify={onNotify}
         />
       )}
+
+      {subTab === "pro" && <ProGamingToolsPanel onNotify={onNotify} />}
 
       {/* Subtle Safety Footnote */}
       <div className="rounded-xl px-4 py-3 bg-white/[0.02] border border-white/[0.06] flex items-center gap-2.5 text-[12px] text-zinc-400">

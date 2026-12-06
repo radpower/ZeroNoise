@@ -747,7 +747,112 @@ pub fn current_saved_display_recovery() -> Option<crate::recovery::RecoveredDisp
     })
 }
 
+#[cfg(windows)]
+mod win_vibrance {
+    use std::sync::{Mutex, OnceLock};
+
+    #[repr(C)]
+    #[derive(Clone)]
+    struct GammaRamp {
+        red: [u16; 256],
+        green: [u16; 256],
+        blue: [u16; 256],
+    }
+
+    extern "system" {
+        fn GetDC(hwnd: isize) -> isize;
+        fn ReleaseDC(hwnd: isize, hdc: isize) -> i32;
+        fn GetDeviceGammaRamp(hdc: isize, lp_ramp: *mut GammaRamp) -> i32;
+        fn SetDeviceGammaRamp(hdc: isize, lp_ramp: *const GammaRamp) -> i32;
+    }
+
+    static SAVED_RAMP: OnceLock<Mutex<Option<GammaRamp>>> = OnceLock::new();
+
+    fn ramp_slot() -> &'static Mutex<Option<GammaRamp>> {
+        SAVED_RAMP.get_or_init(|| Mutex::new(None))
+    }
+
+    pub fn apply_game_vibrance_boost(level: u8) -> Result<(), String> {
+        let clamped = level.min(100);
+        if clamped == 0 {
+            restore_game_vibrance_boost();
+            return Ok(());
+        }
+        unsafe {
+            let hdc = GetDC(0);
+            if hdc == 0 {
+                return Err("Could not acquire screen DC for gamma boost.".into());
+            }
+
+            let base_ramp = {
+                let mut slot = ramp_slot().lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(existing) = slot.as_ref() {
+                    existing.clone()
+                } else {
+                    let mut orig = GammaRamp {
+                        red: [0; 256],
+                        green: [0; 256],
+                        blue: [0; 256],
+                    };
+                    if GetDeviceGammaRamp(hdc, &mut orig) == 0 {
+                        let _ = ReleaseDC(0, hdc);
+                        return Err("Display driver does not expose GDI gamma ramp.".into());
+                    }
+                    *slot = Some(orig.clone());
+                    orig
+                }
+            };
+
+            let strength = (clamped as f64 / 100.0) * 0.28;
+            let mut next = base_ramp.clone();
+            for i in 0..256 {
+                let norm = i as f64 / 255.0;
+                let lifted = norm.powf(1.0 - strength * 0.65);
+                let s_curve = lifted
+                    + strength * 0.35 * (lifted - 0.5) * (1.0 - (2.0 * lifted - 1.0).powi(2));
+                let val = (s_curve.clamp(0.0, 1.0) * 65535.0).round() as u16;
+                next.red[i] = val;
+                next.green[i] = val;
+                next.blue[i] = val;
+            }
+
+            let ok = SetDeviceGammaRamp(hdc, &next) != 0;
+            let _ = ReleaseDC(0, hdc);
+            if ok {
+                Ok(())
+            } else {
+                Err("Windows rejected gamma boost ramp.".into())
+            }
+        }
+    }
+
+    pub fn restore_game_vibrance_boost() {
+        let saved = {
+            let mut slot = ramp_slot().lock().unwrap_or_else(|e| e.into_inner());
+            slot.take()
+        };
+        if let Some(orig) = saved {
+            unsafe {
+                let hdc = GetDC(0);
+                if hdc != 0 {
+                    let _ = SetDeviceGammaRamp(hdc, &orig);
+                    let _ = ReleaseDC(0, hdc);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod win_vibrance {
+    pub fn apply_game_vibrance_boost(_level: u8) -> Result<(), String> {
+        Ok(())
+    }
+    pub fn restore_game_vibrance_boost() {}
+}
+
 pub use win_display::{
     apply_exact_display_mode, apply_game_display_override, list_connected_devices, list_displays,
     list_primary_display_modes, restore_game_display_override, set_display_refresh_rate,
 };
+pub use win_vibrance::{apply_game_vibrance_boost, restore_game_vibrance_boost};

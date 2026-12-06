@@ -111,6 +111,32 @@ export function GamesView({
     }
   }, []);
 
+  const handleAssignExtraOptions = async (
+    game: GameEntry,
+    launchArgs: string | null,
+    vibranceBoost: number | null
+  ) => {
+    if (!isTauriRuntime()) {
+      setGames((prev) =>
+        prev.map((g) =>
+          g.id === game.id ? { ...g, launchArgs, vibranceBoost } : g
+        )
+      );
+      return;
+    }
+    try {
+      const updated = await invoke<GameEntry[]>("set_game_extra_options", {
+        gameId: game.id,
+        launchArgs,
+        vibranceBoost,
+      });
+      setGames(updated);
+      onNotify("success", `Updated launch options for ${game.name}.`);
+    } catch (err) {
+      onNotify("error", String(err));
+    }
+  };
+
   const handleAssignCrosshairPreset = async (
     gameId: string,
     presetValue: string
@@ -833,6 +859,53 @@ export function GamesView({
                         </option>
                       ))}
                     </select>
+
+                    <select
+                      value={game.vibranceBoost ? String(game.vibranceBoost) : ""}
+                      onChange={(e) =>
+                        handleAssignExtraOptions(
+                          game,
+                          game.launchArgs ?? null,
+                          e.target.value ? Number(e.target.value) : null
+                        )
+                      }
+                      title="Per-game Digital Vibrance / Gamma boost (auto-restores on exit)"
+                      className="w-[104px] px-2 py-1.5 rounded-lg bg-[#09090B]/90 backdrop-blur-md border border-white/[0.1] text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-violet-500/50 cursor-pointer"
+                    >
+                      <option value="">Color: Off</option>
+                      <option value="35">Vibrance 35%</option>
+                      <option value="65">Vibrance 65%</option>
+                      <option value="100">Vibrance Max</option>
+                    </select>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const next = window.prompt(
+                          `Launch arguments for ${game.name} (e.g. -novid -high -dx12):`,
+                          game.launchArgs ?? ""
+                        );
+                        if (next !== null) {
+                          handleAssignExtraOptions(
+                            game,
+                            next.trim() || null,
+                            game.vibranceBoost ?? null
+                          );
+                        }
+                      }}
+                      title={
+                        game.launchArgs
+                          ? `Launch args: ${game.launchArgs}`
+                          : "Set custom launch arguments"
+                      }
+                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-mono transition-colors cursor-pointer ${
+                        game.launchArgs
+                          ? "bg-amber-500/15 border-amber-500/35 text-amber-300"
+                          : "bg-[#09090B]/90 border-white/[0.1] text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {game.launchArgs ? "Args ✓" : "Args"}
+                    </button>
 
                     <button
                       type="button"

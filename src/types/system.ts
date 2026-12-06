@@ -268,6 +268,8 @@ export interface CrosshairSettings {
   tStyleTopMissing: boolean;
   presetName: string;
   monitorIndex?: number | null;
+  adsAutoHide?: boolean;
+  secondaryPreset?: string | null;
 }
 
 export type AppLanguage = "en" | "pt";
@@ -288,6 +290,12 @@ export interface AppPreferences {
   hotkeys?: HotkeySettings;
   language?: AppLanguage | string;
   onboardingCompleted?: boolean;
+  autoDndOnFocus?: boolean;
+  autoVolumeDuckEnabled?: boolean;
+  autoVolumeDuckPercent?: number;
+  streamSafeAutoGuard?: boolean;
+  laptopAutoBatteryMode?: boolean;
+  weeklyMaintenanceEnabled?: boolean;
 }
 
 export interface UserProfile {
@@ -339,6 +347,8 @@ export interface GameEntry {
   customResHeight?: number | null;
   customResHz?: number | null;
   crosshairPreset?: string | null;
+  launchArgs?: string | null;
+  vibranceBoost?: number | null;
 }
 
 export interface DisplayModePreset {
@@ -358,6 +368,72 @@ export interface GameSessionRecord {
   peakGpuTemp: number | null;
   peakRamPercent: number | null;
   restoredResolution: string | null;
+  healthTip?: string | null;
+}
+
+export interface NicTweakItem {
+  adapterName: string;
+  registryKeyword: string;
+  displayName: string;
+  currentValue: string;
+  isOptimized: boolean;
+  description: string;
+}
+
+export interface RouteHopItem {
+  hop: number;
+  address: string;
+  avgMs: number | null;
+  lossPercent: number;
+  zone: string;
+}
+
+export interface RouteTraceReport {
+  targetHost: string;
+  targetLabel: string;
+  hops: RouteHopItem[];
+  diagnosis: string;
+  bottleneckZone: string;
+}
+
+export interface UsbPowerStatus {
+  selectiveSuspendEnabledAc: boolean;
+  selectiveSuspendEnabledDc: boolean;
+  statusLabel: string;
+}
+
+export interface GameConfigFinding {
+  game: string;
+  filePath: string;
+  setting: string;
+  currentValue: string;
+  recommendation: string;
+  severity: "ok" | "warn" | "tip" | string;
+}
+
+export interface MediaBigFileItem {
+  fileName: string;
+  fullPath: string;
+  source: string;
+  sizeMb: number;
+  modifiedEpoch: number;
+}
+
+export interface GpuDriverStatus {
+  gpuName: string;
+  vendor: string;
+  driverVersion: string;
+  driverDate: string;
+  ageDays: number | null;
+  needsAttention: boolean;
+  downloadUrl: string;
+  note: string;
+}
+
+export interface LaptopPowerInfo {
+  hasBattery: boolean;
+  onAcPower: boolean;
+  batteryPercent: number | null;
 }
 
 export interface FamousGameCatalogItem {

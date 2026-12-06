@@ -64,7 +64,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "1.3.0",
+    version: "1.4.0",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -841,6 +841,11 @@ export default function App() {
             {recentSessionSummary.restoredResolution && (
               <span className="font-mono text-zinc-400">
                 Display restored to {recentSessionSummary.restoredResolution}
+              </span>
+            )}
+            {recentSessionSummary.healthTip && (
+              <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/30 text-amber-200 text-[11px]">
+                {recentSessionSummary.healthTip}
               </span>
             )}
           </div>

@@ -540,6 +540,68 @@ export function CrosshairStudioPanel({
             </div>
           )}
 
+          {/* ADS Auto-Hide + Quick Swap Preset */}
+          <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <div className="text-[12px] font-medium text-zinc-200">
+                  ADS Auto-Hide (Right-Click)
+                </div>
+                <p className="text-[10.5px] text-zinc-500">
+                  Hides overlay while holding RMB for sniper scopes.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => patch({ adsAutoHide: !current.adsAutoHide })}
+                className={`w-10 h-5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                  current.adsAutoHide ? "bg-emerald-500" : "bg-zinc-700"
+                }`}
+              >
+                <span
+                  className={`block w-4 h-4 rounded-full bg-white absolute top-0.5 transition-transform ${
+                    current.adsAutoHide ? "translate-x-5" : "translate-x-0.5"
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+              <select
+                value={current.secondaryPreset ?? "VALORANT Cyan Dot"}
+                onChange={(e) => patch({ secondaryPreset: e.target.value })}
+                className="flex-1 px-2 py-1 rounded-lg bg-[#09090B] border border-white/[0.1] text-[11.5px] text-zinc-200 cursor-pointer"
+              >
+                {PRO_PRESETS.map((p) => (
+                  <option key={p.name} value={p.name}>
+                    2nd: {p.name}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!isTauriRuntime()) return;
+                  try {
+                    const snap = await invoke<ProfilesStateSnapshot>(
+                      "swap_crosshair_preset"
+                    );
+                    onProfilesStateChange?.(snap);
+                    onNotify(
+                      "info",
+                      `Swapped crosshair to '${snap.preferences.crosshair?.presetName ?? "Preset"}'.`
+                    );
+                  } catch (err) {
+                    onNotify("error", String(err));
+                  }
+                }}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 cursor-pointer shrink-0"
+              >
+                Swap Preset
+              </button>
+            </div>
+          </div>
+
           {/* Style Selector */}
           <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] space-y-2">
             <div className="text-[11px] uppercase tracking-wider text-zinc-500">

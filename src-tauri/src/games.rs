@@ -43,6 +43,10 @@ pub struct GameEntry {
     pub custom_res_hz: Option<u32>,
     #[serde(default)]
     pub crosshair_preset: Option<String>,
+    #[serde(default)]
+    pub launch_args: Option<String>,
+    #[serde(default)]
+    pub vibrance_boost: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -57,6 +61,8 @@ pub struct GameSessionRecord {
     pub peak_gpu_temp: Option<u32>,
     pub peak_ram_percent: Option<f32>,
     pub restored_resolution: Option<String>,
+    #[serde(default)]
+    pub health_tip: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -275,6 +281,8 @@ impl GameLibraryManager {
             custom_res_height: None,
             custom_res_hz: None,
             crosshair_preset: None,
+            launch_args: None,
+            vibrance_boost: None,
         });
 
         self.persist();
@@ -394,6 +402,37 @@ impl GameLibraryManager {
         })
     }
 
+    pub fn set_extra_options(
+        &mut self,
+        game_id: &str,
+        launch_args: Option<String>,
+        vibrance_boost: Option<u8>,
+    ) -> Result<Vec<GameEntry>, String> {
+        let Some(game) = self.games.iter_mut().find(|g| g.id == game_id) else {
+            return Err("Game not found.".to_string());
+        };
+        game.launch_args = launch_args
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        game.vibrance_boost = vibrance_boost.filter(|&v| v > 0).map(|v| v.min(100));
+        self.persist();
+        Ok(self.list())
+    }
+
+    pub fn find_vibrance_boost_by_exe(&self, exe_name: &str) -> Option<u8> {
+        let norm = normalize_process_name(exe_name);
+        if norm.is_empty() {
+            return None;
+        }
+        self.games.iter().find_map(|g| {
+            if normalize_process_name(&g.process_name) == norm {
+                g.vibrance_boost.filter(|&v| v > 0)
+            } else {
+                None
+            }
+        })
+    }
+
     pub fn list_sessions(&self) -> Vec<GameSessionRecord> {
         self.sessions.clone()
     }
@@ -442,6 +481,28 @@ impl GameLibraryManager {
             )
         };
 
+        let health_tip = if let Some(t) = peak_gpu_temp {
+            if t >= 86 {
+                Some(format!(
+                    "Thermal Alert: GPU hit {t}°C — consider cleaning dust filters or raising fan curve."
+                ))
+            } else if peak_ram_percent.unwrap_or(0.0) >= 92.0 {
+                Some(format!(
+                    "RAM Pressure: peaked at {:.0}% — enable Auto-RAM Guard in Settings.",
+                    peak_ram_percent.unwrap_or(92.0)
+                ))
+            } else {
+                None
+            }
+        } else if peak_ram_percent.unwrap_or(0.0) >= 92.0 {
+            Some(format!(
+                "RAM Pressure: peaked at {:.0}% — enable Auto-RAM Guard in Settings.",
+                peak_ram_percent.unwrap_or(92.0)
+            ))
+        } else {
+            None
+        };
+
         let record = GameSessionRecord {
             id: format!("sess-{ended_at}"),
             game_id,
@@ -452,6 +513,7 @@ impl GameLibraryManager {
             peak_gpu_temp,
             peak_ram_percent,
             restored_resolution,
+            health_tip,
         };
         self.sessions.insert(0, record.clone());
         self.sessions.truncate(20);
@@ -502,8 +564,8 @@ fn now_epoch_string() -> String {
     format!("{secs}")
 }
 
-pub fn launch_target_as_user(target: &str) -> Result<(), String> {
-    win_games::launch_target_as_user(target)
+pub fn launch_target_as_user(target: &str, launch_args: Option<&str>) -> Result<(), String> {
+    win_games::launch_target_as_user(target, launch_args)
 }
 
 pub fn pick_game_executable() -> Result<Option<PickedGameExecutable>, String> {
@@ -724,6 +786,8 @@ mod win_games {
             custom_res_height: None,
             custom_res_hz: None,
             crosshair_preset: None,
+            launch_args: None,
+            vibrance_boost: None,
                 });
             }
         }
@@ -812,6 +876,8 @@ mod win_games {
             custom_res_height: None,
             custom_res_hz: None,
             crosshair_preset: None,
+            launch_args: None,
+            vibrance_boost: None,
             });
         }
 
@@ -864,6 +930,8 @@ mod win_games {
             custom_res_height: None,
             custom_res_hz: None,
             crosshair_preset: None,
+            launch_args: None,
+            vibrance_boost: None,
             });
         }
 
@@ -895,6 +963,8 @@ mod win_games {
             custom_res_height: None,
             custom_res_hz: None,
             crosshair_preset: None,
+            launch_args: None,
+            vibrance_boost: None,
             });
         }
 
@@ -931,6 +1001,8 @@ mod win_games {
             custom_res_height: None,
             custom_res_hz: None,
             crosshair_preset: None,
+            launch_args: None,
+            vibrance_boost: None,
         }
     }
 
@@ -1151,7 +1223,26 @@ mod win_games {
         all
     }
 
-    pub fn launch_target_as_user(target: &str) -> Result<(), String> {
+    pub fn launch_target_as_user(target: &str, launch_args: Option<&str>) -> Result<(), String> {
+        let extra = launch_args.map(|s| s.trim()).filter(|s| !s.is_empty());
+        if let Some(args) = extra {
+            if target.starts_with("steam://rungameid/") {
+                // Steam URI protocol supports `steam://rungameid/<id>//<args>`
+                let combined = format!("{target}//{args}");
+                Command::new("explorer.exe")
+                    .arg(&combined)
+                    .spawn()
+                    .map_err(|e| format!("Failed to launch Steam game with args: {e}"))?;
+                return Ok(());
+            } else if Path::new(target).is_file() {
+                let split_args: Vec<&str> = args.split_whitespace().collect();
+                Command::new(target)
+                    .args(&split_args)
+                    .spawn()
+                    .map_err(|e| format!("Failed to launch game executable with args: {e}"))?;
+                return Ok(());
+            }
+        }
         Command::new("explorer.exe")
             .arg(target)
             .spawn()
@@ -1222,7 +1313,7 @@ mod win_games {
     pub fn scan_installed_games() -> Vec<GameEntry> {
         Vec::new()
     }
-    pub fn launch_target_as_user(_target: &str) -> Result<(), String> {
+    pub fn launch_target_as_user(_target: &str, _launch_args: Option<&str>) -> Result<(), String> {
         Err("Game launcher is only available on Windows.".to_string())
     }
     pub fn pick_game_executable() -> Result<Option<PickedGameExecutable>, String> {

@@ -349,3 +349,52 @@ mod win_audio {
 pub use win_audio::{
     list_audio_devices, list_audio_sessions, set_default_audio_device, update_audio_session,
 };
+
+const DUCKABLE_MEDIA_APPS: &[&str] = &[
+    "spotify", "chrome", "msedge", "firefox", "brave", "opera", "vlc", "tidal", "applemusic",
+    "itunes", "foobar2000", "winamp",
+];
+
+static SAVED_DUCKED_SESSIONS: std::sync::OnceLock<std::sync::Mutex<Vec<(u32, u32, bool)>>> =
+    std::sync::OnceLock::new();
+
+fn duck_slot() -> &'static std::sync::Mutex<Vec<(u32, u32, bool)>> {
+    SAVED_DUCKED_SESSIONS.get_or_init(|| std::sync::Mutex::new(Vec::new()))
+}
+
+/// Ducks background music/browser audio sessions to `duck_percent` (0 = mute) when
+/// Focus Mode / a game starts, remembering their exact original volumes for restore.
+pub fn apply_focus_audio_ducking(duck_percent: u8) -> usize {
+    let Ok(sessions) = list_audio_sessions() else {
+        return 0;
+    };
+    let mut saved = duck_slot().lock().unwrap_or_else(|e| e.into_inner());
+    if !saved.is_empty() {
+        return saved.len();
+    }
+    let target_pct = duck_percent.min(100) as u32;
+    for s in sessions {
+        let lower = s.name.to_ascii_lowercase();
+        let is_media = DUCKABLE_MEDIA_APPS.iter().any(|k| lower.contains(k));
+        if is_media && (s.volume_percent > target_pct || (target_pct == 0 && !s.muted)) {
+            saved.push((s.pid, s.volume_percent, s.muted));
+            let _ = if target_pct == 0 {
+                update_audio_session(s.pid, None, Some(true))
+            } else {
+                update_audio_session(s.pid, Some(target_pct), Some(false))
+            };
+        }
+    }
+    saved.len()
+}
+
+/// Restores all background audio sessions previously ducked during Focus Mode.
+pub fn restore_focus_audio_ducking() {
+    let items = {
+        let mut saved = duck_slot().lock().unwrap_or_else(|e| e.into_inner());
+        std::mem::take(&mut *saved)
+    };
+    for (pid, orig_vol, orig_muted) in items {
+        let _ = update_audio_session(pid, Some(orig_vol), Some(orig_muted));
+    }
+}

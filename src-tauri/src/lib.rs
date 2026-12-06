@@ -24,6 +24,7 @@ mod single_instance;
 mod specs;
 mod startup;
 mod storage;
+mod v14_features;
 mod winget;
 
 use audio::{AudioDeviceInfo, AudioSessionInfo};
@@ -507,6 +508,178 @@ pub(crate) fn sync_recovery_snapshot(app: &AppHandle) {
     rec.update_display(display::current_saved_display_recovery());
 }
 
+pub(crate) fn apply_focus_extras(app: &AppHandle, enable: bool) {
+    let prefs = app
+        .try_state::<Arc<Mutex<ProfileManager>>>()
+        .map(|pm| pm.lock().unwrap_or_else(|e| e.into_inner()).preferences());
+    let Some(prefs) = prefs else {
+        return;
+    };
+    if prefs.auto_dnd_on_focus {
+        let _ = v14_features::set_windows_dnd(enable);
+    }
+    if enable {
+        if prefs.auto_volume_duck_enabled {
+            let _ = audio::apply_focus_audio_ducking(prefs.auto_volume_duck_percent);
+        }
+    } else {
+        audio::restore_focus_audio_ducking();
+        display::restore_game_vibrance_boost();
+    }
+}
+
+/// Zero-CPU-when-disabled background helper for:
+/// 1. Crosshair ADS Auto-Hide (Right-Click `VK_RBUTTON`)
+/// 2. Stream-Safe Auto-Guard (auto Privacy Mode when `obs64.exe` is running)
+/// 3. Laptop AC vs Battery Auto-Hz (60Hz on battery, max Hz on AC)
+fn start_smart_guards_thread(app: AppHandle) {
+    #[cfg(windows)]
+    {
+        std::thread::Builder::new()
+            .name("zeronoise-smart-guards".into())
+            .spawn(move || {
+                use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+                const VK_RBUTTON: i32 = 0x02;
+
+                let mut hidden_by_ads = false;
+                let mut tick: u64 = 0;
+                let mut last_ac_state: Option<bool> = None;
+                let mut stream_guard_engaged = false;
+
+                loop {
+                    let prefs = app
+                        .try_state::<Arc<Mutex<ProfileManager>>>()
+                        .map(|pm| pm.lock().unwrap_or_else(|e| e.into_inner()).preferences());
+
+                    let Some(prefs) = prefs else {
+                        std::thread::sleep(Duration::from_millis(500));
+                        continue;
+                    };
+
+                    // 1. ADS Auto-Hide (only polls fast when crosshair AND ads_auto_hide are BOTH enabled)
+                    let ads_active = prefs.crosshair.enabled && prefs.crosshair.ads_auto_hide;
+                    if ads_active {
+                        let rmb_down = unsafe { (GetAsyncKeyState(VK_RBUTTON) as u16 & 0x8000) != 0 };
+                        if let Some(win) = app.get_webview_window("crosshair") {
+                            if rmb_down && !hidden_by_ads {
+                                let _ = win.hide();
+                                hidden_by_ads = true;
+                            } else if !rmb_down && hidden_by_ads {
+                                let _ = win.show();
+                                hidden_by_ads = false;
+                            }
+                        }
+                    } else if hidden_by_ads {
+                        if prefs.crosshair.enabled {
+                            if let Some(win) = app.get_webview_window("crosshair") {
+                                let _ = win.show();
+                            }
+                        }
+                        hidden_by_ads = false;
+                    }
+
+                    // 2 & 3. Slow-cadence checks (~every 4 seconds) for Stream Guard & Laptop AC/Battery
+                    let slow_interval = if ads_active { 120 } else { 4 };
+                    if tick % slow_interval == 0 {
+                        // Stream-Safe Auto-Guard (OBS detection)
+                        if prefs.stream_safe_auto_guard {
+                            let obs_running = is_exe_running_fast("obs64.exe")
+                                || is_exe_running_fast("streamlabs obs.exe");
+                            if obs_running && !stream_guard_engaged {
+                                stream_guard_engaged = true;
+                                if !prefs.privacy_mode {
+                                    if let Some(pm_state) =
+                                        app.try_state::<Arc<Mutex<ProfileManager>>>()
+                                    {
+                                        let mut pm = pm_state.lock().unwrap_or_else(|e| e.into_inner());
+                                        let mut next = pm.preferences();
+                                        next.privacy_mode = true;
+                                        if pm.update_preferences(next).is_ok() {
+                                            let _ = app.emit("profiles-changed", pm.snapshot());
+                                        }
+                                    }
+                                }
+                            } else if !obs_running && stream_guard_engaged {
+                                stream_guard_engaged = false;
+                            }
+                        }
+
+                        // Laptop AC vs Battery Auto-Hz
+                        if prefs.laptop_auto_battery_mode {
+                            let info = v14_features::get_laptop_power_info();
+                            if info.has_battery {
+                                if last_ac_state != Some(info.on_ac_power) {
+                                    last_ac_state = Some(info.on_ac_power);
+                                    let displays = display::list_displays();
+                                    if let Some(primary) = displays.into_iter().find(|d| d.is_primary) {
+                                        let target_hz = if info.on_ac_power {
+                                            primary.max_hz
+                                        } else if primary.available_hz.contains(&60) {
+                                            60
+                                        } else {
+                                            primary.current_hz
+                                        };
+                                        if target_hz != primary.current_hz {
+                                            let _ = display::set_display_refresh_rate(
+                                                &primary.device_name,
+                                                target_hz,
+                                            );
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            last_ac_state = None;
+                        }
+                    }
+
+                    tick = tick.wrapping_add(1);
+                    std::thread::sleep(Duration::from_millis(if ads_active { 32 } else { 1000 }));
+                }
+            })
+            .ok();
+    }
+}
+
+#[cfg(windows)]
+fn is_exe_running_fast(target_lower: &str) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return false;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut found = false;
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
+                if name == target_lower {
+                    found = true;
+                    break;
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        found
+    }
+}
+
 fn apply_crosshair_window(app: &AppHandle, ch: &CrosshairSettings) {
     let Some(win) = app.get_webview_window("crosshair") else {
         return;
@@ -666,6 +839,7 @@ fn toggle_focus_from_background(app: &AppHandle) {
             restore_game_crosshair_override(&app_handle);
         }
         switch_audio_for_focus(&app_handle, !deactivated);
+        apply_focus_extras(&app_handle, !deactivated);
         sync_recovery_snapshot(&app_handle);
         if let Some(st) = status {
             let _ = app_handle.emit("focus-status-changed", st);
@@ -686,6 +860,7 @@ fn graceful_shutdown(app: &AppHandle) {
         bm.revert_boost();
     }
     switch_audio_for_focus(app, false);
+    apply_focus_extras(app, false);
     restore_game_crosshair_override(app);
     let _ = display::restore_game_display_override();
     if let Some(rec) = app.try_state::<Arc<RecoveryManager>>() {
@@ -948,6 +1123,7 @@ async fn toggle_focus_mode(
         }
 
         switch_audio_for_focus(&app_clone, enable);
+        apply_focus_extras(&app_clone, enable);
         sync_recovery_snapshot(&app_clone);
 
         let _ = app_clone.emit("gaming-boost-status", boost_status);
@@ -1515,10 +1691,16 @@ async fn launch_game_with_zeronoise(
             apply_game_crosshair_override(&app_clone, ch_preset);
         }
 
+        // Apply per-game Digital Vibrance / Gamma boost if configured
+        if let Some(vib) = game.vibrance_boost.filter(|&v| v > 0) {
+            let _ = display::apply_game_vibrance_boost(vib);
+        }
+
         switch_audio_for_focus(&app_clone, true);
+        apply_focus_extras(&app_clone, true);
         sync_recovery_snapshot(&app_clone);
 
-        games::launch_target_as_user(&game.launch_target)?;
+        games::launch_target_as_user(&game.launch_target, game.launch_args.as_deref())?;
 
         let updated_game = {
             let mut lib = games_arc.lock().unwrap_or_else(|e| e.into_inner());
@@ -1911,6 +2093,163 @@ async fn quick_ping_ms() -> Option<u32> {
     .await
     .ok()
     .flatten()
+}
+
+// ---------------------------------------------------------------------------
+// v1.4.0 Pro Suite Tauri Commands
+// ---------------------------------------------------------------------------
+
+#[tauri::command]
+async fn list_nic_gaming_tweaks() -> Result<Vec<v14_features::NicTweakItem>, String> {
+    tauri::async_runtime::spawn_blocking(v14_features::list_nic_gaming_tweaks)
+        .await
+        .map_err(|e| format!("Failed to inspect NIC properties: {e}"))
+}
+
+#[tauri::command]
+async fn set_nic_gaming_tweak(
+    adapter_name: String,
+    registry_keyword: String,
+    optimize: bool,
+) -> Result<Vec<v14_features::NicTweakItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        v14_features::set_nic_gaming_tweak(&adapter_name, &registry_keyword, optimize)
+    })
+    .await
+    .map_err(|e| format!("Failed to update NIC property: {e}"))?
+}
+
+#[tauri::command]
+async fn run_route_trace(
+    host: String,
+    label: String,
+) -> Result<v14_features::RouteTraceReport, String> {
+    tauri::async_runtime::spawn_blocking(move || v14_features::run_route_trace(&host, &label))
+        .await
+        .map_err(|e| format!("Route trace failed: {e}"))?
+}
+
+#[tauri::command]
+async fn get_usb_power_status() -> Result<v14_features::UsbPowerStatus, String> {
+    tauri::async_runtime::spawn_blocking(v14_features::get_usb_power_status)
+        .await
+        .map_err(|e| format!("Failed to inspect USB power: {e}"))
+}
+
+#[tauri::command]
+async fn set_usb_selective_suspend(
+    disable_suspend: bool,
+) -> Result<v14_features::UsbPowerStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        v14_features::set_usb_selective_suspend(disable_suspend)
+    })
+    .await
+    .map_err(|e| format!("Failed to update USB selective suspend: {e}"))?
+}
+
+#[tauri::command]
+async fn audit_game_configs() -> Result<Vec<v14_features::GameConfigFinding>, String> {
+    tauri::async_runtime::spawn_blocking(v14_features::audit_game_configs)
+        .await
+        .map_err(|e| format!("Failed to audit game configs: {e}"))
+}
+
+#[tauri::command]
+async fn scan_big_files_and_clips() -> Result<Vec<v14_features::MediaBigFileItem>, String> {
+    tauri::async_runtime::spawn_blocking(v14_features::scan_big_files_and_clips)
+        .await
+        .map_err(|e| format!("Failed to scan clips and large files: {e}"))
+}
+
+#[tauri::command]
+async fn delete_media_file(full_path: String) -> Result<Vec<v14_features::MediaBigFileItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || v14_features::delete_media_file(&full_path))
+        .await
+        .map_err(|e| format!("Failed to delete file: {e}"))?
+}
+
+#[tauri::command]
+async fn check_gpu_driver_status() -> Result<v14_features::GpuDriverStatus, String> {
+    tauri::async_runtime::spawn_blocking(v14_features::check_gpu_driver_status)
+        .await
+        .map_err(|e| format!("Failed to inspect GPU driver: {e}"))
+}
+
+#[tauri::command]
+fn get_laptop_power_info() -> v14_features::LaptopPowerInfo {
+    v14_features::get_laptop_power_info()
+}
+
+#[tauri::command]
+fn set_game_extra_options(
+    app: AppHandle,
+    games: State<'_, Arc<Mutex<GameLibraryManager>>>,
+    game_id: String,
+    launch_args: Option<String>,
+    vibrance_boost: Option<u8>,
+) -> Result<Vec<GameEntry>, String> {
+    let updated = {
+        let mut lib = games.lock().unwrap_or_else(|e| e.into_inner());
+        lib.set_extra_options(&game_id, launch_args, vibrance_boost)?
+    };
+    let _ = app.emit("games-updated", &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+fn swap_crosshair_preset(
+    app: AppHandle,
+    profiles: State<'_, Arc<Mutex<ProfileManager>>>,
+) -> Result<ProfilesStateSnapshot, String> {
+    let (saved, snapshot) = {
+        let mut pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
+        let cur = pm.preferences().crosshair;
+        let next_name = cur
+            .secondary_preset
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| "VALORANT Cyan Dot".to_string());
+        let prev_name = cur.preset_name.clone();
+        let mut swapped = build_preset_crosshair(&cur, &next_name);
+        swapped.enabled = cur.enabled;
+        swapped.secondary_preset = Some(prev_name);
+        let saved = pm.update_crosshair(swapped);
+        (saved, pm.snapshot())
+    };
+    apply_crosshair_window(&app, &saved);
+    let _ = app.emit("crosshair-settings-changed", &saved);
+    let _ = app.emit("profiles-changed", &snapshot);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn export_full_config_json(
+    profiles: State<'_, Arc<Mutex<ProfileManager>>>,
+) -> Result<String, String> {
+    let pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
+    pm.export_full_config_json()
+}
+
+#[tauri::command]
+fn import_full_config_json(
+    app: AppHandle,
+    profiles: State<'_, Arc<Mutex<ProfileManager>>>,
+    polling: State<'_, Arc<PollingController>>,
+    raw_json: String,
+) -> Result<ProfilesStateSnapshot, String> {
+    let snapshot = {
+        let mut pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
+        pm.import_full_config_json(&raw_json)?
+    };
+    polling.set_interval_ms(&app, snapshot.preferences.polling_interval_ms);
+    apply_overlay_layout(&app, &snapshot.preferences.overlay);
+    apply_crosshair_window(&app, &snapshot.preferences.crosshair);
+    if let Some(hk) = app.try_state::<Arc<HotkeyController>>() {
+        let st = hk.rebind(snapshot.preferences.hotkeys.clone());
+        let _ = app.emit("hotkey-status-changed", &st);
+    }
+    let _ = app.emit("profiles-changed", &snapshot);
+    Ok(snapshot)
 }
 
 #[tauri::command]
@@ -2385,6 +2724,7 @@ pub fn run() {
                     toggle_crosshair_window(handle);
                 }
             });
+            start_smart_guards_thread(app.handle().clone());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -2489,6 +2829,20 @@ pub fn run() {
             list_monitor_targets,
             set_game_crosshair_preset,
             quick_ping_ms,
+            list_nic_gaming_tweaks,
+            set_nic_gaming_tweak,
+            run_route_trace,
+            get_usb_power_status,
+            set_usb_selective_suspend,
+            audit_game_configs,
+            scan_big_files_and_clips,
+            delete_media_file,
+            check_gpu_driver_status,
+            get_laptop_power_info,
+            set_game_extra_options,
+            swap_crosshair_preset,
+            export_full_config_json,
+            import_full_config_json,
             scan_cleanable_junk,
             run_safe_cleanup,
             get_debloat_tweaks,

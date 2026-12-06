@@ -820,6 +820,211 @@ export function ProfilesView({
                 </div>
               </div>
 
+              {/* Smart Automation: DND, Auto-Volume Ducking, Stream Guard, Laptop Battery */}
+              <div className="px-5 py-4 space-y-3.5">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    Smart Gaming Automation
+                  </div>
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
+                    Zero-CPU background guards that activate automatically when gaming, streaming, or unplugging a laptop.
+                  </p>
+                </div>
+
+                <div className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 bg-white/[0.02] border border-white/[0.06]">
+                    <div>
+                      <div className="text-[12.5px] font-medium text-zinc-200">
+                        Windows Do Not Disturb (Focus Assist)
+                      </div>
+                      <p className="text-[11px] text-zinc-500">
+                        Silences Windows toast popups while Focus Mode is active and restores them on exit.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdatePrefs({
+                          autoDndOnFocus: !(prefs.autoDndOnFocus ?? true),
+                        })
+                      }
+                      className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                        (prefs.autoDndOnFocus ?? true) ? "bg-emerald-500" : "bg-zinc-700"
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-white absolute top-0.75 transition-transform ${
+                          (prefs.autoDndOnFocus ?? true) ? "translate-x-5" : "translate-x-0.75"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 bg-white/[0.02] border border-white/[0.06]">
+                    <div>
+                      <div className="text-[12.5px] font-medium text-zinc-200">
+                        Auto-Volume Ducking for Background Media
+                      </div>
+                      <p className="text-[11px] text-zinc-500">
+                        Lowers Spotify &amp; browsers automatically during Focus Mode and restores exact volume on exit.
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <select
+                        value={prefs.autoVolumeDuckPercent ?? 15}
+                        onChange={(e) =>
+                          handleUpdatePrefs({
+                            autoVolumeDuckPercent: Number(e.target.value),
+                          })
+                        }
+                        className="px-2 py-1 rounded-lg bg-[#09090B] border border-white/[0.1] text-[11px] font-mono text-zinc-200 cursor-pointer"
+                      >
+                        <option value={0}>Mute (0%)</option>
+                        <option value={10}>10%</option>
+                        <option value={15}>15%</option>
+                        <option value={25}>25%</option>
+                        <option value={40}>40%</option>
+                      </select>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleUpdatePrefs({
+                            autoVolumeDuckEnabled: !prefs.autoVolumeDuckEnabled,
+                          })
+                        }
+                        className={`w-10 h-5.5 rounded-full transition-colors relative cursor-pointer ${
+                          prefs.autoVolumeDuckEnabled ? "bg-emerald-500" : "bg-zinc-700"
+                        }`}
+                      >
+                        <span
+                          className={`block w-4 h-4 rounded-full bg-white absolute top-0.75 transition-transform ${
+                            prefs.autoVolumeDuckEnabled ? "translate-x-5" : "translate-x-0.75"
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 bg-white/[0.02] border border-white/[0.06]">
+                    <div>
+                      <div className="text-[12.5px] font-medium text-zinc-200">
+                        Stream-Safe Auto-Guard (OBS Detection)
+                      </div>
+                      <p className="text-[11px] text-zinc-500">
+                        Automatically enables Privacy Mode (hides IP, HWID &amp; username) when OBS Studio starts.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdatePrefs({
+                          streamSafeAutoGuard: !prefs.streamSafeAutoGuard,
+                        })
+                      }
+                      className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                        prefs.streamSafeAutoGuard ? "bg-emerald-500" : "bg-zinc-700"
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-white absolute top-0.75 transition-transform ${
+                          prefs.streamSafeAutoGuard ? "translate-x-5" : "translate-x-0.75"
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 bg-white/[0.02] border border-white/[0.06]">
+                    <div>
+                      <div className="text-[12.5px] font-medium text-zinc-200">
+                        Laptop AC / Battery Auto Refresh Rate
+                      </div>
+                      <p className="text-[11px] text-zinc-500">
+                        Switches laptop display to 60Hz on battery and restores max Hz when plugged into AC power.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleUpdatePrefs({
+                          laptopAutoBatteryMode: !prefs.laptopAutoBatteryMode,
+                        })
+                      }
+                      className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                        prefs.laptopAutoBatteryMode ? "bg-emerald-500" : "bg-zinc-700"
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-white absolute top-0.75 transition-transform ${
+                          prefs.laptopAutoBatteryMode ? "translate-x-5" : "translate-x-0.75"
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Full .zeronoise Config Export / Import */}
+              <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100">
+                    Full ZeroNoise Backup (.zeronoise JSON)
+                  </div>
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
+                    Export or restore all profiles, hotkeys, crosshair &amp; preferences in a single file.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (!isTauriRuntime()) return;
+                      try {
+                        const raw = await invoke<string>("export_full_config_json");
+                        const blob = new Blob([raw], { type: "application/json" });
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = `zeronoise-backup-${new Date().toISOString().slice(0, 10)}.zeronoise.json`;
+                        a.click();
+                        URL.revokeObjectURL(url);
+                        onNotify("success", "Exported full ZeroNoise backup file.");
+                      } catch (err) {
+                        onNotify("error", String(err));
+                      }
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-zinc-200 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Export All</span>
+                  </button>
+                  <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-zinc-200 cursor-pointer">
+                    <Upload className="w-3.5 h-3.5 text-cyan-400" />
+                    <span>Import All</span>
+                    <input
+                      type="file"
+                      accept=".json,.zeronoise"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = "";
+                        if (!file || !isTauriRuntime()) return;
+                        try {
+                          const text = await file.text();
+                          const snap = await invoke<ProfilesStateSnapshot>(
+                            "import_full_config_json",
+                            { rawJson: text }
+                          );
+                          onStateChange(snap);
+                          onNotify("success", "Imported full ZeroNoise configuration!");
+                        } catch (err) {
+                          onNotify("error", String(err));
+                        }
+                      }}
+                    />
+                  </label>
+                </div>
+              </div>
+
               {/* Quick Setup Wizard launcher */}
               {onOpenOnboarding && (
                 <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">

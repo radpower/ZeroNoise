@@ -445,15 +445,16 @@ pub fn start_auto_trigger_watcher(
                             } else {
                                 None
                             };
-                            // Apply per-game display resolution & crosshair override if configured in Game Library
+                            // Apply per-game display resolution, vibrance & crosshair override if configured in Game Library
                             if let Some(games_state) =
                                 app.try_state::<Arc<Mutex<GameLibraryManager>>>()
                             {
-                                let (override_opt, ch_preset_opt) = {
+                                let (override_opt, ch_preset_opt, vibrance_opt) = {
                                     let lib = games_state.lock().unwrap_or_else(|e| e.into_inner());
                                     (
                                         lib.find_display_override_by_exe(&matched),
                                         lib.find_crosshair_preset_by_exe(&matched),
+                                        lib.find_vibrance_boost_by_exe(&matched),
                                     )
                                 };
                                 if let Some((w, h, hz)) = override_opt {
@@ -462,7 +463,11 @@ pub fn start_auto_trigger_watcher(
                                 if let Some(ch_preset) = ch_preset_opt {
                                     crate::apply_game_crosshair_override(&app, &ch_preset);
                                 }
+                                if let Some(vib) = vibrance_opt {
+                                    let _ = crate::display::apply_game_vibrance_boost(vib);
+                                }
                             }
+                            crate::apply_focus_extras(&app, true);
                             let boost_status = {
                                 let mut bm = boost.lock().unwrap_or_else(|e| e.into_inner());
                                 bm.apply_boost(&all_exes);
@@ -522,10 +527,12 @@ pub fn start_auto_trigger_watcher(
                         }
                     };
 
-                    // If the triggered/launched game has exited, automatically restore display, crosshair, suspended processes & boosts
+                    // If the triggered/launched game has exited, automatically restore display, vibrance, crosshair, extras, suspended processes & boosts
                     if should_restore {
                         let restored_res = crate::display::restore_game_display_override();
+                        crate::display::restore_game_vibrance_boost();
                         crate::restore_game_crosshair_override(&app);
+                        crate::apply_focus_extras(&app, false);
                         if let Some(started) = session_started_at.take() {
                             let elapsed_secs = started.elapsed().as_secs();
                             let peak_temp = session_peak_gpu_temp.take();

@@ -154,6 +154,10 @@ pub struct CrosshairSettings {
     pub preset_name: String,
     #[serde(default)]
     pub monitor_index: Option<usize>,
+    #[serde(default)]
+    pub ads_auto_hide: bool,
+    #[serde(default)]
+    pub secondary_preset: Option<String>,
 }
 
 fn default_ch_style() -> String {
@@ -248,8 +252,14 @@ impl Default for CrosshairSettings {
             t_style_top_missing: false,
             preset_name: default_ch_preset(),
             monitor_index: None,
+            ads_auto_hide: false,
+            secondary_preset: Some("VALORANT Cyan Dot".to_string()),
         }
     }
+}
+
+fn default_duck_percent() -> u8 {
+    15
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -282,6 +292,18 @@ pub struct AppPreferences {
     pub language: String,
     #[serde(default)]
     pub onboarding_completed: bool,
+    #[serde(default = "default_true")]
+    pub auto_dnd_on_focus: bool,
+    #[serde(default)]
+    pub auto_volume_duck_enabled: bool,
+    #[serde(default = "default_duck_percent")]
+    pub auto_volume_duck_percent: u8,
+    #[serde(default)]
+    pub stream_safe_auto_guard: bool,
+    #[serde(default)]
+    pub laptop_auto_battery_mode: bool,
+    #[serde(default)]
+    pub weekly_maintenance_enabled: bool,
 }
 
 impl Default for AppPreferences {
@@ -302,6 +324,12 @@ impl Default for AppPreferences {
             hotkeys: HotkeySettings::default(),
             language: default_language(),
             onboarding_completed: false,
+            auto_dnd_on_focus: true,
+            auto_volume_duck_enabled: false,
+            auto_volume_duck_percent: default_duck_percent(),
+            stream_safe_auto_guard: false,
+            laptop_auto_battery_mode: false,
+            weekly_maintenance_enabled: false,
         }
     }
 }
@@ -778,6 +806,46 @@ impl ProfileManager {
         self.preferences.crosshair = ch.clone();
         self.persist();
         ch
+    }
+
+    pub fn export_full_config_json(&self) -> Result<String, String> {
+        let data = PersistedProfilesData {
+            active_profile_id: self.active_profile_id.clone(),
+            profiles: self.profiles.clone(),
+            preferences: self.preferences.clone(),
+            identity: self.identity.clone(),
+        };
+        serde_json::to_string_pretty(&data)
+            .map_err(|e| format!("Failed to serialize ZeroNoise config bundle: {e}"))
+    }
+
+    pub fn import_full_config_json(&mut self, raw: &str) -> Result<ProfilesStateSnapshot, String> {
+        let mut parsed: PersistedProfilesData = serde_json::from_str(raw)
+            .map_err(|e| format!("Invalid .zeronoise backup JSON: {e}"))?;
+        if parsed.profiles.is_empty() {
+            return Err("Backup contains no profiles.".into());
+        }
+        for prof in &mut parsed.profiles {
+            prof.targets
+                .retain(|t| !is_protected_process(&t.exe_name, None));
+        }
+        parsed.preferences.polling_interval_ms =
+            parsed.preferences.polling_interval_ms.clamp(1000, 5000);
+        // Preserve current machine's autostart flag to avoid unexpected Task Scheduler side-effects
+        parsed.preferences.start_with_windows = self.preferences.start_with_windows;
+
+        self.profiles = parsed.profiles;
+        self.active_profile_id = if self.profiles.iter().any(|p| p.id == parsed.active_profile_id) {
+            parsed.active_profile_id
+        } else {
+            self.profiles[0].id.clone()
+        };
+        self.preferences = parsed.preferences;
+        if !parsed.identity.username.trim().is_empty() {
+            self.identity = parsed.identity;
+        }
+        self.persist();
+        Ok(self.snapshot())
     }
 }
 
