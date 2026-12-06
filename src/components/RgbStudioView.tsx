@@ -268,12 +268,21 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                 Hardware &amp; Peripherals Lighting
               </span>
             </div>
-            <h1 className="text-[24px] font-semibold tracking-tight text-zinc-100">
-              RGB Studio
-            </h1>
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <h1 className="text-[24px] font-semibold tracking-tight text-zinc-100">
+                RGB Studio
+              </h1>
+              <span className="text-[10px] font-mono font-semibold uppercase tracking-wider px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/35 text-amber-300">
+                In Development
+              </span>
+            </div>
             <p className="text-[12.5px] text-zinc-400 max-w-xl">
               Control Motherboards, RAM, GPUs, Fans, Keyboards, Mice &amp; Headsets
               from one ultra-light OLED studio — zero vendor bloat, 100% anti-cheat safe.
+            </p>
+            <p className="text-[11.5px] text-amber-300/90 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-1.5 max-w-xl">
+              Experimental feature under active development — hardware LED support
+              varies by vendor SDK (G HUB illumination control / OpenRGB SDK).
             </p>
           </div>
 

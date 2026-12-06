@@ -155,6 +155,11 @@ export function Sidebar({
                   {showFocusDot && (
                     <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-sm shadow-emerald-400/80 animate-pulse shrink-0" />
                   )}
+                  {item.id === "rgb" && (
+                    <span className="text-[9px] font-mono font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 shrink-0">
+                      DEV
+                    </span>
+                  )}
                 </button>
               );
             })}
