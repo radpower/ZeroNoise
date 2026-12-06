@@ -12,6 +12,7 @@ import {
   Wrench,
 } from "lucide-react";
 import { invoke } from "@tauri-apps/api/core";
+import { useI18n } from "../i18n";
 import type { NavTab } from "../types/system";
 
 interface SidebarProps {
@@ -33,26 +34,6 @@ interface NavGroup {
   }[];
 }
 
-const NAV_GROUPS: NavGroup[] = [
-  {
-    title: "Gaming",
-    items: [
-      { id: "dashboard", label: "Overview", shortcut: "Ctrl+1", icon: Activity },
-      { id: "games", label: "Game Library", shortcut: "Ctrl+2", icon: Library },
-      { id: "focus", label: "Focus Mode", shortcut: "Ctrl+3", icon: Gamepad2 },
-    ],
-  },
-  {
-    title: "System",
-    items: [
-      { id: "debloat", label: "Tweaks", shortcut: "Ctrl+4", icon: Shield },
-      { id: "tools", label: "Tools", shortcut: "Ctrl+5", icon: Wrench },
-      { id: "benchmark", label: "Benchmark", shortcut: "Ctrl+6", icon: Flame },
-      { id: "profiles", label: "Settings", shortcut: "Ctrl+7", icon: Settings },
-    ],
-  },
-];
-
 const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -64,9 +45,30 @@ export function Sidebar({
   availableUpdateVersion,
   onCheckUpdates,
 }: SidebarProps) {
+  const { t } = useI18n();
   const navRef = useRef<HTMLElement | null>(null);
   const itemRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const [indicator, setIndicator] = useState<{ top: number; height: number } | null>(null);
+
+  const navGroups: NavGroup[] = [
+    {
+      title: t.nav.groupGaming,
+      items: [
+        { id: "dashboard", label: t.nav.dashboard, shortcut: "Ctrl+1", icon: Activity },
+        { id: "games", label: t.nav.games, shortcut: "Ctrl+2", icon: Library },
+        { id: "focus", label: t.nav.focus, shortcut: "Ctrl+3", icon: Gamepad2 },
+      ],
+    },
+    {
+      title: t.nav.groupSystem,
+      items: [
+        { id: "debloat", label: t.nav.debloat, shortcut: "Ctrl+4", icon: Shield },
+        { id: "tools", label: t.nav.tools, shortcut: "Ctrl+5", icon: Wrench },
+        { id: "benchmark", label: t.nav.benchmark, shortcut: "Ctrl+6", icon: Flame },
+        { id: "profiles", label: t.nav.profiles, shortcut: "Ctrl+7", icon: Settings },
+      ],
+    },
+  ];
 
   useEffect(() => {
     const navEl = navRef.current;
@@ -103,7 +105,7 @@ export function Sidebar({
             <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[3px] h-4 rounded-r-full bg-emerald-400 shadow-sm shadow-emerald-400/75" />
           </div>
         )}
-        {NAV_GROUPS.map((group) => (
+        {navGroups.map((group) => (
           <div key={group.title} className="space-y-1">
             <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-[0.14em] text-zinc-500">
               {group.title}
@@ -169,10 +171,10 @@ export function Sidebar({
             )}
             <span>
               {checkingUpdate
-                ? "Checking..."
+                ? t.nav.checkingUpdates
                 : availableUpdateVersion
                 ? `Update v${availableUpdateVersion}`
-                : "Check for Updates"}
+                : t.nav.checkUpdates}
             </span>
           </span>
           {availableUpdateVersion && (
@@ -186,7 +188,7 @@ export function Sidebar({
           className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-[12px] font-medium text-zinc-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
         >
           <Power className="w-3.5 h-3.5" />
-          <span>Quit ZeroNoise</span>
+          <span>{t.nav.quit}</span>
         </button>
       </div>
     </aside>

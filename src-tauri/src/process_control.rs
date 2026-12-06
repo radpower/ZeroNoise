@@ -718,4 +718,26 @@ impl FocusModeManager {
 
         result
     }
+
+    /// Exports currently managed PIDs grouped by action mode for Crash Recovery persistence.
+    pub fn recovery_pids(&self) -> (Vec<crate::recovery::RecoveredPid>, Vec<crate::recovery::RecoveredPid>) {
+        let mut suspended = Vec::new();
+        let mut eco = Vec::new();
+        for rec in &self.managed {
+            let item = crate::recovery::RecoveredPid {
+                pid: rec.pid,
+                exe_name: rec.exe_name.clone(),
+            };
+            match rec.mode {
+                TargetActionMode::Suspend => suspended.push(item),
+                TargetActionMode::EcoQos => eco.push(item),
+            }
+        }
+        (suspended, eco)
+    }
+}
+
+/// Resumes a PID via `NtResumeProcess` (used by Crash Recovery after verifying PID->exe match).
+pub fn resume_pid_safe(pid: u32) -> Result<(), String> {
+    nt_native::resume_pid(pid)
 }

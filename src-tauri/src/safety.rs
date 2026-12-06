@@ -159,3 +159,29 @@ pub fn protection_reason(name: &str, pid: Option<u32>) -> Option<&'static str> {
 pub fn is_protected_process(name: &str, pid: Option<u32>) -> bool {
     protection_reason(name, pid).is_some()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn protects_windows_core_and_anticheats() {
+        assert!(is_protected_process("csrss.exe", None));
+        assert!(is_protected_process("LSASS.EXE", None));
+        assert!(is_protected_process("vgc.exe", None));
+        assert!(is_protected_process("EasyAntiCheat_EOS.exe", None));
+        assert!(is_protected_process("BEService.exe", None));
+        assert!(is_protected_process("ZeroNoise.exe", None));
+        assert!(is_protected_process("msedgewebview2.exe", None));
+        assert!(is_protected_process("custom_anticheat_svc.exe", None));
+        assert!(is_protected_process("anything.exe", Some(4)));
+        assert!(is_protected_process("anything.exe", Some(std::process::id())));
+    }
+
+    #[test]
+    fn allows_regular_background_apps() {
+        assert!(!is_protected_process("chrome.exe", Some(12345)));
+        assert!(!is_protected_process("discord.exe", Some(12346)));
+        assert!(!is_protected_process("spotify.exe", Some(12347)));
+    }
+}

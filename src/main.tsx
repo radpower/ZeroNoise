@@ -3,6 +3,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { OverlayApp } from "./OverlayApp";
 import { CrosshairOverlayApp } from "./CrosshairOverlayApp";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./index.css";
 
 const params = new URLSearchParams(window.location.search);
@@ -16,12 +17,22 @@ if (isOverlayMode || isCrosshairMode) {
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {isCrosshairMode ? (
-      <CrosshairOverlayApp />
-    ) : isOverlayMode ? (
-      <OverlayApp />
-    ) : (
-      <App />
-    )}
+    <ErrorBoundary
+      scope={
+        isCrosshairMode
+          ? "Crosshair Overlay"
+          : isOverlayMode
+          ? "Mini Game Bar Overlay"
+          : "ZeroNoise"
+      }
+    >
+      {isCrosshairMode ? (
+        <CrosshairOverlayApp />
+      ) : isOverlayMode ? (
+        <OverlayApp />
+      ) : (
+        <App />
+      )}
+    </ErrorBoundary>
   </React.StrictMode>
 );

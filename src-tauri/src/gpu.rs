@@ -1,4 +1,8 @@
-//! Lightweight GPU Telemetry (NVIDIA NVML via dynamic `nvml.dll` + Windows Registry fallback).
+//! Lightweight GPU Telemetry:
+//! - NVIDIA: NVML via dynamic `nvml.dll` (Usage %, Temp °C, VRAM Used/Total GB).
+//! - AMD Radeon / Intel Arc / Generic WDDM: Windows PDH Performance Counters via
+//!   dynamic `pdh.dll` (`\GPU Engine(*engtype_3D)\Utilization Percentage` &
+//!   `\GPU Adapter Memory(*)\Dedicated Usage`) + Registry GPU name/VRAM total.
 //! Only sampled while ZeroNoise window or Mini Overlay is visible (~0% CPU in Tray).
 
 use serde::Serialize;
@@ -16,8 +20,9 @@ pub struct GpuSnapshot {
 #[cfg(windows)]
 mod win_gpu {
     use super::GpuSnapshot;
-    use std::ffi::{c_char, c_void, CStr};
-    use std::sync::OnceLock;
+    use std::ffi::{c_char, c_void, CStr, OsStr};
+    use std::os::windows::ffi::OsStrExt;
+    use std::sync::{Mutex, OnceLock};
     use winreg::enums::HKEY_LOCAL_MACHINE;
     use winreg::RegKey;
 
@@ -55,7 +60,179 @@ mod win_gpu {
     unsafe impl Send for NvmlRuntime {}
     unsafe impl Sync for NvmlRuntime {}
 
+    // -----------------------------------------------------------------------
+    // Windows PDH (Performance Data Helper) for AMD Radeon / Intel Arc GPUs
+    // -----------------------------------------------------------------------
+
+    const PDH_FMT_DOUBLE: u32 = 0x0000_0200;
+    const PDH_MORE_DATA: u32 = 0x8000_07D2;
+
+    #[repr(C)]
+    struct PdhFmtCounterValue {
+        c_status: u32,
+        _pad: u32,
+        double_value: f64,
+    }
+
+    #[repr(C)]
+    struct PdhFmtCounterValueItemW {
+        sz_name: *mut u16,
+        fmt_value: PdhFmtCounterValue,
+    }
+
+    type PdhOpenQueryWFn =
+        unsafe extern "system" fn(*const u16, usize, *mut *mut c_void) -> u32;
+    type PdhAddEnglishCounterWFn =
+        unsafe extern "system" fn(*mut c_void, *const u16, usize, *mut *mut c_void) -> u32;
+    type PdhCollectQueryDataFn = unsafe extern "system" fn(*mut c_void) -> u32;
+    type PdhGetFormattedCounterArrayWFn = unsafe extern "system" fn(
+        *mut c_void,
+        u32,
+        *mut u32,
+        *mut u32,
+        *mut PdhFmtCounterValueItemW,
+    ) -> u32;
+
+    struct PdhGpuRuntime {
+        _lib: libloading::Library,
+        query: *mut c_void,
+        util_counter: *mut c_void,
+        vram_counter: *mut c_void,
+        collect: PdhCollectQueryDataFn,
+        get_array: PdhGetFormattedCounterArrayWFn,
+        primed: bool,
+    }
+
+    unsafe impl Send for PdhGpuRuntime {}
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        OsStr::new(s).encode_wide().chain(Some(0)).collect()
+    }
+
+    fn init_pdh_gpu() -> Option<PdhGpuRuntime> {
+        unsafe {
+            let lib = libloading::Library::new("pdh.dll").ok()?;
+            let open_query = *lib.get::<PdhOpenQueryWFn>(b"PdhOpenQueryW\0").ok()?;
+            let add_counter = *lib
+                .get::<PdhAddEnglishCounterWFn>(b"PdhAddEnglishCounterW\0")
+                .ok()?;
+            let collect = *lib
+                .get::<PdhCollectQueryDataFn>(b"PdhCollectQueryData\0")
+                .ok()?;
+            let get_array = *lib
+                .get::<PdhGetFormattedCounterArrayWFn>(b"PdhGetFormattedCounterArrayW\0")
+                .ok()?;
+
+            let mut query: *mut c_void = std::ptr::null_mut();
+            if open_query(std::ptr::null(), 0, &mut query) != 0 || query.is_null() {
+                return None;
+            }
+
+            let util_path = to_wide(r"\GPU Engine(*engtype_3D)\Utilization Percentage");
+            let mut util_counter: *mut c_void = std::ptr::null_mut();
+            let _ = add_counter(query, util_path.as_ptr(), 0, &mut util_counter);
+
+            let vram_path = to_wide(r"\GPU Adapter Memory(*)\Dedicated Usage");
+            let mut vram_counter: *mut c_void = std::ptr::null_mut();
+            let _ = add_counter(query, vram_path.as_ptr(), 0, &mut vram_counter);
+
+            if util_counter.is_null() && vram_counter.is_null() {
+                return None;
+            }
+
+            let _ = collect(query);
+
+            Some(PdhGpuRuntime {
+                _lib: lib,
+                query,
+                util_counter,
+                vram_counter,
+                collect,
+                get_array,
+                primed: true,
+            })
+        }
+    }
+
+    fn sum_pdh_counter_array(
+        get_array: PdhGetFormattedCounterArrayWFn,
+        counter: *mut c_void,
+    ) -> Option<f64> {
+        if counter.is_null() {
+            return None;
+        }
+        unsafe {
+            let mut buf_size: u32 = 0;
+            let mut item_count: u32 = 0;
+            let status = get_array(
+                counter,
+                PDH_FMT_DOUBLE,
+                &mut buf_size,
+                &mut item_count,
+                std::ptr::null_mut(),
+            );
+            if status != PDH_MORE_DATA || buf_size == 0 {
+                return None;
+            }
+
+            let mut raw = vec![0u8; buf_size as usize];
+            let status2 = get_array(
+                counter,
+                PDH_FMT_DOUBLE,
+                &mut buf_size,
+                &mut item_count,
+                raw.as_mut_ptr() as *mut PdhFmtCounterValueItemW,
+            );
+            if status2 != 0 || item_count == 0 {
+                return None;
+            }
+
+            let items = std::slice::from_raw_parts(
+                raw.as_ptr() as *const PdhFmtCounterValueItemW,
+                item_count as usize,
+            );
+            let mut total = 0.0_f64;
+            let mut any_valid = false;
+            for item in items {
+                // PDH_CSTATUS_VALID_DATA (0) or PDH_CSTATUS_NEW_DATA (1)
+                if item.fmt_value.c_status <= 1 && item.fmt_value.double_value.is_finite() {
+                    total += item.fmt_value.double_value.max(0.0);
+                    any_valid = true;
+                }
+            }
+            any_valid.then_some(total)
+        }
+    }
+
+    fn sample_pdh_gpu() -> (Option<u32>, Option<f64>) {
+        let cell = PDH_GPU.get_or_init(|| Mutex::new(init_pdh_gpu()));
+        let Ok(mut guard) = cell.lock() else {
+            return (None, None);
+        };
+        let Some(rt) = guard.as_mut() else {
+            return (None, None);
+        };
+        unsafe {
+            if (rt.collect)(rt.query) != 0 {
+                return (None, None);
+            }
+        }
+        if !rt.primed {
+            rt.primed = true;
+            return (None, None);
+        }
+
+        let usage = sum_pdh_counter_array(rt.get_array, rt.util_counter)
+            .map(|v| (v.round() as u32).min(100));
+        let vram_used_gb = sum_pdh_counter_array(rt.get_array, rt.vram_counter)
+            .filter(|&bytes| bytes > 0.0)
+            .map(|bytes| ((bytes / (1024.0 * 1024.0 * 1024.0)) * 100.0).round() / 100.0);
+
+        (usage, vram_used_gb)
+    }
+
     static NVML: OnceLock<Option<NvmlRuntime>> = OnceLock::new();
+    static PDH_GPU: OnceLock<Mutex<Option<PdhGpuRuntime>>> = OnceLock::new();
     static FALLBACK_GPU_INFO: OnceLock<Option<(String, Option<f64>)>> = OnceLock::new();
 
     fn init_nvml() -> Option<NvmlRuntime> {
@@ -147,7 +324,8 @@ mod win_gpu {
                         .ok()
                         .map(|v| v as u64)
                 });
-            let vram_gb = vram_bytes.map(|b| ((b as f64 / (1024.0 * 1024.0 * 1024.0)) * 10.0).round() / 10.0);
+            let vram_gb = vram_bytes
+                .map(|b| ((b as f64 / (1024.0 * 1024.0 * 1024.0)) * 10.0).round() / 10.0);
 
             // Prefer discrete NVIDIA/AMD/Arc GPUs over integrated graphics
             let lower = desc.to_ascii_lowercase();
@@ -211,15 +389,19 @@ mod win_gpu {
             });
         }
 
+        // AMD Radeon / Intel Arc / Generic WDDM GPU fallback with live Windows PDH metrics
         FALLBACK_GPU_INFO
             .get_or_init(read_registry_gpu_info)
             .as_ref()
-            .map(|(name, vram_total_gb)| GpuSnapshot {
-                name: name.clone(),
-                usage_percent: None,
-                temp_celsius: None,
-                vram_used_gb: None,
-                vram_total_gb: *vram_total_gb,
+            .map(|(name, vram_total_gb)| {
+                let (usage_percent, vram_used_gb) = sample_pdh_gpu();
+                GpuSnapshot {
+                    name: name.clone(),
+                    usage_percent,
+                    temp_celsius: None,
+                    vram_used_gb,
+                    vram_total_gb: *vram_total_gb,
+                }
             })
     }
 }

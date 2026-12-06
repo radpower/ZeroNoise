@@ -41,6 +41,8 @@ pub struct GameEntry {
     pub custom_res_height: Option<u32>,
     #[serde(default)]
     pub custom_res_hz: Option<u32>,
+    #[serde(default)]
+    pub crosshair_preset: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -272,6 +274,7 @@ impl GameLibraryManager {
             custom_res_width: None,
             custom_res_height: None,
             custom_res_hz: None,
+            crosshair_preset: None,
         });
 
         self.persist();
@@ -356,6 +359,35 @@ impl GameLibraryManager {
                     (Some(w), Some(h)) if w >= 1024 && h >= 720 => Some((w, h, g.custom_res_hz)),
                     _ => None,
                 }
+            } else {
+                None
+            }
+        })
+    }
+
+    pub fn set_crosshair_preset(
+        &mut self,
+        game_id: &str,
+        preset: Option<String>,
+    ) -> Result<Vec<GameEntry>, String> {
+        let Some(game) = self.games.iter_mut().find(|g| g.id == game_id) else {
+            return Err("Game not found.".to_string());
+        };
+        game.crosshair_preset = preset
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty());
+        self.persist();
+        Ok(self.list())
+    }
+
+    pub fn find_crosshair_preset_by_exe(&self, exe_name: &str) -> Option<String> {
+        let norm = normalize_process_name(exe_name);
+        if norm.is_empty() {
+            return None;
+        }
+        self.games.iter().find_map(|g| {
+            if normalize_process_name(&g.process_name) == norm {
+                g.crosshair_preset.clone()
             } else {
                 None
             }
@@ -691,6 +723,7 @@ mod win_games {
             custom_res_width: None,
             custom_res_height: None,
             custom_res_hz: None,
+            crosshair_preset: None,
                 });
             }
         }
@@ -778,6 +811,7 @@ mod win_games {
             custom_res_width: None,
             custom_res_height: None,
             custom_res_hz: None,
+            crosshair_preset: None,
             });
         }
 
@@ -829,6 +863,7 @@ mod win_games {
             custom_res_width: None,
             custom_res_height: None,
             custom_res_hz: None,
+            crosshair_preset: None,
             });
         }
 
@@ -859,6 +894,7 @@ mod win_games {
             custom_res_width: None,
             custom_res_height: None,
             custom_res_hz: None,
+            crosshair_preset: None,
             });
         }
 
@@ -894,6 +930,7 @@ mod win_games {
             custom_res_width: None,
             custom_res_height: None,
             custom_res_hz: None,
+            crosshair_preset: None,
         }
     }
 

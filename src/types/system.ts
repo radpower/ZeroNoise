@@ -32,6 +32,7 @@ export interface GpuSnapshot {
 
 export interface SystemSnapshot {
   cpuPercent: number;
+  cpuTempCelsius?: number | null;
   ramUsedGb: number;
   ramFreeGb: number;
   ramTotalGb: number;
@@ -44,6 +45,7 @@ export interface SystemSnapshot {
 export interface MetricsDelta {
   tickCount: number;
   cpuPercent?: number;
+  cpuTempCelsius?: number | null;
   ramUsedGb?: number;
   ramFreeGb?: number;
   ramTotalGb?: number;
@@ -196,9 +198,12 @@ export interface OverlaySettings {
   showRam: boolean;
   showGpu: boolean;
   showClock: boolean;
+  showCpuTemp?: boolean;
+  showPing?: boolean;
   compactMode: boolean;
   opacity: number;
   position: "top-center" | "top-left" | "top-right" | "bottom-center" | string;
+  monitorIndex?: number | null;
 }
 
 export interface GuardSettings {
@@ -206,6 +211,41 @@ export interface GuardSettings {
   autoRamTrimMinFreeGb: number;
   gpuTempAlertEnabled: boolean;
   gpuTempThresholdC: number;
+}
+
+export interface HotkeySettings {
+  toggleOverlay: string;
+  toggleFocus: string;
+  toggleCrosshair: string;
+}
+
+export interface HotkeyBindingStatus {
+  action: "toggleOverlay" | "toggleFocus" | "toggleCrosshair" | string;
+  shortcut: string;
+  registered: boolean;
+  error: string | null;
+}
+
+export interface HotkeyStatusSnapshot {
+  bindings: HotkeyBindingStatus[];
+}
+
+export interface MonitorTargetInfo {
+  index: number;
+  name: string;
+  width: number;
+  height: number;
+  isPrimary: boolean;
+}
+
+export interface RecoveryReport {
+  recovered: boolean;
+  resumedProcesses: number;
+  restoredPowerPlan: boolean;
+  restartedServices: string[];
+  restoredDisplay: boolean;
+  restoredAudio: boolean;
+  summary: string;
 }
 
 export interface CrosshairSettings {
@@ -227,7 +267,10 @@ export interface CrosshairSettings {
   offsetY: number;
   tStyleTopMissing: boolean;
   presetName: string;
+  monitorIndex?: number | null;
 }
+
+export type AppLanguage = "en" | "pt";
 
 export interface AppPreferences {
   pollingIntervalMs: number;
@@ -242,6 +285,9 @@ export interface AppPreferences {
   crosshair?: CrosshairSettings;
   privacyMode?: boolean;
   reducedMotion?: boolean;
+  hotkeys?: HotkeySettings;
+  language?: AppLanguage | string;
+  onboardingCompleted?: boolean;
 }
 
 export interface UserProfile {
@@ -292,6 +338,7 @@ export interface GameEntry {
   customResWidth?: number | null;
   customResHeight?: number | null;
   customResHz?: number | null;
+  crosshairPreset?: string | null;
 }
 
 export interface DisplayModePreset {
@@ -480,12 +527,21 @@ export interface SavedBackupArchive {
   fullPath: string;
   sizeKb: number;
   createdEpoch: number;
+  targetId?: string | null;
+  targetName?: string | null;
+  canRestore?: boolean;
 }
 
 export interface ConfigBackupsOverview {
   backupsDir: string;
   targets: ConfigBackupTarget[];
   archives: SavedBackupArchive[];
+}
+
+export interface RestoreBackupResult {
+  restoredTo: string;
+  safetyBackupFile: string | null;
+  overview: ConfigBackupsOverview;
 }
 
 export interface CleanCategoryInfo {

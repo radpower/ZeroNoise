@@ -4,7 +4,8 @@
 use crate::gpu::{sample_gpu, GpuSnapshot};
 use serde::Serialize;
 use sysinfo::{
-    CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System,
+    Components, CpuRefreshKind, MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate,
+    RefreshKind, System,
 };
 
 const BYTES_PER_GB: f64 = 1024.0 * 1024.0 * 1024.0;
@@ -14,6 +15,7 @@ const BYTES_PER_MB: f64 = 1024.0 * 1024.0;
 #[serde(rename_all = "camelCase")]
 pub struct SystemSnapshot {
     pub cpu_percent: f32,
+    pub cpu_temp_celsius: Option<u32>,
     pub ram_used_gb: f64,
     pub ram_free_gb: f64,
     pub ram_total_gb: f64,
@@ -31,6 +33,8 @@ pub struct MetricsDelta {
     pub tick_count: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cpu_percent: Option<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cpu_temp_celsius: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ram_used_gb: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -50,6 +54,7 @@ pub struct MetricsDelta {
 impl MetricsDelta {
     pub fn has_changes(&self) -> bool {
         self.cpu_percent.is_some()
+            || self.cpu_temp_celsius.is_some()
             || self.ram_used_gb.is_some()
             || self.ram_free_gb.is_some()
             || self.ram_total_gb.is_some()
@@ -73,7 +78,10 @@ pub struct RamTrimResult {
 
 pub struct SystemMonitor {
     system: System,
+    components: Components,
     last_snapshot: Option<SystemSnapshot>,
+    sample_counter: u64,
+    cached_cpu_temp: Option<u32>,
 }
 
 fn round1(value: f32) -> f32 {
@@ -99,14 +107,47 @@ impl SystemMonitor {
             true,
             ProcessRefreshKind::nothing(),
         );
+        let components = Components::new_with_refreshed_list();
 
         Self {
             system,
+            components,
             last_snapshot: None,
+            sample_counter: 0,
+            cached_cpu_temp: None,
         }
     }
 
-    /// Collects a lightweight snapshot of CPU %, RAM (used/free/total GB), and process count.
+    fn sample_cpu_temp(&mut self) -> Option<u32> {
+        // Refresh thermal sensors every 2nd tick to keep CPU overhead near zero
+        if self.sample_counter % 2 == 0 {
+            self.components.refresh(true);
+            let mut best: Option<f32> = None;
+            for comp in self.components.iter() {
+                if let Some(t) = comp.temperature() {
+                    if t > 5.0 && t < 125.0 {
+                        let lbl = comp.label().to_ascii_lowercase();
+                        let is_cpu = lbl.contains("cpu")
+                            || lbl.contains("package")
+                            || lbl.contains("tctl")
+                            || lbl.contains("tdie")
+                            || lbl.contains("core")
+                            || lbl.contains("tz");
+                        if is_cpu {
+                            best = Some(best.map(|p| p.max(t)).unwrap_or(t));
+                        } else if best.is_none() {
+                            best = Some(t);
+                        }
+                    }
+                }
+            }
+            self.cached_cpu_temp = best.map(|t| t.round() as u32);
+        }
+        self.sample_counter = self.sample_counter.wrapping_add(1);
+        self.cached_cpu_temp
+    }
+
+    /// Collects a lightweight snapshot of CPU %, CPU temp, RAM (used/free/total GB), and process count.
     pub fn collect_snapshot(&mut self) -> SystemSnapshot {
         self.system.refresh_cpu_usage();
         self.system.refresh_memory();
@@ -132,12 +173,14 @@ impl SystemMonitor {
         };
 
         let cpu_percent = round1(self.system.global_cpu_usage().clamp(0.0, 100.0));
+        let cpu_temp_celsius = self.sample_cpu_temp();
         let process_count = self.system.processes().len();
         let cpu_cores = self.system.cpus().len();
         let gpu = sample_gpu();
 
         SystemSnapshot {
             cpu_percent,
+            cpu_temp_celsius,
             ram_used_gb: used_gb,
             ram_free_gb: free_gb,
             ram_total_gb: total_gb,
@@ -156,6 +199,7 @@ impl SystemMonitor {
             None => MetricsDelta {
                 tick_count,
                 cpu_percent: Some(current.cpu_percent),
+                cpu_temp_celsius: current.cpu_temp_celsius,
                 ram_used_gb: Some(current.ram_used_gb),
                 ram_free_gb: Some(current.ram_free_gb),
                 ram_total_gb: Some(current.ram_total_gb),
@@ -168,6 +212,9 @@ impl SystemMonitor {
                 tick_count,
                 cpu_percent: (current.cpu_percent != prev.cpu_percent)
                     .then_some(current.cpu_percent),
+                cpu_temp_celsius: (current.cpu_temp_celsius != prev.cpu_temp_celsius)
+                    .then_some(current.cpu_temp_celsius)
+                    .flatten(),
                 ram_used_gb: (current.ram_used_gb != prev.ram_used_gb)
                     .then_some(current.ram_used_gb),
                 ram_free_gb: (current.ram_free_gb != prev.ram_free_gb)

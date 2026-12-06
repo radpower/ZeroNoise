@@ -654,6 +654,42 @@ if ($items.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($items) -C
         }
         None
     }
+
+    pub fn apply_exact_display_mode(
+        device_name: &str,
+        width: u32,
+        height: u32,
+        hz: u32,
+    ) -> Result<(), String> {
+        let wide_dev = to_wide(device_name);
+        unsafe {
+            let mut mode = DEVMODEW {
+                dmSize: std::mem::size_of::<DEVMODEW>() as u16,
+                ..Default::default()
+            };
+            if EnumDisplaySettingsW(PCWSTR(wide_dev.as_ptr()), ENUM_CURRENT_SETTINGS, &mut mode)
+                .as_bool()
+            {
+                mode.dmPelsWidth = width;
+                mode.dmPelsHeight = height;
+                mode.dmDisplayFrequency = hz;
+                mode.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+
+                let res = ChangeDisplaySettingsExW(
+                    PCWSTR(wide_dev.as_ptr()),
+                    Some(&mode),
+                    None,
+                    CDS_TYPE(0),
+                    None,
+                );
+                if res == DISP_CHANGE_SUCCESSFUL {
+                    return Ok(());
+                }
+                return Err(format!("ChangeDisplaySettingsExW returned {}", res.0));
+            }
+        }
+        Err("Could not read current display mode.".to_string())
+    }
 }
 
 #[cfg(not(windows))]
@@ -690,9 +726,28 @@ mod win_display {
     pub fn restore_game_display_override() -> Option<String> {
         None
     }
+
+    pub fn apply_exact_display_mode(
+        _device_name: &str,
+        _width: u32,
+        _height: u32,
+        _hz: u32,
+    ) -> Result<(), String> {
+        Err("Windows only.".to_string())
+    }
+}
+
+pub fn current_saved_display_recovery() -> Option<crate::recovery::RecoveredDisplayMode> {
+    let slot = saved_display_slot().lock().unwrap_or_else(|e| e.into_inner());
+    slot.as_ref().map(|s| crate::recovery::RecoveredDisplayMode {
+        device_name: s.device_name.clone(),
+        width: s.width,
+        height: s.height,
+        hz: s.hz,
+    })
 }
 
 pub use win_display::{
-    apply_game_display_override, list_connected_devices, list_displays, list_primary_display_modes,
-    restore_game_display_override, set_display_refresh_rate,
+    apply_exact_display_mode, apply_game_display_override, list_connected_devices, list_displays,
+    list_primary_display_modes, restore_game_display_override, set_display_refresh_rate,
 };

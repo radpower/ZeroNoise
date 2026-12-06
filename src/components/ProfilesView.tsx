@@ -1,18 +1,29 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import {
+  AlertTriangle,
   Camera,
   Check,
   Copy,
   Download,
+  Globe,
+  Keyboard,
+  Monitor,
   Plus,
+  RotateCcw,
+  Sparkles,
   Trash2,
   Upload,
   User,
 } from "lucide-react";
 import { resizeImageFileToDataUrl } from "../utils/imageResize";
+import { useI18n } from "../i18n";
 import type {
   AppPreferences,
+  HotkeySettings,
+  HotkeyStatusSnapshot,
+  MonitorTargetInfo,
   ProfilesStateSnapshot,
 } from "../types/system";
 
@@ -21,7 +32,39 @@ type SettingsSubTab = "general" | "overlay" | "profiles";
 interface ProfilesViewProps {
   profilesState: ProfilesStateSnapshot | null;
   onStateChange: (snapshot: ProfilesStateSnapshot) => void;
+  onOpenOnboarding?: () => void;
   onNotify: (kind: "success" | "info" | "error", text: string) => void;
+}
+
+const DEFAULT_HOTKEYS: HotkeySettings = {
+  toggleOverlay: "Ctrl+Alt+G",
+  toggleFocus: "Ctrl+Alt+F",
+  toggleCrosshair: "Ctrl+Alt+C",
+};
+
+function formatRecordedKey(e: KeyboardEvent): string | null {
+  if (["Control", "Alt", "Shift", "Meta"].includes(e.key)) return null;
+  const parts: string[] = [];
+  if (e.ctrlKey) parts.push("Ctrl");
+  if (e.altKey) parts.push("Alt");
+  if (e.shiftKey) parts.push("Shift");
+
+  let main = "";
+  if (/^F([1-9]|1[0-2])$/i.test(e.key)) {
+    main = e.key.toUpperCase();
+  } else if (/^[a-z0-9]$/i.test(e.key)) {
+    main = e.key.toUpperCase();
+  } else if (e.code.startsWith("Numpad") && e.code.length === 7) {
+    main = `Num${e.code.slice(6)}`;
+  } else if (["Insert", "Delete", "Home", "End", "PageUp", "PageDown"].includes(e.key)) {
+    main = e.key;
+  } else {
+    return null;
+  }
+
+  if (parts.length === 0 && !main.startsWith("F")) return null;
+  parts.push(main);
+  return parts.join("+");
 }
 
 const ACCENTS: { id: string; dot: string; ring: string }[] = [
@@ -38,8 +81,10 @@ const isTauriRuntime = () =>
 export function ProfilesView({
   profilesState,
   onStateChange,
+  onOpenOnboarding,
   onNotify,
 }: ProfilesViewProps) {
+  const { t } = useI18n();
   const [subTab, setSubTab] = useState<SettingsSubTab>("general");
   const identity = profilesState?.identity;
   const [usernameInput, setUsernameInput] = useState(
@@ -47,6 +92,9 @@ export function ProfilesView({
   );
   const [savingIdentity, setSavingIdentity] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
+  const [monitors, setMonitors] = useState<MonitorTargetInfo[]>([]);
+  const [hotkeyStatus, setHotkeyStatus] = useState<HotkeyStatusSnapshot | null>(null);
+  const [recordingHotkey, setRecordingHotkey] = useState<keyof HotkeySettings | null>(null);
 
   const [newName, setNewName] = useState("");
   const [newDesc, setNewDesc] = useState("");
@@ -58,6 +106,57 @@ export function ProfilesView({
   const profiles = profilesState?.profiles ?? [];
   const activeId = profilesState?.activeProfileId ?? "";
   const prefs = profilesState?.preferences;
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let active = true;
+    invoke<MonitorTargetInfo[]>("list_monitor_targets")
+      .then((list) => {
+        if (active) setMonitors(list);
+      })
+      .catch(() => {});
+    invoke<HotkeyStatusSnapshot>("get_hotkey_status")
+      .then((st) => {
+        if (active) setHotkeyStatus(st);
+      })
+      .catch(() => {});
+
+    let unlisten: (() => void) | null = null;
+    listen<HotkeyStatusSnapshot>("hotkey-status-changed", (ev) => {
+      if (active) setHotkeyStatus(ev.payload);
+    }).then((fn) => {
+      if (active) unlisten = fn;
+      else fn();
+    });
+
+    return () => {
+      active = false;
+      unlisten?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!recordingHotkey || !prefs) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        setRecordingHotkey(null);
+        return;
+      }
+      const combo = formatRecordedKey(e);
+      if (!combo) return;
+      const currentHotkeys: HotkeySettings = {
+        ...DEFAULT_HOTKEYS,
+        ...(prefs.hotkeys ?? {}),
+        [recordingHotkey]: combo,
+      };
+      setRecordingHotkey(null);
+      handleUpdatePrefs({ hotkeys: currentHotkeys });
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [recordingHotkey, prefs]);
 
   const saveIdentity = async (
     nextUsername: string,
@@ -362,7 +461,7 @@ export function ProfilesView({
                     Launch on Windows Startup
                   </div>
                   <p className="text-[12px] text-zinc-400 mt-0.5">
-                    Automatically starts ZeroNoise when you sign into Windows.
+                    {t.settings.autostartDesc}
                   </p>
                 </div>
                 <button
@@ -592,6 +691,156 @@ export function ProfilesView({
                   />
                 </button>
               </div>
+
+              {/* Interface Language (EN / PT-PT) */}
+              <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                <div>
+                  <div className="text-[13.5px] font-medium text-zinc-100 flex items-center gap-2">
+                    <Globe className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>{t.settings.languageTitle}</span>
+                  </div>
+                  <p className="text-[12px] text-zinc-400 mt-0.5">
+                    {t.settings.languageDesc}
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg bg-white/[0.03] border border-white/[0.08] p-0.5">
+                  {(
+                    [
+                      { id: "en", label: "English" },
+                      { id: "pt", label: "Português" },
+                    ] as const
+                  ).map((l) => (
+                    <button
+                      key={l.id}
+                      type="button"
+                      onClick={() => handleUpdatePrefs({ language: l.id })}
+                      className={`px-3 py-1 rounded-md text-[11.5px] font-medium transition-colors cursor-pointer ${
+                        (prefs.language ?? "en") === l.id
+                          ? "bg-emerald-500/20 text-emerald-300"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {l.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Customizable Global Hotkeys + Conflict Detection */}
+              <div className="px-5 py-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-[13.5px] font-medium text-zinc-100 flex items-center gap-2">
+                      <Keyboard className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{t.settings.hotkeysTitle}</span>
+                    </div>
+                    <p className="text-[12px] text-zinc-400 mt-0.5">
+                      {t.settings.hotkeysDesc}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleUpdatePrefs({ hotkeys: { ...DEFAULT_HOTKEYS } })
+                    }
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-300 cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    <span>{t.settings.hotkeyReset}</span>
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2">
+                  {(
+                    [
+                      { key: "toggleOverlay" as const, label: t.settings.hotkeyOverlay },
+                      { key: "toggleFocus" as const, label: t.settings.hotkeyFocus },
+                      { key: "toggleCrosshair" as const, label: t.settings.hotkeyCrosshair },
+                    ] as const
+                  ).map((item) => {
+                    const currentHotkeys = {
+                      ...DEFAULT_HOTKEYS,
+                      ...(prefs.hotkeys ?? {}),
+                    };
+                    const binding = hotkeyStatus?.bindings.find(
+                      (b) => b.action === item.key
+                    );
+                    const isRecording = recordingHotkey === item.key;
+                    const hasConflict = binding && !binding.registered;
+
+                    return (
+                      <div
+                        key={item.key}
+                        className="flex flex-wrap items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 bg-white/[0.02] border border-white/[0.06]"
+                      >
+                        <div className="min-w-0">
+                          <div className="text-[12.5px] text-zinc-200 font-medium">
+                            {item.label}
+                          </div>
+                          {hasConflict && binding.error && (
+                            <p className="text-[11px] text-rose-400 flex items-center gap-1 mt-0.5">
+                              <AlertTriangle className="w-3 h-3 shrink-0" />
+                              <span>{binding.error}</span>
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 shrink-0">
+                          {binding && (
+                            <span
+                              className={`text-[10px] font-mono px-2 py-0.5 rounded-md border ${
+                                binding.registered
+                                  ? "bg-emerald-500/12 border-emerald-500/25 text-emerald-300"
+                                  : "bg-rose-500/15 border-rose-500/30 text-rose-300"
+                              }`}
+                            >
+                              {binding.registered
+                                ? t.settings.hotkeyRegistered
+                                : t.settings.hotkeyConflict}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRecordingHotkey(isRecording ? null : item.key)
+                            }
+                            className={`min-w-[118px] px-3 py-1.5 rounded-lg text-[11.5px] font-mono border transition-colors cursor-pointer ${
+                              isRecording
+                                ? "bg-emerald-500/20 border-emerald-400 text-emerald-200 animate-pulse"
+                                : "bg-[#09090B] border-white/[0.1] text-zinc-200 hover:border-emerald-500/40"
+                            }`}
+                          >
+                            {isRecording
+                              ? t.settings.hotkeyRecording
+                              : currentHotkeys[item.key]}
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Quick Setup Wizard launcher */}
+              {onOpenOnboarding && (
+                <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-4">
+                  <div>
+                    <div className="text-[13.5px] font-medium text-zinc-100">
+                      {t.settings.reopenOnboarding}
+                    </div>
+                    <p className="text-[12px] text-zinc-400 mt-0.5">
+                      Re-run the 3-step setup guide for language, game scan, and system restore point.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={onOpenOnboarding}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-zinc-200 transition-colors cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>{t.settings.reopenOnboarding}</span>
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -616,13 +865,15 @@ export function ProfilesView({
               {(
                 [
                   { key: "showCpu" as const, label: "Show CPU %" },
+                  { key: "showCpuTemp" as const, label: t.settings.overlayShowCpuTemp },
                   { key: "showRam" as const, label: "Show RAM GB" },
                   { key: "showGpu" as const, label: "Show GPU % & °C" },
+                  { key: "showPing" as const, label: t.settings.overlayShowPing },
                   { key: "showClock" as const, label: "Show Live Clock" },
                   { key: "compactMode" as const, label: "Compact Pill Mode" },
                 ] as const
               ).map((item) => {
-                const active = prefs.overlay[item.key];
+                const active = Boolean(prefs.overlay[item.key]);
                 return (
                   <button
                     key={item.key}
@@ -710,6 +961,40 @@ export function ProfilesView({
                 />
               </div>
             </div>
+
+            {monitors.length > 0 && (
+              <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2 text-[12px] text-zinc-300 font-medium">
+                  <Monitor className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>{t.settings.overlayMonitor}</span>
+                </div>
+                <select
+                  value={
+                    prefs.overlay.monitorIndex !== null &&
+                    prefs.overlay.monitorIndex !== undefined
+                      ? String(prefs.overlay.monitorIndex)
+                      : ""
+                  }
+                  onChange={(e) =>
+                    handleUpdatePrefs({
+                      overlay: {
+                        ...prefs.overlay,
+                        monitorIndex:
+                          e.target.value === "" ? null : Number(e.target.value),
+                      },
+                    })
+                  }
+                  className="px-3 py-1.5 rounded-lg bg-[#09090B] border border-white/[0.1] text-[12px] text-zinc-200 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
+                >
+                  <option value="">{t.crosshair.primaryAuto}</option>
+                  {monitors.map((m) => (
+                    <option key={m.index} value={String(m.index)}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
           </div>
 
           {/* Auto-RAM Guard & GPU Thermal Alert */}

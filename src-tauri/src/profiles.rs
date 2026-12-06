@@ -42,11 +42,17 @@ pub struct OverlaySettings {
     #[serde(default)]
     pub show_clock: bool,
     #[serde(default)]
+    pub show_cpu_temp: bool,
+    #[serde(default)]
+    pub show_ping: bool,
+    #[serde(default)]
     pub compact_mode: bool,
     #[serde(default = "default_opacity")]
     pub opacity: u8,
     #[serde(default = "default_overlay_position")]
     pub position: String, // "top-center" | "top-left" | "top-right" | "bottom-center"
+    #[serde(default)]
+    pub monitor_index: Option<usize>,
 }
 
 fn default_true() -> bool {
@@ -66,9 +72,12 @@ impl Default for OverlaySettings {
             show_ram: true,
             show_gpu: true,
             show_clock: false,
+            show_cpu_temp: false,
+            show_ping: false,
             compact_mode: false,
             opacity: 95,
             position: "top-center".to_string(),
+            monitor_index: None,
         }
     }
 }
@@ -143,6 +152,8 @@ pub struct CrosshairSettings {
     pub t_style_top_missing: bool,
     #[serde(default = "default_ch_preset")]
     pub preset_name: String,
+    #[serde(default)]
+    pub monitor_index: Option<usize>,
 }
 
 fn default_ch_style() -> String {
@@ -181,6 +192,39 @@ fn default_ch_preset() -> String {
 fn default_accent_theme() -> String {
     "emerald".to_string()
 }
+fn default_language() -> String {
+    "en".to_string()
+}
+fn default_hotkey_overlay() -> String {
+    "Ctrl+Alt+G".to_string()
+}
+fn default_hotkey_focus() -> String {
+    "Ctrl+Alt+F".to_string()
+}
+fn default_hotkey_crosshair() -> String {
+    "Ctrl+Alt+C".to_string()
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HotkeySettings {
+    #[serde(default = "default_hotkey_overlay")]
+    pub toggle_overlay: String,
+    #[serde(default = "default_hotkey_focus")]
+    pub toggle_focus: String,
+    #[serde(default = "default_hotkey_crosshair")]
+    pub toggle_crosshair: String,
+}
+
+impl Default for HotkeySettings {
+    fn default() -> Self {
+        Self {
+            toggle_overlay: default_hotkey_overlay(),
+            toggle_focus: default_hotkey_focus(),
+            toggle_crosshair: default_hotkey_crosshair(),
+        }
+    }
+}
 
 impl Default for CrosshairSettings {
     fn default() -> Self {
@@ -203,6 +247,7 @@ impl Default for CrosshairSettings {
             offset_y: 0,
             t_style_top_missing: false,
             preset_name: default_ch_preset(),
+            monitor_index: None,
         }
     }
 }
@@ -231,6 +276,12 @@ pub struct AppPreferences {
     pub privacy_mode: bool,
     #[serde(default)]
     pub reduced_motion: bool,
+    #[serde(default)]
+    pub hotkeys: HotkeySettings,
+    #[serde(default = "default_language")]
+    pub language: String,
+    #[serde(default)]
+    pub onboarding_completed: bool,
 }
 
 impl Default for AppPreferences {
@@ -248,6 +299,9 @@ impl Default for AppPreferences {
             crosshair: CrosshairSettings::default(),
             privacy_mode: false,
             reduced_motion: false,
+            hotkeys: HotkeySettings::default(),
+            language: default_language(),
+            onboarding_completed: false,
         }
     }
 }
@@ -454,7 +508,14 @@ impl ProfileManager {
             }
         };
 
-        preferences.start_with_windows = read_windows_autostart();
+        // Auto-migrate legacy HKCU\...\Run\ZeroNoise entry to Task Scheduler on upgrade
+        #[cfg(not(test))]
+        {
+            if !read_windows_autostart() && has_legacy_run_key() {
+                let _ = set_windows_autostart(true, preferences.start_minimized);
+            }
+            preferences.start_with_windows = read_windows_autostart();
+        }
         preferences.polling_interval_ms = preferences.polling_interval_ms.clamp(1000, 5000);
 
         let mgr = Self {
@@ -689,7 +750,14 @@ impl ProfileManager {
         ) {
             next.accent_theme = "emerald".to_string();
         }
-        set_windows_autostart(next.start_with_windows, next.start_minimized)?;
+        if !matches!(next.language.as_str(), "en" | "pt") {
+            next.language = "en".to_string();
+        }
+        if next.start_with_windows != self.preferences.start_with_windows
+            || (next.start_with_windows && next.start_minimized != self.preferences.start_minimized)
+        {
+            set_windows_autostart(next.start_with_windows, next.start_minimized)?;
+        }
         self.preferences = next.clone();
         self.persist();
         Ok(next)
@@ -714,7 +782,11 @@ impl ProfileManager {
 }
 
 #[cfg(windows)]
-fn read_windows_autostart() -> bool {
+const AUTOSTART_TASK_NAME: &str = "ZeroNoiseAutostart";
+
+#[cfg(windows)]
+#[allow(dead_code)]
+fn has_legacy_run_key() -> bool {
     use winreg::enums::HKEY_CURRENT_USER;
     use winreg::RegKey;
 
@@ -726,35 +798,142 @@ fn read_windows_autostart() -> bool {
 }
 
 #[cfg(windows)]
-fn set_windows_autostart(enable: bool, start_minimized: bool) -> Result<(), String> {
-    use std::io::ErrorKind;
+fn cleanup_legacy_run_key() {
     use winreg::enums::{HKEY_CURRENT_USER, KEY_SET_VALUE};
     use winreg::RegKey;
 
     let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let subkey = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+    if let Ok(key) = hkcu.open_subkey_with_flags(
+        r"SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+        KEY_SET_VALUE,
+    ) {
+        let _ = key.delete_value("ZeroNoise");
+    }
+}
+
+#[cfg(windows)]
+#[allow(dead_code)]
+fn read_windows_autostart() -> bool {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    if let Ok(out) = Command::new("schtasks.exe")
+        .args(["/Query", "/TN", AUTOSTART_TASK_NAME])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+    {
+        if out.status.success() {
+            let stdout = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+            return !stdout.contains("disabled");
+        }
+    }
+    false
+}
+
+/// Uses Windows Task Scheduler (`RunLevel = Highest`) so an elevated app with
+/// `requireAdministrator` starts cleanly at logon without being silently blocked
+/// by Windows `HKCU\...\Run` UAC filtering, and runs properly on laptop battery.
+#[cfg(windows)]
+fn set_windows_autostart(enable: bool, start_minimized: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    // Always clean up any legacy HKCU\...\Run entry so we never leave stale keys
+    cleanup_legacy_run_key();
 
     if enable {
         let exe = std::env::current_exe()
             .map_err(|e| format!("Could not resolve ZeroNoise executable path: {e}"))?;
-        let value = if start_minimized {
+        let exe_str = exe.to_string_lossy().replace('\'', "''");
+        let work_dir = exe
+            .parent()
+            .map(|p| p.to_string_lossy().replace('\'', "''"))
+            .unwrap_or_default();
+        let args_part = if start_minimized {
+            "-Argument '--minimized'"
+        } else {
+            ""
+        };
+        let wd_part = if !work_dir.is_empty() {
+            format!("-WorkingDirectory '{work_dir}'")
+        } else {
+            String::new()
+        };
+
+        let ps_script = format!(
+            "$ErrorActionPreference='Stop'; \
+             $user = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name; \
+             $action = New-ScheduledTaskAction -Execute '{exe_str}' {args_part} {wd_part}; \
+             $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user; \
+             $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType Interactive -RunLevel Highest; \
+             $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Seconds 0) -MultipleInstances IgnoreNew; \
+             Register-ScheduledTask -TaskName '{AUTOSTART_TASK_NAME}' -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null"
+        );
+
+        let ps_out = Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &ps_script,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
+
+        let mut ps_err = String::new();
+        if let Ok(out) = ps_out {
+            if out.status.success() {
+                return Ok(());
+            }
+            ps_err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        }
+
+        // Fallback to schtasks.exe directly if PowerShell ScheduledTasks module is restricted
+        let tr = if start_minimized {
             format!("\"{}\" --minimized", exe.display())
         } else {
             format!("\"{}\"", exe.display())
         };
-        let (key, _) = hkcu
-            .create_subkey(subkey)
-            .map_err(|e| format!("Failed to open startup Registry key: {e}"))?;
-        key.set_value("ZeroNoise", &value)
-            .map_err(|e| format!("Failed to configure Windows startup: {e}"))?;
-    } else if let Ok(key) = hkcu.open_subkey_with_flags(subkey, KEY_SET_VALUE) {
-        match key.delete_value("ZeroNoise") {
-            Ok(()) => {}
-            Err(e) if e.kind() == ErrorKind::NotFound => {}
-            Err(e) => return Err(format!("Failed to remove Windows startup entry: {e}")),
+        let out = Command::new("schtasks.exe")
+            .args([
+                "/Create",
+                "/F",
+                "/TN",
+                AUTOSTART_TASK_NAME,
+                "/SC",
+                "ONLOGON",
+                "/RL",
+                "HIGHEST",
+                "/TR",
+                &tr,
+            ])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output()
+            .map_err(|e| format!("Failed to register Windows startup task: {e}"))?;
+
+        if !out.status.success() {
+            let st_err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let detail = if !st_err.is_empty() { st_err } else { ps_err };
+            return Err(format!(
+                "Failed to configure Task Scheduler autostart (requires Administrator privileges): {detail}"
+            ));
         }
+    } else {
+        let _ = Command::new("schtasks.exe")
+            .args(["/Delete", "/TN", AUTOSTART_TASK_NAME, "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .output();
     }
     Ok(())
+}
+
+#[cfg(not(windows))]
+fn has_legacy_run_key() -> bool {
+    false
 }
 
 #[cfg(not(windows))]
@@ -765,4 +944,47 @@ fn read_windows_autostart() -> bool {
 #[cfg(not(windows))]
 fn set_windows_autostart(_enable: bool, _start_minimized: bool) -> Result<(), String> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn profile_crud_and_clamping() {
+        let tmp = std::env::temp_dir().join(format!("zn-prof-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+
+        let mut mgr = ProfileManager::new(Some(tmp.clone()));
+        assert!(mgr.snapshot().profiles.len() >= 3);
+
+        let created = mgr
+            .create_profile(
+                "Ranked CS2".into(),
+                Some("Low latency".into()),
+                Some("cyan".into()),
+                default_targets(),
+                GamingBoostConfig::default(),
+            )
+            .unwrap();
+        assert_eq!(created.name, "Ranked CS2");
+        assert_eq!(mgr.snapshot().active_profile_id, created.id);
+
+        let ch = mgr.update_crosshair(CrosshairSettings {
+            opacity: 250,
+            line_length: 99,
+            offset_x: 999,
+            ..CrosshairSettings::default()
+        });
+        assert_eq!(ch.opacity, 100);
+        assert_eq!(ch.line_length, 40);
+        assert_eq!(ch.offset_x, 200);
+
+        let json = mgr.export_profile_json(&created.id).unwrap();
+        let imported = mgr.import_profile_json(&json).unwrap();
+        assert_ne!(imported.id, created.id);
+
+        mgr.delete_profile(&imported.id).unwrap();
+        let _ = fs::remove_dir_all(&tmp);
+    }
 }

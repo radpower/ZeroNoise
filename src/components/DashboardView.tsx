@@ -233,6 +233,10 @@ export function DashboardView({
               {metrics && (
                 <span className="text-[11px] font-mono text-zinc-500">
                   {metrics.cpuCores} threads
+                  {metrics.cpuTempCelsius !== null &&
+                  metrics.cpuTempCelsius !== undefined
+                    ? ` · ${metrics.cpuTempCelsius}°C`
+                    : ""}
                 </span>
               )}
             </div>

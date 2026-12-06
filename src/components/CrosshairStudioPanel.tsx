@@ -11,7 +11,12 @@ import {
   Upload,
 } from "lucide-react";
 import { CrosshairSvg, DEFAULT_CROSSHAIR } from "./CrosshairSvg";
-import type { CrosshairSettings, ProfilesStateSnapshot } from "../types/system";
+import { useI18n } from "../i18n";
+import type {
+  CrosshairSettings,
+  MonitorTargetInfo,
+  ProfilesStateSnapshot,
+} from "../types/system";
 
 interface SliderRowProps {
   label: string;
@@ -199,12 +204,21 @@ export function CrosshairStudioPanel({
   onProfilesStateChange,
   onNotify,
 }: CrosshairStudioPanelProps) {
+  const { t } = useI18n();
   const [local, setLocal] = useState<CrosshairSettings>(() =>
     crosshair ? { ...DEFAULT_CROSSHAIR, ...crosshair } : DEFAULT_CROSSHAIR
   );
+  const [monitors, setMonitors] = useState<MonitorTargetInfo[]>([]);
   const [previewBg, setPreviewBg] = useState<"dark" | "bright" | "dust" | "grid">(
     "dark"
   );
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    invoke<MonitorTargetInfo[]>("list_monitor_targets")
+      .then((list) => setMonitors(list))
+      .catch(() => {});
+  }, []);
   const [shareCode, setShareCode] = useState("");
   const [importOpen, setImportOpen] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
@@ -494,6 +508,37 @@ export function CrosshairStudioPanel({
               </button>
             ))}
           </div>
+
+          {/* Target Monitor Selector (Multi-Monitor) */}
+          {monitors.length > 0 && (
+            <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] space-y-1.5">
+              <div className="text-[11px] uppercase tracking-wider text-zinc-500">
+                {t.crosshair.targetMonitor}
+              </div>
+              <select
+                value={
+                  current.monitorIndex !== null &&
+                  current.monitorIndex !== undefined
+                    ? String(current.monitorIndex)
+                    : ""
+                }
+                onChange={(e) =>
+                  patch({
+                    monitorIndex:
+                      e.target.value === "" ? null : Number(e.target.value),
+                  })
+                }
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#09090B] border border-white/[0.1] text-[12px] text-zinc-200 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
+              >
+                <option value="">{t.crosshair.primaryAuto}</option>
+                {monitors.map((m) => (
+                  <option key={m.index} value={String(m.index)}>
+                    {m.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
 
           {/* Style Selector */}
           <div className="rounded-xl p-3 bg-white/[0.02] border border-white/[0.06] space-y-2">

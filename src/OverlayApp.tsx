@@ -11,7 +11,9 @@ import {
   Loader2,
   MemoryStick,
   Sparkles,
+  Thermometer,
   Volume2,
+  Wifi,
   X,
 } from "lucide-react";
 import { ZeroNoiseLogo } from "./components/ZeroNoiseLogo";
@@ -57,6 +59,32 @@ export function OverlayApp() {
   const [trimming, setTrimming] = useState(false);
   const [switchingAudio, setSwitchingAudio] = useState(false);
   const [flashMsg, setFlashMsg] = useState<string | null>(null);
+  const [livePingMs, setLivePingMs] = useState<number | null>(null);
+
+  useEffect(() => {
+    if (!overlayCfg.showPing) {
+      setLivePingMs(null);
+      return;
+    }
+    if (!isTauriRuntime()) {
+      setLivePingMs(18);
+      return;
+    }
+    let active = true;
+    const pollPing = () => {
+      invoke<number | null>("quick_ping_ms")
+        .then((ms) => {
+          if (active) setLivePingMs(ms);
+        })
+        .catch(() => {});
+    };
+    pollPing();
+    const id = window.setInterval(pollPing, 4000);
+    return () => {
+      active = false;
+      window.clearInterval(id);
+    };
+  }, [overlayCfg.showPing]);
 
   useEffect(() => {
     document.documentElement.classList.add("overlay-mode");
@@ -294,6 +322,36 @@ export function OverlayApp() {
             <div className="flex items-center gap-1 text-zinc-200" title="CPU">
               <Cpu className="w-3 h-3 text-emerald-400" />
               <span>{metrics ? `${metrics.cpuPercent.toFixed(0)}%` : "—"}</span>
+            </div>
+          )}
+
+          {overlayCfg.showCpuTemp &&
+            metrics?.cpuTempCelsius !== null &&
+            metrics?.cpuTempCelsius !== undefined && (
+              <div
+                className={`flex items-center gap-1 ${
+                  metrics.cpuTempCelsius >= 85
+                    ? "text-rose-400"
+                    : "text-amber-300"
+                }`}
+                title="CPU Temperature"
+              >
+                <Thermometer className="w-3 h-3" />
+                <span>{metrics.cpuTempCelsius}°C</span>
+              </div>
+            )}
+
+          {overlayCfg.showPing && (
+            <div
+              className={`flex items-center gap-1 ${
+                livePingMs !== null && livePingMs > 90
+                  ? "text-amber-300"
+                  : "text-cyan-300"
+              }`}
+              title="Live Ping (1.1.1.1)"
+            >
+              <Wifi className="w-3 h-3" />
+              <span>{livePingMs !== null ? `${livePingMs}ms` : "—"}</span>
             </div>
           )}
 

@@ -53,6 +53,7 @@ import type {
   CleanCategoryInfo,
   CleanExecutionResult,
   ConfigBackupsOverview,
+  RestoreBackupResult,
   DiskDriveInfo,
   DisplayMonitorInfo,
   DnsBenchmarkItem,
@@ -487,6 +488,36 @@ export function ToolsView({
       }
     } catch (err) {
       onNotify("error", typeof err === "string" ? err : "Could not add folder.");
+    }
+  };
+
+  const [restoringArchive, setRestoringArchive] = useState<string | null>(null);
+
+  const handleRestoreArchive = async (fileName: string) => {
+    if (!isTauriRuntime() || restoringArchive) return;
+    const confirmed = window.confirm(
+      `Restore '${fileName}'?\n\nZeroNoise will automatically create a pre-restore safety snapshot of your current config folder first.`
+    );
+    if (!confirmed) return;
+    setRestoringArchive(fileName);
+    try {
+      const res = await invoke<RestoreBackupResult>("restore_config_backup", {
+        fileName,
+      });
+      setBackups(res.overview);
+      onNotify(
+        "success",
+        res.safetyBackupFile
+          ? `Restored to ${res.restoredTo} (safety snapshot: ${res.safetyBackupFile}).`
+          : `Restored backup to ${res.restoredTo}.`
+      );
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Failed to restore backup archive."
+      );
+    } finally {
+      setRestoringArchive(null);
     }
   };
 
@@ -1561,22 +1592,46 @@ export function ToolsView({
                       Saved Snapshots ({backups.archives.length})
                     </span>
                     <div className="space-y-1.5">
-                      {backups.archives.slice(0, 6).map((arc) => (
+                      {backups.archives.slice(0, 8).map((arc) => (
                         <div
                           key={arc.fileName}
                           className="rounded-xl px-3.5 py-2 bg-white/[0.02] border border-white/[0.05] flex items-center justify-between gap-3 text-[12px]"
                         >
-                          <span className="font-mono text-zinc-200 truncate">
-                            {arc.fileName}
-                          </span>
-                          <div className="flex items-center gap-3 shrink-0">
+                          <div className="min-w-0">
+                            <span className="font-mono text-zinc-200 truncate block">
+                              {arc.fileName}
+                            </span>
+                            {arc.targetName && (
+                              <span className="text-[10.5px] text-zinc-500">
+                                {arc.targetName}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 shrink-0">
                             <span className="font-mono text-zinc-500 text-[11px]">
                               {arc.sizeKb.toFixed(0)} KB
                             </span>
+                            {arc.canRestore && (
+                              <button
+                                type="button"
+                                disabled={restoringArchive === arc.fileName}
+                                onClick={() => handleRestoreArchive(arc.fileName)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 transition-colors cursor-pointer disabled:opacity-50"
+                                title="Restore backup (auto-saves a pre-restore safety snapshot first)"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                <span>
+                                  {restoringArchive === arc.fileName
+                                    ? "Restoring..."
+                                    : "Restore"}
+                                </span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleDeleteArchive(arc.fileName)}
                               className="p-1 text-zinc-500 hover:text-rose-300 cursor-pointer"
+                              title="Delete archive"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

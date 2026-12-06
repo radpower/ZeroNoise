@@ -6,7 +6,7 @@
 
 <p align="center">
   <strong>Zero background noise. Maximum gaming focus. ~0% CPU in standby.</strong><br />
-  A native Windows desktop utility built in <strong>Rust + Tauri v2</strong> combining lightweight telemetry, Game / Focus Mode (with EcoQoS &amp; Auto-Trigger), a Steam/Epic Game Library Launcher, and 100% reversible, anti-cheat-safe Windows gaming &amp; debloat tweaks.
+  A native Windows desktop utility built in <strong>Rust + Tauri v2</strong> combining lightweight hardware telemetry, Game / Focus Mode (with EcoQoS, Auto-Trigger &amp; Crash Recovery), a multi-store Game Library Launcher, Hardware Benchmarks, Crosshair Studio, Anti-Cheat Readiness, and 100% reversible Windows gaming tweaks.
 </p>
 
 <p align="center">
@@ -16,6 +16,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0ea5e9?style=flat-square" alt="Windows 10/11" />
   <img src="https://img.shields.io/badge/Core-Rust%20%2B%20Tauri%20v2-18181b?style=flat-square&logo=rust" alt="Rust + Tauri v2" />
   <img src="https://img.shields.io/badge/Anti--Cheat-100%25%20Safe-10b981?style=flat-square" alt="100% Anti-Cheat Safe" />
+  <img src="https://img.shields.io/badge/Languages-EN%20%7C%20PT-8b5cf6?style=flat-square" alt="English and Portuguese" />
   <img src="https://img.shields.io/badge/License-MIT-71717a?style=flat-square" alt="MIT License" />
 </p>
 
@@ -54,50 +55,48 @@
 
 ## Features
 
-### 1. Ultra-Light Telemetry, GPU Metrics & Gaming Health Score
-- **~0% CPU in Standby:** Closing the frameless Dark OLED window hides ZeroNoise to the Windows System Tray and blocks the Rust telemetry thread on a `Condvar` (**0 wakeups/sec**).
-- **Delta-Only CPU, RAM & GPU Polling:** Live CPU %, RAM (used/available GB), **NVIDIA NVML GPU Usage %, Temperature °C, and VRAM GB** (with automatic Registry fallback for AMD/Intel GPUs), sending only changed values over IPC.
-- **Gaming Health Score (0–100) & Rig Specs:** Live readiness gauge inspecting your core gaming settings with 1-click Fix actions.
+### 1. Ultra-Light Telemetry, Multi-Vendor GPU Metrics & Gaming Health Score
+- **~0% CPU in Standby & Single-Instance Guard:** Closing the frameless Dark OLED window hides ZeroNoise to the System Tray and blocks the Rust telemetry thread on a `Condvar` (**0 wakeups/sec**). Re-launching the app cleanly wakes the existing tray window instead of spawning duplicates.
+- **Delta-Only CPU, RAM & GPU Polling:** Live CPU %, CPU Temperature °C (when supported), RAM (used/available GB), **NVIDIA NVML** (Usage %, Temp °C, VRAM GB) and **AMD Radeon / Intel Arc live Windows PDH** GPU Usage % &amp; Dedicated VRAM metrics.
+- **Gaming Health Score (0–100) &amp; HTML PC Report:** Live readiness gauge inspecting your core gaming settings with 1-click Fix actions, full hardware specs viewer, and Stream/Privacy-aware HTML PC Report export.
 - **One-Click Standby RAM Trim:** Safely invokes Win32 `EmptyWorkingSet` across eligible background processes (strictly skipping games, system processes, and anti-cheats).
 
-### 2. Floating Mini Game Bar Overlay & Global Hotkeys
-- **Zero-Injection Game Bar (`Ctrl+Alt+G`):** Native transparent, always-on-top Tauri window showing live CPU %, RAM GB, and GPU %/°C with 1-click Focus Mode and RAM Trim controls — zero DirectX hooks or DLL injection.
-- **Instant Focus Toggle (`Ctrl+Alt+F`):** Toggle Game / Focus Mode from anywhere using zero-CPU Win32 `RegisterHotKey`.
+### 2. Floating Mini Game Bar, Crosshair Overlay Studio & Customizable Hotkeys
+- **Zero-Injection Mini Game Bar (Default `Ctrl+Alt+G`):** Transparent, always-on-top Tauri window showing live CPU %, CPU °C, RAM GB, GPU %/°C, live Ping (ms), clock, and 1-click Focus Mode / RAM Trim / Audio Switcher controls — with **Multi-Monitor target selection**.
+- **Crosshair Overlay Studio (Default `Ctrl+Alt+C`):** Full vector SVG crosshair editor with 6 Pro presets, shareable `ZNCH:` codes, zero-disk real-time preview sliders, **Multi-Monitor placement**, and **Per-Game Auto-Crosshair switching** (auto-restores on game exit).
+- **Customizable Global Hotkeys:** Rebind all system-wide shortcuts right in Settings with live **conflict detection** if another app already owns a shortcut.
 
-### 3. System Tools (Speedtester, DNS Benchmark, Cleaner & Startup Manager)
-- **Built-in Internet Speedtester:** Measures live Ping (ms), Jitter (ms), Download (Mbps), and Upload (Mbps) directly against Cloudflare Edge servers.
-- **Gaming DNS Benchmark & Switcher:** Benchmarks Cloudflare (`1.1.1.1`), Google (`8.8.8.8`), Quad9 (`9.9.9.9`), and OpenDNS with 1-click apply, Flush DNS, and instant ISP DHCP restore.
-- **Safe Temp & GPU Shader Cache Cleaner:** Scans and cleans `%TEMP%`, `C:\Windows\Temp`, DirectX Shader Cache, NVIDIA `DXCache`/`GLCache`, AMD `DxCache`/`GLCache`, and Delivery Optimization Cache while skipping locked files.
-- **Windows Startup Apps Manager:** Reversible toggle switches using official `StartupApproved\Run` flags with Safety Lock protection.
-
-### 4. Game / Focus Mode & Dynamic Boosts
+### 3. Game / Focus Mode, Dynamic Boosts & Crash Recovery
 - **Per-App Control (`Freeze` vs `EcoQoS`):**
   - **Freeze (`NtSuspendProcess` / `NtResumeProcess`):** Suspends heavy background browsers, launchers, and updaters at 0% CPU and resumes them seamlessly right where they were.
   - **EcoQoS / Efficiency Mode (`ProcessPowerThrottling` + `BELOW_NORMAL_PRIORITY_CLASS`):** Pushes apps like Discord and Spotify onto **E-Cores** without cutting voice comms or audio.
 - **Dynamic In-Game Boosts (Auto-Reverted on Exit):**
   - **0.5 ms Timer Resolution** (`NtSetTimerResolution` active only while gaming).
-  - **Auto Ultimate Performance Power Plan** (restores your previous power plan automatically).
-  - **Auto Standby RAM Trim** on activation.
-  - **Optional Pause of Noisy Disk Services** (`WSearch` and `SysMain`, automatically restarted on exit).
-- **Auto-Trigger by `.exe`:** Lightweight Win32 `CreateToolhelp32Snapshot` watcher (~0.15ms scan) automatically enables Focus Mode when a configured game starts and restores everything when it closes.
+  - **Auto Ultimate Performance Power Plan** &amp; optional **Auto Gaming Audio Device Switch** (restores previous settings automatically).
+  - **Auto Standby RAM Trim** &amp; optional pause of noisy disk services (`WSearch` and `SysMain`).
+- **Automatic Crash Recovery (`recovery_state.json`):** If your PC or ZeroNoise closes unexpectedly while Focus Mode is active, the next launch safely verifies PIDs and restores suspended apps, power plan, services, display resolution, and audio device automatically.
+- **Auto-Trigger by `.exe`:** Lightweight Win32 `CreateToolhelp32Snapshot` watcher (~0.15ms scan) automatically activates boosts, per-game resolution, and per-game crosshair when a game starts and restores everything when it closes.
 
-### 5. Game Library Pro (Top 100+ Famous Games DB)
-- **Steam, Epic & Riot Auto-Detection:** Scans all **Steam**, **Epic Games**, and **Riot Games** (VALORANT, League of Legends) installs with canonical deduplication, plus any custom `.exe`.
-- **Top 100+ PC Games Catalog:** Built-in database mapping the 100+ most played PC games to their exact executables (e.g. `cs2.exe`, `valorant-win64-shipping.exe`, `r5apex.exe`) and official artwork.
-- **Favorites & Per-Game Profiles:** Pin favorite titles to the top and link each game to its own local ZeroNoise boost profile.
+### 4. Multi-Store Game Library Pro (7 Launchers + Top 100+ Catalog)
+- **7-Store Auto-Detection:** Scans **Steam**, **Epic Games**, **Riot Games** (VALORANT, League of Legends), **Xbox Game Pass**, **Battle.net**, **EA App**, **Ubisoft Connect**, and **GOG**, plus any custom `.exe`.
+- **Per-Game Automation:** Assign a custom **Focus Profile**, **Auto-Resolution &amp; Hz override**, and **Auto-Crosshair Preset** per game — all restored automatically when you exit, with full **Session History** (duration, peak GPU °C, peak RAM %).
 - **De-Elevated Launch:** Launches games under your standard desktop user token via `explorer.exe` / official store launchers for seamless anti-cheat compatibility.
 
-### 6. Local User Identity, Profiles & Signed Auto-Updater
-- **Customizable Identity:** Set your own username and custom avatar photo directly in the title bar popover, stored 100% locally.
-- **Unlimited Local Profiles:** Switch presets in one click, create custom profiles, and export/import profile JSONs.
-- **Signed In-App Auto-Updater:** Custom Dark OLED NSIS installer (`ZeroNoise_*_x64-setup.exe`) with Minisign-verified GitHub Releases updates right inside the app.
+### 5. Dedicated Full Hardware Benchmark Suite & Game FPS Estimator
+- **Native Rust Benchmarks:** CPU Single-Core &amp; Multi-Core, RAM Read/Write/Copy GB/s + Randomized 64MB Latency (ns), Storage Sequential Read/Write &amp; 4K Random IOPS, and 3D GPU WebGL stress with persistent AppData history (`records.json`).
+- **Game Benchmark Modal:** VRAM-aware FPS estimator across popular competitive and AAA titles at 1080p, 1440p, and 4K.
 
-### 7. Surgical & 100% Reversible Gaming & Debloat Tweaks
-- **Mandatory Safety Backup:** One-click **Windows Restore Point** (`Checkpoint-Computer`) directly at the top of the panel.
-- **16 Live-Inspected Registry Tweaks** (`winreg`, every toggle reads real Registry state and reverts cleanly):
-  - **Gaming:** Disable Xbox Game DVR, MMCSS Gaming Priority & Disable Network Throttling, Disable Mouse Acceleration (1:1 Raw Feel), Enable Windows Game Mode & HAGS, Disable Nagle's Algorithm (`TCPNoDelay`), Disable Windows Update P2P Upload, Disable Sticky Keys (Shift 5x), Disable Audio Ducking, Optimize Fullscreen Behavior & Hide Game Bar Tips.
-  - **Privacy & System:** Disable Windows Telemetry, Disable Bing Search & Start Menu Ads, Disable Taskbar Widgets & Copilot (official Win11 24H2+ policy), Disable Background UWP Apps, Disable Transparency Effects (Acrylic/Mica), Disable Window & Taskbar Animations, Permanent Ultimate Performance Power Plan.
-- **Curated Appx Bloatware Cleanup:** Strict backend allowlist (`Clipchamp`, `BingNews`, `BingWeather`, `Solitaire`, `Cortana`, `BingSearch`, `Tips`, `Feedback Hub`, `Microsoft 365 Promo Hub`).
+### 6. System, Network, Input & Security Tools
+- **Network Diagnostics:** Built-in Cloudflare Edge Speedtester, **Bufferbloat** &amp; NIC Link Diagnostics, Bandwidth Hogs scanner, Game Server Ping monitor, and Gaming DNS Benchmark &amp; Switcher.
+- **Anti-Cheat &amp; Security Readiness:** Checks TPM 2.0, Secure Boot, HVCI, VBS, DMA protection, Read-Only Hardware IDs viewer, and Windows Crash Event Viewer.
+- **Config Backup &amp; 1-Click Restore:** Auto-discovers CS2, VALORANT, Apex, Fortnite &amp; R6 config folders, creates local ZIP snapshots, and supports **1-Click Restore** with an automatic pre-restore safety snapshot.
+- **Peripheral &amp; Display Suite:** Monitor Refresh Rate Switcher &amp; Display Test Modal, S.M.A.R.T. Disk Lifespan Health, Safe Temp &amp; GPU Shader Cache Cleaner, Windows Startup Manager, Power Plan Manager, **Winget Apps &amp; Runtimes Updater**, Aim/Reflex &amp; Sens Converter, Keyboard NKRO &amp; Mouse Polling/Chatter testers.
+
+### 7. Localization, Onboarding, Themes & Signed Auto-Updater
+- **English &amp; Portuguese (PT-PT):** Live UI language switcher plus bilingual NSIS installer.
+- **Quick Setup Wizard:** 3-step first-launch onboarding for language, OLED accent theme, game library scan, and Windows Restore Point.
+- **Reliable Elevated Autostart:** Registers Windows startup via **Task Scheduler (`RunLevel Highest`)** so elevated ZeroNoise launches reliably at logon without UAC blocking.
+- **Native Discord Rich Presence (Local IPC), Stream/Privacy Mode, OLED Accent Themes, Reduced Motion Mode &amp; Minisign-verified GitHub Auto-Updater.**
 
 ---
 
@@ -107,7 +106,7 @@ ZeroNoise is engineered to stay **100% compliant with every major anti-cheat** (
 - **Never** opens handles to game executables or anti-cheat processes.
 - **Never** injects DLLs, hooks APIs, or modifies game memory.
 - **Never** touches `bcdedit`, kernel security mitigations, Windows Defender, Windows Update, Edge WebView2, or core Microsoft Store / Xbox services.
-- **Hard-coded Safety Lock** prevents suspending critical Windows processes (`csrss.exe`, `lsass.exe`, `dwm.exe`, `explorer.exe`, `svchost.exe`, etc.) and automatically restores every managed process and boost on exit.
+- **Hard-coded Safety Lock** prevents suspending critical Windows processes (`csrss.exe`, `lsass.exe`, `dwm.exe`, `explorer.exe`, `svchost.exe`, etc.) and automatically restores every managed process and boost on exit or crash recovery.
 
 ---
 
@@ -117,11 +116,12 @@ ZeroNoise is engineered to stay **100% compliant with every major anti-cheat** (
 | :--- | :--- |
 | **Core / Backend** | Rust, Tauri v2, `sysinfo`, `windows`, `libloading`, `winreg`, `tauri-plugin-updater`, `tauri-plugin-process`, `tauri-plugin-shell` |
 | **Frontend** | React 19, TypeScript, Tailwind CSS v4, Lucide Icons, `Space Grotesk` + `Plus Jakarta Sans` + `JetBrains Mono` |
-| **Installer & Distribution** | Custom Dark OLED NSIS Installer (`LZMA`), Minisign-verified GitHub Releases |
+| **Quality &amp; CI/CD** | GitHub Actions CI (`tsc`, `vite build`, `npm test`, `cargo test`, `cargo clippy`), strict CSP, React Error Boundaries |
+| **Installer &amp; Distribution** | Custom Dark OLED NSIS Installer (`LZMA`, EN/PT), Minisign-verified GitHub Releases (+ optional Authenticode CI hook) |
 
 ---
 
-## Building from Source
+## Building & Testing from Source
 
 ### Prerequisites
 - Windows 10 / 11 (x64)
@@ -134,6 +134,11 @@ npm install
 
 # Run in development mode
 npm run tauri dev
+
+# Run verification suite (TypeScript, frontend tests & Rust unit tests)
+npm run build
+npm test
+$env:ZERONOISE_NO_UAC_MANIFEST="1"; cargo test --manifest-path src-tauri/Cargo.toml
 
 # Build optimized release binary (.exe + NSIS installer with LTO)
 npm run tauri build

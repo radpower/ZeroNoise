@@ -17,8 +17,10 @@ mod power;
 mod process_control;
 mod profiles;
 mod records;
+mod recovery;
 mod safety;
 mod security;
+mod single_instance;
 mod specs;
 mod startup;
 mod storage;
@@ -28,11 +30,12 @@ use audio::{AudioDeviceInfo, AudioSessionInfo};
 use auto_trigger::{
     start_auto_trigger_watcher, AutoTriggerController, AutoTriggerStatus, PickedExecutable,
 };
-use backups::ConfigBackupsOverview;
+use backups::{ConfigBackupsOverview, RestoreBackupResult};
 use benchmark::HardwareBenchSuiteResult;
 use discord_rpc::{DiscordRpcController, DiscordRpcStatus};
 use power::PowerManagerState;
 use records::{FullBenchmarkRecord, SpeedtestHistoryEntry, UserRecordsData, UserRecordsManager};
+use recovery::{RecoveryManager, RecoveryReport};
 use security::{CrashEventEntry, SecurityReadinessReport};
 use cleaner::{CleanCategoryInfo, CleanExecutionResult};
 use debloat::{AppxPackageInfo, AppxRemovalResult, DebloatTweakStatus, RestorePointResult};
@@ -41,7 +44,8 @@ use famous_games::FamousGameCatalogItem;
 use games::{GameEntry, GameLibraryManager, GameSessionRecord, PickedGameExecutable, ScanGamesResult};
 use gaming_boost::{GamingBoostConfig, GamingBoostManager, GamingBoostStatus};
 use hotkeys::{
-    start_global_hotkeys, HOTKEY_TOGGLE_CROSSHAIR, HOTKEY_TOGGLE_FOCUS, HOTKEY_TOGGLE_OVERLAY,
+    HotkeyController, HotkeyStatusSnapshot, HOTKEY_TOGGLE_CROSSHAIR, HOTKEY_TOGGLE_FOCUS,
+    HOTKEY_TOGGLE_OVERLAY,
 };
 use monitor::{MetricsDelta, ProcessBandwidthItem, RamTrimResult, SystemMonitor, SystemSnapshot};
 use network::{
@@ -277,19 +281,48 @@ fn hide_main_window_to_tray(app: &AppHandle) {
     }
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MonitorTargetInfo {
+    pub index: usize,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub is_primary: bool,
+}
+
+fn resolve_target_monitor(
+    win: &tauri::WebviewWindow,
+    monitor_index: Option<usize>,
+) -> Option<tauri::Monitor> {
+    if let Some(idx) = monitor_index {
+        if let Ok(monitors) = win.available_monitors() {
+            if let Some(m) = monitors.into_iter().nth(idx) {
+                return Some(m);
+            }
+        }
+    }
+    win.primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| win.current_monitor().ok().flatten())
+}
+
 fn apply_overlay_layout(app: &AppHandle, settings: &OverlaySettings) {
     let Some(overlay) = app.get_webview_window("overlay") else {
         return;
     };
 
-    let width: f64 = if settings.compact_mode { 390.0 } else { 584.0 };
+    let extra_pills = (settings.show_cpu_temp as u8) + (settings.show_ping as u8);
+    let width: f64 = if settings.compact_mode {
+        390.0 + (extra_pills as f64) * 58.0
+    } else {
+        584.0 + (extra_pills as f64) * 68.0
+    };
     let height: f64 = if settings.compact_mode { 46.0 } else { 54.0 };
     let _ = overlay.set_size(tauri::LogicalSize::new(width, height));
 
-    if let Ok(Some(monitor)) = overlay
-        .current_monitor()
-        .or_else(|_| overlay.primary_monitor())
-    {
+    if let Some(monitor) = resolve_target_monitor(&overlay, settings.monitor_index) {
         let scale = monitor.scale_factor();
         let mon_pos = monitor.position();
         let mon_size = monitor.size();
@@ -310,7 +343,7 @@ fn apply_overlay_layout(app: &AppHandle, settings: &OverlaySettings) {
 
 fn apply_crosshair_position(win: &tauri::WebviewWindow, ch: &CrosshairSettings) {
     let size: f64 = 260.0;
-    if let Ok(Some(monitor)) = win.primary_monitor().or_else(|_| win.current_monitor()) {
+    if let Some(monitor) = resolve_target_monitor(win, ch.monitor_index) {
         let scale = monitor.scale_factor();
         let mon_pos = monitor.position();
         let mon_size = monitor.size();
@@ -323,6 +356,155 @@ fn apply_crosshair_position(win: &tauri::WebviewWindow, ch: &CrosshairSettings) 
         let y = base_y + (mon_h - size) / 2.0 + (ch.offset_y as f64);
         let _ = win.set_position(tauri::LogicalPosition::new(x, y));
     }
+}
+
+pub(crate) fn build_preset_crosshair(base: &CrosshairSettings, preset: &str) -> CrosshairSettings {
+    let mut ch = base.clone();
+    ch.enabled = true;
+    match preset {
+        "CS2 Pro Static" => {
+            ch.style = "cross".into();
+            ch.color = "#39ff14".into();
+            ch.line_length = 8;
+            ch.line_thickness = 2;
+            ch.center_gap = 3;
+            ch.center_dot = false;
+            ch.outline_enabled = true;
+            ch.outline_thickness = 1;
+            ch.outline_opacity = 90;
+            ch.opacity = 100;
+            ch.rotation_deg = 0;
+            ch.t_style_top_missing = false;
+            ch.preset_name = preset.into();
+        }
+        "VALORANT Cyan Dot" => {
+            ch.style = "dot".into();
+            ch.color = "#00f5ff".into();
+            ch.center_dot = true;
+            ch.center_dot_size = 4;
+            ch.outline_enabled = true;
+            ch.outline_thickness = 1;
+            ch.outline_opacity = 90;
+            ch.opacity = 100;
+            ch.rotation_deg = 0;
+            ch.preset_name = preset.into();
+        }
+        "T-Shape Headshot" => {
+            ch.style = "t_shape".into();
+            ch.color = "#facc15".into();
+            ch.line_length = 9;
+            ch.line_thickness = 2;
+            ch.center_gap = 3;
+            ch.center_dot = true;
+            ch.center_dot_size = 2;
+            ch.outline_enabled = true;
+            ch.outline_thickness = 1;
+            ch.opacity = 100;
+            ch.rotation_deg = 0;
+            ch.t_style_top_missing = true;
+            ch.preset_name = preset.into();
+        }
+        "Sniper Circle + Dot" => {
+            ch.style = "circle_dot".into();
+            ch.color = "#ff2a55".into();
+            ch.line_length = 6;
+            ch.line_thickness = 2;
+            ch.center_gap = 14;
+            ch.circle_radius = 14;
+            ch.center_dot = true;
+            ch.center_dot_size = 3;
+            ch.outline_enabled = true;
+            ch.outline_thickness = 1;
+            ch.opacity = 95;
+            ch.rotation_deg = 0;
+            ch.t_style_top_missing = false;
+            ch.preset_name = preset.into();
+        }
+        "Tactical Chevron" => {
+            ch.style = "chevron".into();
+            ch.color = "#10b981".into();
+            ch.line_length = 10;
+            ch.line_thickness = 2;
+            ch.center_dot = false;
+            ch.outline_enabled = true;
+            ch.outline_thickness = 1;
+            ch.opacity = 100;
+            ch.rotation_deg = 0;
+            ch.preset_name = preset.into();
+        }
+        "Neon X-Cross" => {
+            ch.style = "x_cross".into();
+            ch.color = "#f0abfc".into();
+            ch.line_length = 9;
+            ch.line_thickness = 2;
+            ch.center_gap = 4;
+            ch.center_dot = true;
+            ch.center_dot_size = 2;
+            ch.outline_enabled = true;
+            ch.outline_thickness = 1;
+            ch.opacity = 95;
+            ch.rotation_deg = 0;
+            ch.t_style_top_missing = false;
+            ch.preset_name = preset.into();
+        }
+        _ => {
+            // "Current Custom" or any other preset: enable user's current crosshair as-is
+        }
+    }
+    ch
+}
+
+pub(crate) fn apply_game_crosshair_override(app: &AppHandle, preset: &str) {
+    let Some(profiles_state) = app.try_state::<Arc<Mutex<ProfileManager>>>() else {
+        return;
+    };
+    let Some(saved_slot) = app.try_state::<Arc<Mutex<Option<CrosshairSettings>>>>() else {
+        return;
+    };
+    let current = {
+        let pm = profiles_state.lock().unwrap_or_else(|e| e.into_inner());
+        pm.preferences().crosshair
+    };
+    {
+        let mut guard = saved_slot.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.is_none() {
+            *guard = Some(current.clone());
+        }
+    }
+    let next = build_preset_crosshair(&current, preset);
+    apply_crosshair_window(app, &next);
+    let _ = app.emit("crosshair-settings-changed", &next);
+}
+
+pub(crate) fn restore_game_crosshair_override(app: &AppHandle) {
+    let Some(saved_slot) = app.try_state::<Arc<Mutex<Option<CrosshairSettings>>>>() else {
+        return;
+    };
+    let prev = {
+        let mut guard = saved_slot.lock().unwrap_or_else(|e| e.into_inner());
+        guard.take()
+    };
+    if let Some(prev_ch) = prev {
+        apply_crosshair_window(app, &prev_ch);
+        let _ = app.emit("crosshair-settings-changed", &prev_ch);
+    }
+}
+
+pub(crate) fn sync_recovery_snapshot(app: &AppHandle) {
+    let Some(rec) = app.try_state::<Arc<RecoveryManager>>() else {
+        return;
+    };
+    if let Some(focus_state) = app.try_state::<Arc<Mutex<FocusModeManager>>>() {
+        let mgr = focus_state.lock().unwrap_or_else(|e| e.into_inner());
+        let (susp, eco) = mgr.recovery_pids();
+        rec.update_processes(mgr.is_active(), susp, eco);
+    }
+    if let Some(boost_state) = app.try_state::<Arc<Mutex<GamingBoostManager>>>() {
+        let bm = boost_state.lock().unwrap_or_else(|e| e.into_inner());
+        let (guid, svcs) = bm.recovery_snapshot();
+        rec.update_boosts(guid, svcs);
+    }
+    rec.update_display(display::current_saved_display_recovery());
 }
 
 fn apply_crosshair_window(app: &AppHandle, ch: &CrosshairSettings) {
@@ -389,7 +571,10 @@ fn switch_audio_for_focus(app: &AppHandle, enable: bool) {
             if current_default.as_deref() != Some(target_id.as_str()) {
                 {
                     let mut guard = prev_audio_state.lock().unwrap_or_else(|e| e.into_inner());
-                    *guard = current_default;
+                    *guard = current_default.clone();
+                }
+                if let Some(rec) = app.try_state::<Arc<RecoveryManager>>() {
+                    rec.update_audio(current_default);
                 }
                 let _ = audio::set_default_audio_device(&target_id);
             }
@@ -399,6 +584,9 @@ fn switch_audio_for_focus(app: &AppHandle, enable: bool) {
             let mut guard = prev_audio_state.lock().unwrap_or_else(|e| e.into_inner());
             guard.take()
         };
+        if let Some(rec) = app.try_state::<Arc<RecoveryManager>>() {
+            rec.update_audio(None);
+        }
         if let Some(prev_id) = prev {
             let _ = audio::set_default_audio_device(&prev_id);
         }
@@ -475,7 +663,10 @@ fn toggle_focus_from_background(app: &AppHandle) {
             if let Some(trig) = app_handle.try_state::<Arc<AutoTriggerController>>() {
                 let _ = app_handle.emit("auto-trigger-status", trig.clear_active_trigger());
             }
+            restore_game_crosshair_override(&app_handle);
         }
+        switch_audio_for_focus(&app_handle, !deactivated);
+        sync_recovery_snapshot(&app_handle);
         if let Some(st) = status {
             let _ = app_handle.emit("focus-status-changed", st);
         }
@@ -494,7 +685,12 @@ fn graceful_shutdown(app: &AppHandle) {
         let mut bm = boost_state.lock().unwrap_or_else(|e| e.into_inner());
         bm.revert_boost();
     }
+    switch_audio_for_focus(app, false);
+    restore_game_crosshair_override(app);
     let _ = display::restore_game_display_override();
+    if let Some(rec) = app.try_state::<Arc<RecoveryManager>>() {
+        rec.clear();
+    }
     if let Some(rpc) = app.try_state::<Arc<DiscordRpcController>>() {
         rpc.disconnect();
     }
@@ -748,9 +944,11 @@ async fn toggle_focus_mode(
         if !enable {
             let trigger_status = triggers_arc.clear_active_trigger();
             let _ = app_clone.emit("auto-trigger-status", trigger_status);
+            restore_game_crosshair_override(&app_clone);
         }
 
         switch_audio_for_focus(&app_clone, enable);
+        sync_recovery_snapshot(&app_clone);
 
         let _ = app_clone.emit("gaming-boost-status", boost_status);
         let _ = app_clone.emit("focus-status-changed", &result.status);
@@ -997,6 +1195,10 @@ fn update_app_preferences(
     polling.set_interval_ms(&app, updated_prefs.polling_interval_ms);
     apply_overlay_layout(&app, &updated_prefs.overlay);
     apply_crosshair_window(&app, &updated_prefs.crosshair);
+    if let Some(hk) = app.try_state::<Arc<HotkeyController>>() {
+        let hk_status = hk.rebind(updated_prefs.hotkeys.clone());
+        let _ = app.emit("hotkey-status-changed", &hk_status);
+    }
     if let Some(rpc) = app.try_state::<Arc<DiscordRpcController>>() {
         let rpc_enabled = updated_prefs.discord_rpc_enabled;
         let rpc_id = updated_prefs.discord_app_id.clone();
@@ -1308,6 +1510,14 @@ async fn launch_game_with_zeronoise(
             }
         }
 
+        // Apply per-game crosshair preset if configured
+        if let Some(ch_preset) = &game.crosshair_preset {
+            apply_game_crosshair_override(&app_clone, ch_preset);
+        }
+
+        switch_audio_for_focus(&app_clone, true);
+        sync_recovery_snapshot(&app_clone);
+
         games::launch_target_as_user(&game.launch_target)?;
 
         let updated_game = {
@@ -1611,6 +1821,96 @@ async fn create_config_backup(target_id: String) -> Result<ConfigBackupsOverview
     tauri::async_runtime::spawn_blocking(move || backups::create_config_backup(&target_id))
         .await
         .map_err(|e| format!("Failed to create config backup: {e}"))?
+}
+
+#[tauri::command]
+async fn restore_config_backup(file_name: String) -> Result<RestoreBackupResult, String> {
+    tauri::async_runtime::spawn_blocking(move || backups::restore_config_backup(&file_name))
+        .await
+        .map_err(|e| format!("Failed to restore config backup: {e}"))?
+}
+
+#[tauri::command]
+fn get_hotkey_status(hotkeys: State<'_, Arc<HotkeyController>>) -> HotkeyStatusSnapshot {
+    hotkeys.status()
+}
+
+#[tauri::command]
+fn get_last_recovery_report(recovery: State<'_, Arc<RecoveryManager>>) -> Option<RecoveryReport> {
+    recovery.take_last_report()
+}
+
+#[tauri::command]
+fn list_monitor_targets(app: AppHandle) -> Vec<MonitorTargetInfo> {
+    let Some(win) = app.get_webview_window("main") else {
+        return Vec::new();
+    };
+    let primary_name = win
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .and_then(|m| m.name().cloned());
+    let Ok(monitors) = win.available_monitors() else {
+        return Vec::new();
+    };
+    monitors
+        .into_iter()
+        .enumerate()
+        .map(|(index, m)| {
+            let size = m.size();
+            let raw_name = m
+                .name()
+                .cloned()
+                .unwrap_or_else(|| format!("Monitor {}", index + 1));
+            let is_primary = primary_name
+                .as_deref()
+                .map(|p| p == raw_name.as_str())
+                .unwrap_or(index == 0);
+            MonitorTargetInfo {
+                index,
+                name: format!(
+                    "Display {} ({}x{}){}",
+                    index + 1,
+                    size.width,
+                    size.height,
+                    if is_primary { " — Primary" } else { "" }
+                ),
+                width: size.width,
+                height: size.height,
+                is_primary,
+            }
+        })
+        .collect()
+}
+
+#[tauri::command]
+fn set_game_crosshair_preset(
+    app: AppHandle,
+    games: State<'_, Arc<Mutex<GameLibraryManager>>>,
+    game_id: String,
+    preset: Option<String>,
+) -> Result<Vec<GameEntry>, String> {
+    let updated = {
+        let mut lib = games.lock().unwrap_or_else(|e| e.into_inner());
+        lib.set_crosshair_preset(&game_id, preset)?
+    };
+    let _ = app.emit("games-updated", &updated);
+    Ok(updated)
+}
+
+#[tauri::command]
+async fn quick_ping_ms() -> Option<u32> {
+    tauri::async_runtime::spawn_blocking(|| {
+        use std::net::{SocketAddr, TcpStream};
+        use std::time::Instant;
+        let addr: SocketAddr = "1.1.1.1:443".parse().ok()?;
+        let t0 = Instant::now();
+        TcpStream::connect_timeout(&addr, Duration::from_millis(1200)).ok()?;
+        Some(t0.elapsed().as_millis().min(9999) as u32)
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
@@ -1969,6 +2269,11 @@ fn setup_system_tray(app: &tauri::App) -> tauri::Result<()> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // Enforce single instance: if already running (even hidden in Tray), wake it up and exit.
+    let Some(single_guard) = single_instance::acquire_single_instance() else {
+        return;
+    };
+    let single_guard = Arc::new(single_guard);
     let system_monitor = Arc::new(Mutex::new(SystemMonitor::new()));
 
     tauri::Builder::default()
@@ -1978,6 +2283,17 @@ pub fn run() {
         .manage(system_monitor.clone())
         .setup(move |app| {
             let config_dir = app.path().app_data_dir().ok();
+
+            // Run crash recovery before initializing active runtime controllers
+            let recovery_manager = Arc::new(RecoveryManager::new(config_dir.clone()));
+            let _ = recovery_manager.recover_on_startup();
+
+            // Keep single-instance guard alive for the entire app lifetime and wake main window on 2nd launch
+            single_instance::start_wakeup_listener(&single_guard, app.handle().clone(), |handle| {
+                show_main_window(handle);
+            });
+            app.manage(single_guard.clone());
+            app.manage(recovery_manager);
 
             let profile_manager = ProfileManager::new(config_dir.clone());
             let prefs = profile_manager.preferences();
@@ -2006,6 +2322,7 @@ pub fn run() {
             let games_manager = Arc::new(Mutex::new(GameLibraryManager::new(config_dir.clone())));
             let records_manager = Arc::new(Mutex::new(UserRecordsManager::new(config_dir)));
             let profiles_arc = Arc::new(Mutex::new(profile_manager));
+            let hotkey_controller = Arc::new(HotkeyController::new(prefs.hotkeys.clone()));
             let discord_rpc = Arc::new(DiscordRpcController::new(
                 prefs.discord_rpc_enabled,
                 prefs.discord_app_id.clone(),
@@ -2018,8 +2335,10 @@ pub fn run() {
             app.manage(focus_manager.clone());
             app.manage(boost_manager.clone());
             app.manage(trigger_controller.clone());
+            app.manage(hotkey_controller.clone());
             app.manage(discord_rpc.clone());
             app.manage(Arc::new(Mutex::new(None::<String>)));
+            app.manage(Arc::new(Mutex::new(None::<CrosshairSettings>)));
 
             if prefs.discord_rpc_enabled {
                 let rpc_boot = discord_rpc.clone();
@@ -2057,7 +2376,7 @@ pub fn run() {
                 focus_manager,
                 boost_manager,
             );
-            start_global_hotkeys(app.handle().clone(), |handle, hotkey_id| {
+            hotkey_controller.start(app.handle().clone(), |handle, hotkey_id| {
                 if hotkey_id == HOTKEY_TOGGLE_OVERLAY {
                     toggle_overlay_window(handle);
                 } else if hotkey_id == HOTKEY_TOGGLE_FOCUS {
@@ -2161,9 +2480,15 @@ pub fn run() {
             get_security_readiness,
             list_config_backups,
             create_config_backup,
+            restore_config_backup,
             add_custom_backup_folder,
             delete_backup_archive,
             open_backups_folder,
+            get_hotkey_status,
+            get_last_recovery_report,
+            list_monitor_targets,
+            set_game_crosshair_preset,
+            quick_ping_ms,
             scan_cleanable_junk,
             run_safe_cleanup,
             get_debloat_tweaks,

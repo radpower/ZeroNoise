@@ -153,6 +153,10 @@ impl GamingBoostManager {
             win_boost::restart_services(&to_restart);
         }
     }
+
+    pub fn recovery_snapshot(&self) -> (Option<String>, Vec<String>) {
+        (self.previous_power_guid.clone(), self.paused_services.clone())
+    }
 }
 
 pub fn apply_eco_qos(pid: u32) -> Result<(), String> {
@@ -161,6 +165,14 @@ pub fn apply_eco_qos(pid: u32) -> Result<(), String> {
 
 pub fn restore_eco_qos(pid: u32) -> Result<(), String> {
     win_boost::set_process_eco_qos(pid, false)
+}
+
+pub fn restore_power_plan_by_guid(guid: &str) -> Result<(), String> {
+    win_boost::restore_power_plan(guid)
+}
+
+pub fn restart_services_by_name(services: &[String]) {
+    win_boost::restart_services(services);
 }
 
 // ---------------------------------------------------------------------------

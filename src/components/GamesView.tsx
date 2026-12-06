@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Clock,
+  Crosshair,
   FolderPlus,
   Gamepad2,
   History,
@@ -44,6 +45,16 @@ interface GamesViewProps {
   ) => void;
   onNotify: (kind: "success" | "info" | "error", text: string) => void;
 }
+
+const CROSSHAIR_GAME_PRESETS = [
+  "Current Custom",
+  "CS2 Pro Static",
+  "VALORANT Cyan Dot",
+  "T-Shape Headshot",
+  "Sniper Circle + Dot",
+  "Tactical Chevron",
+  "Neon X-Cross",
+];
 
 const isTauriRuntime = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -99,6 +110,37 @@ export function GamesView({
       setLoading(false);
     }
   }, []);
+
+  const handleAssignCrosshairPreset = async (
+    gameId: string,
+    presetValue: string
+  ) => {
+    const preset = presetValue === "" ? null : presetValue;
+    if (!isTauriRuntime()) {
+      setGames((prev) =>
+        prev.map((g) => (g.id === gameId ? { ...g, crosshairPreset: preset } : g))
+      );
+      return;
+    }
+    try {
+      const updated = await invoke<GameEntry[]>("set_game_crosshair_preset", {
+        gameId,
+        preset,
+      });
+      setGames(updated);
+      onNotify(
+        "success",
+        preset
+          ? `Auto-crosshair '${preset}' linked (auto-restores on game exit).`
+          : "Cleared per-game crosshair preset."
+      );
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Could not save crosshair preset."
+      );
+    }
+  };
 
   const handleAssignResolution = async (gameId: string, encoded: string) => {
     if (!isTauriRuntime()) return;
@@ -660,6 +702,12 @@ export function GamesView({
                         {game.customResHz ? ` · ${game.customResHz}Hz` : ""}
                       </span>
                     )}
+                    {game.crosshairPreset && (
+                      <span className="inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-400/30 backdrop-blur-md">
+                        <Crosshair className="w-2.5 h-2.5" />
+                        {game.crosshairPreset}
+                      </span>
+                    )}
                     {isRunning && (
                       <span className="inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-md bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 backdrop-blur-md">
                         <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -769,6 +817,22 @@ export function GamesView({
                         ))}
                       </select>
                     )}
+
+                    <select
+                      value={game.crosshairPreset ?? ""}
+                      onChange={(e) =>
+                        handleAssignCrosshairPreset(game.id, e.target.value)
+                      }
+                      title="Auto-enable crosshair preset on launch (auto-restores on exit)"
+                      className="w-[122px] px-2 py-1.5 rounded-lg bg-[#09090B]/90 backdrop-blur-md border border-white/[0.1] text-[11px] font-mono text-zinc-200 focus:outline-none focus:border-emerald-500/50 cursor-pointer"
+                    >
+                      <option value="">Crosshair: Off</option>
+                      {CROSSHAIR_GAME_PRESETS.map((preset) => (
+                        <option key={preset} value={preset}>
+                          {preset}
+                        </option>
+                      ))}
+                    </select>
 
                     <button
                       type="button"
