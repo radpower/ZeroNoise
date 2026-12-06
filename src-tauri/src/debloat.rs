@@ -411,6 +411,165 @@ mod win_impl {
         Ok(())
     }
 
+    fn is_xbox_gamebar_button_disabled() -> bool {
+        read_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\GameBar",
+            "UseNexusForGameBarEnabled",
+        ) == Some(0)
+    }
+
+    fn set_xbox_gamebar_button_disabled(disable: bool) -> Result<(), String> {
+        write_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\GameBar",
+            "UseNexusForGameBarEnabled",
+            if disable { 0 } else { 1 },
+        )
+    }
+
+    fn is_dynamic_lighting_disabled() -> bool {
+        read_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Lighting",
+            "AmbientLightingEnabled",
+        ) == Some(0)
+    }
+
+    fn set_dynamic_lighting_disabled(disable: bool) -> Result<(), String> {
+        write_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\Microsoft\Lighting",
+            "AmbientLightingEnabled",
+            if disable { 0 } else { 1 },
+        )
+    }
+
+    fn is_windows_ai_bloat_disabled() -> bool {
+        let recall = read_dword(
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI",
+            "DisableAIDataAnalysis",
+        ) == Some(1);
+        let paint = read_dword(
+            HKEY_LOCAL_MACHINE,
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint",
+            "DisableCocreator",
+        ) == Some(1);
+        recall || paint
+    }
+
+    fn set_windows_ai_bloat_disabled(disable: bool) -> Result<(), String> {
+        let ai_pol = r"SOFTWARE\Policies\Microsoft\Windows\WindowsAI";
+        let paint_pol = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Paint";
+        let notepad_pol = r"SOFTWARE\Policies\WindowsNotepad";
+        if disable {
+            write_dword(HKEY_LOCAL_MACHINE, ai_pol, "DisableAIDataAnalysis", 1)?;
+            let _ = write_dword(HKEY_LOCAL_MACHINE, ai_pol, "AllowRecallEnablement", 0);
+            let _ = write_dword(HKEY_LOCAL_MACHINE, ai_pol, "DisableClickToDo", 1);
+            let _ = write_dword(HKEY_LOCAL_MACHINE, ai_pol, "DisableSettingsAgent", 1);
+            let _ = write_dword(HKEY_LOCAL_MACHINE, paint_pol, "DisableCocreator", 1);
+            let _ = write_dword(HKEY_LOCAL_MACHINE, paint_pol, "DisableImageCreator", 1);
+            let _ = write_dword(HKEY_LOCAL_MACHINE, paint_pol, "DisableGenerativeFill", 1);
+            let _ = write_dword(HKEY_LOCAL_MACHINE, notepad_pol, "DisableAIFeatures", 1);
+        } else {
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, ai_pol, "DisableAIDataAnalysis");
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, ai_pol, "AllowRecallEnablement");
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, ai_pol, "DisableClickToDo");
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, ai_pol, "DisableSettingsAgent");
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, paint_pol, "DisableCocreator");
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, paint_pol, "DisableImageCreator");
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, paint_pol, "DisableGenerativeFill");
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, notepad_pol, "DisableAIFeatures");
+        }
+        Ok(())
+    }
+
+    fn is_edge_background_disabled() -> bool {
+        let pol = r"SOFTWARE\Policies\Microsoft\Edge\Recommended";
+        read_dword(HKEY_LOCAL_MACHINE, pol, "BackgroundModeEnabled") == Some(0)
+            && read_dword(HKEY_LOCAL_MACHINE, pol, "StartupBoostEnabled") == Some(0)
+    }
+
+    fn set_edge_background_disabled(disable: bool) -> Result<(), String> {
+        let pol = r"SOFTWARE\Policies\Microsoft\Edge\Recommended";
+        if disable {
+            write_dword(HKEY_LOCAL_MACHINE, pol, "BackgroundModeEnabled", 0)?;
+            write_dword(HKEY_LOCAL_MACHINE, pol, "StartupBoostEnabled", 0)?;
+            if let Ok((key, _)) = RegKey::predef(HKEY_LOCAL_MACHINE).create_subkey(pol) {
+                let _ = key.set_value("DnsOverHttpsMode", &"automatic");
+            }
+        } else {
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, pol, "BackgroundModeEnabled");
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, pol, "StartupBoostEnabled");
+            let _ = delete_value_if_exists(HKEY_LOCAL_MACHINE, pol, "DnsOverHttpsMode");
+        }
+        Ok(())
+    }
+
+    fn is_sleep_study_disabled() -> bool {
+        let Ok(out) = run_hidden(
+            "schtasks",
+            &[
+                "/Query",
+                "/TN",
+                r"\Microsoft\Windows\Power Efficiency Diagnostics\AnalyzeSystem",
+                "/FO",
+                "LIST",
+            ],
+        ) else {
+            return false;
+        };
+        let s = String::from_utf8_lossy(&out.stdout).to_ascii_lowercase();
+        s.contains("disabled") || s.contains("desativad")
+    }
+
+    fn set_sleep_study_disabled(disable: bool) -> Result<(), String> {
+        let flag = if disable { "/Disable" } else { "/Enable" };
+        let out = run_hidden(
+            "schtasks",
+            &[
+                "/Change",
+                "/TN",
+                r"\Microsoft\Windows\Power Efficiency Diagnostics\AnalyzeSystem",
+                flag,
+            ],
+        )?;
+        if out.status.success() {
+            Ok(())
+        } else {
+            Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
+        }
+    }
+
+    fn is_background_updaters_disabled() -> bool {
+        read_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\ZeroNoise\Tweaks",
+            "BackgroundUpdatersDisabled",
+        ) == Some(1)
+    }
+
+    fn set_background_updaters_disabled(disable: bool) -> Result<(), String> {
+        let action = if disable { "Disable-ScheduledTask" } else { "Enable-ScheduledTask" };
+        let script = format!(
+            "$patterns = @('*GoogleUpdate*','*MicrosoftEdgeUpdate*','*BraveSoftwareUpdate*','*Opera*Autoupdate*','*Adobe*Updater*','*Overwolf*Update*'); \
+             Get-ScheduledTask -ErrorAction SilentlyContinue | Where-Object {{ \
+               $n = $_.TaskName; $patterns | Where-Object {{ $n -like $_ }} \
+             }} | ForEach-Object {{ {action} -TaskName $_.TaskName -TaskPath $_.TaskPath -ErrorAction SilentlyContinue | Out-Null }}"
+        );
+        let _ = run_hidden(
+            "powershell.exe",
+            &["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", &script],
+        )?;
+        write_dword(
+            HKEY_CURRENT_USER,
+            r"SOFTWARE\ZeroNoise\Tweaks",
+            "BackgroundUpdatersDisabled",
+            if disable { 1 } else { 0 },
+        )
+    }
+
     fn extract_guid_from_line(line: &str) -> Option<String> {
         for token in line.split_whitespace() {
             let trimmed = token.trim_matches(|c: char| !c.is_ascii_hexdigit() && c != '-');
@@ -1142,6 +1301,66 @@ mod win_impl {
                 requires_admin: true,
                 apply_mode: "instant".into(),
             },
+            DebloatTweakStatus {
+                id: "disable_xbox_gamebar_button".into(),
+                category: "gaming".into(),
+                title: "Disable Controller Xbox Button Opening Game Bar".into(),
+                description: "Stops the Xbox guide button on controllers from popping up Game Bar over your game (Steam can still use it).".into(),
+                registry_hint: r"HKCU\Software\Microsoft\GameBar\UseNexusForGameBarEnabled = 0".into(),
+                enabled: is_xbox_gamebar_button_disabled(),
+                requires_admin: false,
+                apply_mode: "instant".into(),
+            },
+            DebloatTweakStatus {
+                id: "disable_dynamic_lighting".into(),
+                category: "gaming".into(),
+                title: "Disable Windows Dynamic Lighting (Win 11)".into(),
+                description: "Disables Windows 11 ambient RGB service to prevent conflicts with peripheral software and reduce background polling.".into(),
+                registry_hint: r"HKCU\Software\Microsoft\Lighting\AmbientLightingEnabled = 0".into(),
+                enabled: is_dynamic_lighting_disabled(),
+                requires_admin: false,
+                apply_mode: "instant".into(),
+            },
+            DebloatTweakStatus {
+                id: "disable_windows_ai_bloat".into(),
+                category: "privacy".into(),
+                title: "Disable Windows 11 AI Bloat (Recall, Click To Do, Paint/Notepad AI)".into(),
+                description: "Turns off Windows Recall, Click To Do, Settings AI Agent, Paint Cocreator & Notepad AI via reversible Windows policies.".into(),
+                registry_hint: r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsAI".into(),
+                enabled: is_windows_ai_bloat_disabled(),
+                requires_admin: true,
+                apply_mode: "instant".into(),
+            },
+            DebloatTweakStatus {
+                id: "disable_edge_background".into(),
+                category: "privacy".into(),
+                title: "Disable Microsoft Edge Background Mode & Startup Boost".into(),
+                description: "Stops Edge from running after close or preloading at sign-in via Recommended policies (keeps Secure DNS enabled).".into(),
+                registry_hint: r"HKLM\SOFTWARE\Policies\Microsoft\Edge\Recommended".into(),
+                enabled: is_edge_background_disabled(),
+                requires_admin: true,
+                apply_mode: "instant".into(),
+            },
+            DebloatTweakStatus {
+                id: "disable_sleep_study".into(),
+                category: "privacy".into(),
+                title: "Disable Power Efficiency Diagnostics (Sleep Study)".into(),
+                description: "Disables the AnalyzeSystem power diagnostic scheduled task. Great for desktops; leave off on laptops if you use sleepstudy.".into(),
+                registry_hint: r"\Microsoft\Windows\Power Efficiency Diagnostics\AnalyzeSystem".into(),
+                enabled: is_sleep_study_disabled(),
+                requires_admin: true,
+                apply_mode: "instant".into(),
+            },
+            DebloatTweakStatus {
+                id: "disable_background_updaters".into(),
+                category: "privacy".into(),
+                title: "Disable Browser & App Background Updaters".into(),
+                description: "Disables Google, Edge, Brave, Opera, Adobe & Overwolf scheduled background updater tasks (apps still update when opened).".into(),
+                registry_hint: "Scheduled Tasks (*GoogleUpdate*, *EdgeUpdate*, *Adobe*, *Overwolf*)".into(),
+                enabled: is_background_updaters_disabled(),
+                requires_admin: true,
+                apply_mode: "instant".into(),
+            },
         ]
     }
 
@@ -1163,6 +1382,12 @@ mod win_impl {
             "disable_transparency" => set_transparency_disabled(enable)?,
             "disable_window_animations" => set_window_animations_disabled(enable)?,
             "ultimate_performance_plan" => set_ultimate_performance(enable)?,
+            "disable_xbox_gamebar_button" => set_xbox_gamebar_button_disabled(enable)?,
+            "disable_dynamic_lighting" => set_dynamic_lighting_disabled(enable)?,
+            "disable_windows_ai_bloat" => set_windows_ai_bloat_disabled(enable)?,
+            "disable_edge_background" => set_edge_background_disabled(enable)?,
+            "disable_sleep_study" => set_sleep_study_disabled(enable)?,
+            "disable_background_updaters" => set_background_updaters_disabled(enable)?,
             other => return Err(format!("Unknown tweak: '{other}'")),
         }
         Ok(get_all_tweaks())

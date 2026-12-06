@@ -39,6 +39,7 @@ import { BandwidthHogsCard } from "./BandwidthHogsCard";
 import { BufferbloatCard } from "./BufferbloatCard";
 import { ConnectedDevicesCard } from "./ConnectedDevicesCard";
 import { CrosshairStudioPanel } from "./CrosshairStudioPanel";
+import { HookShieldPanel } from "./HookShieldPanel";
 import { InputTestersPanel } from "./InputTestersPanel";
 import { MonitorTestModal } from "./MonitorTestModal";
 import { MousePollingTester } from "./MousePollingTester";
@@ -70,7 +71,7 @@ import type {
   StartupAppEntry,
 } from "../types/system";
 
-type ToolSubTab = "network" | "display" | "storage" | "startup" | "security";
+type ToolSubTab = "network" | "display" | "storage" | "startup" | "security" | "hookshield";
 
 interface ToolsViewProps {
   isElevated: boolean;
@@ -618,6 +619,7 @@ export function ToolsView({
               { id: "display", label: "Audio & Display", icon: Monitor },
               { id: "storage", label: "Storage", icon: HardDrive },
               { id: "startup", label: "Power & Startup", icon: Power },
+              { id: "hookshield", label: "Hook Shield", icon: Shield },
               { id: "security", label: "Security & HWID", icon: ShieldCheck },
             ] as const
           ).map((tab) => {
@@ -1751,6 +1753,10 @@ export function ToolsView({
       {/* =================================================================== */}
       {/* TAB 5: ANTI-CHEAT READINESS & READ-ONLY HARDWARE ID VIEWER          */}
       {/* =================================================================== */}
+      {subTab === "hookshield" && (
+        <HookShieldPanel isElevated={isElevated} onNotify={onNotify} />
+      )}
+
       {subTab === "security" && (
         <SecurityReadinessPanel
           previewMode={previewMode}

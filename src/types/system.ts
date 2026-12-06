@@ -865,3 +865,91 @@ export interface HardwareBenchSuiteResult {
   thermalWarning: boolean;
   durationMs: number;
 }
+
+export interface OverlayDllItem {
+  app: string;
+  category: "overlay" | "fossilize" | "capture" | "ai_filter" | "network" | string;
+  fileName: string;
+  fullPath: string;
+  blocked: boolean;
+  excluded: boolean;
+}
+
+export interface VulkanLayerItem {
+  id: string;
+  hive: string;
+  app: string;
+  fileName: string;
+  manifestPath: string;
+  disabled: boolean;
+}
+
+export interface HookShieldOverview {
+  dlls: OverlayDllItem[];
+  vulkanLayers: VulkanLayerItem[];
+  blockedDllCount: number;
+  disabledVulkanCount: number;
+}
+
+export interface DefenderExclusionItem {
+  kind: "path" | "process" | string;
+  value: string;
+  addedByZeronoise: boolean;
+}
+
+export interface DefenderExclusionsSnapshot {
+  available: boolean;
+  exclusions: DefenderExclusionItem[];
+  zeronoiseCount: number;
+}
+
+export interface FthStatusSnapshot {
+  enabled: boolean;
+  trackedApps: string[];
+}
+
+export interface GameModeListEntry {
+  subkey: string;
+  title: string;
+  exePath: string;
+  installed: boolean;
+  addedByZeronoise: boolean;
+}
+
+export interface GameModeListSnapshot {
+  entries: GameModeListEntry[];
+  missingCount: number;
+}
+
+export interface VendorServiceItem {
+  serviceName: string;
+  displayName: string;
+  vendor: string;
+  status: string;
+  startType: string;
+  blocked: boolean;
+}
+
+export interface RunningProcessOption {
+  pid: number;
+  exeName: string;
+  displayName: string;
+  antiCheatProtected: boolean;
+}
+
+export interface LoadedHookDll {
+  fileName: string;
+  fullPath: string;
+  app: string;
+  kind: "overlay" | "mod" | "network" | string;
+  blockedOnDisk: boolean;
+  blockable: boolean;
+}
+
+export interface LiveHookScanResult {
+  pid: number;
+  processName: string;
+  antiCheatSkipped: boolean;
+  verdict: string;
+  hooks: LoadedHookDll[];
+}

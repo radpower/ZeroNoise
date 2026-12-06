@@ -26,6 +26,7 @@ mod startup;
 mod storage;
 mod v14_features;
 mod winget;
+mod zerohook;
 
 use audio::{AudioDeviceInfo, AudioSessionInfo};
 use auto_trigger::{
@@ -2051,6 +2052,189 @@ async fn get_hardware_rig_specs() -> Result<HardwareRigSpecs, String> {
         .map_err(|e| format!("Failed to query hardware specs: {e}"))
 }
 
+// ============================================================================
+// Hook Shield (ZeroHook-inspired, 100% reversible, anti-cheat safe)
+// ============================================================================
+
+#[tauri::command]
+async fn get_hook_shield_overview() -> Result<zerohook::HookShieldOverview, String> {
+    tauri::async_runtime::spawn_blocking(zerohook::get_hook_shield_overview)
+        .await
+        .map_err(|e| format!("Failed to scan overlay hooks: {e}"))
+}
+
+#[tauri::command]
+async fn toggle_overlay_dll_block(
+    full_path: String,
+    block: bool,
+) -> Result<zerohook::HookShieldOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        zerohook::toggle_overlay_dll_block(&full_path, block)
+    })
+    .await
+    .map_err(|e| format!("Failed to update DLL block: {e}"))?
+}
+
+#[tauri::command]
+async fn toggle_overlay_dll_exclusion(
+    full_path: String,
+    excluded: bool,
+) -> Result<zerohook::HookShieldOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        zerohook::toggle_overlay_dll_exclusion(&full_path, excluded)
+    })
+    .await
+    .map_err(|e| format!("Failed to update DLL exclusion: {e}"))?
+}
+
+#[tauri::command]
+async fn toggle_vulkan_layer(
+    hive: String,
+    manifest_path: String,
+    disable: bool,
+) -> Result<zerohook::HookShieldOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        zerohook::toggle_vulkan_layer(&hive, &manifest_path, disable)
+    })
+    .await
+    .map_err(|e| format!("Failed to update Vulkan layer: {e}"))?
+}
+
+#[tauri::command]
+async fn apply_all_hook_blocks(block: bool) -> Result<zerohook::HookShieldOverview, String> {
+    tauri::async_runtime::spawn_blocking(move || zerohook::apply_all_hook_blocks(block))
+        .await
+        .map_err(|e| format!("Failed to apply hook blocks: {e}"))?
+}
+
+#[tauri::command]
+async fn list_defender_exclusions() -> Result<zerohook::DefenderExclusionsSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(zerohook::list_defender_exclusions)
+        .await
+        .map_err(|e| format!("Failed to list Defender exclusions: {e}"))
+}
+
+#[tauri::command]
+async fn add_defender_exclusion(
+    kind: String,
+    value: String,
+) -> Result<zerohook::DefenderExclusionsSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || zerohook::add_defender_exclusion(&kind, &value))
+        .await
+        .map_err(|e| format!("Failed to add Defender exclusion: {e}"))?
+}
+
+#[tauri::command]
+async fn remove_defender_exclusion(
+    kind: String,
+    value: String,
+) -> Result<zerohook::DefenderExclusionsSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        zerohook::remove_defender_exclusion(&kind, &value)
+    })
+    .await
+    .map_err(|e| format!("Failed to remove Defender exclusion: {e}"))?
+}
+
+#[tauri::command]
+async fn remove_all_zeronoise_defender_exclusions(
+) -> Result<zerohook::DefenderExclusionsSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(zerohook::remove_all_zeronoise_defender_exclusions)
+        .await
+        .map_err(|e| format!("Failed to remove ZeroNoise Defender exclusions: {e}"))?
+}
+
+#[tauri::command]
+async fn get_fth_status() -> Result<zerohook::FthStatusSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(zerohook::get_fth_status)
+        .await
+        .map_err(|e| format!("Failed to query FTH status: {e}"))
+}
+
+#[tauri::command]
+async fn clear_fth_tracked_apps() -> Result<zerohook::FthStatusSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(zerohook::clear_fth_tracked_apps)
+        .await
+        .map_err(|e| format!("Failed to clear FTH tracked apps: {e}"))?
+}
+
+#[tauri::command]
+async fn set_fth_enabled(enabled: bool) -> Result<zerohook::FthStatusSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || zerohook::set_fth_enabled(enabled))
+        .await
+        .map_err(|e| format!("Failed to update FTH setting: {e}"))?
+}
+
+#[tauri::command]
+async fn list_game_mode_entries() -> Result<zerohook::GameModeListSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(zerohook::list_game_mode_entries)
+        .await
+        .map_err(|e| format!("Failed to list Windows Game Mode entries: {e}"))
+}
+
+#[tauri::command]
+async fn add_game_mode_entry(
+    exe_path: String,
+    title: String,
+) -> Result<zerohook::GameModeListSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || zerohook::add_game_mode_entry(&exe_path, &title))
+        .await
+        .map_err(|e| format!("Failed to add Game Mode entry: {e}"))?
+}
+
+#[tauri::command]
+async fn remove_game_mode_entry(subkey: String) -> Result<zerohook::GameModeListSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(move || zerohook::remove_game_mode_entry(&subkey))
+        .await
+        .map_err(|e| format!("Failed to remove Game Mode entry: {e}"))?
+}
+
+#[tauri::command]
+async fn cleanup_uninstalled_game_mode_entries() -> Result<zerohook::GameModeListSnapshot, String> {
+    tauri::async_runtime::spawn_blocking(zerohook::cleanup_uninstalled_game_mode_entries)
+        .await
+        .map_err(|e| format!("Failed to clean Game Mode list: {e}"))?
+}
+
+#[tauri::command]
+async fn list_vendor_bloat_services() -> Result<Vec<zerohook::VendorServiceItem>, String> {
+    tauri::async_runtime::spawn_blocking(zerohook::list_vendor_bloat_services)
+        .await
+        .map_err(|e| format!("Failed to list vendor services: {e}"))
+}
+
+#[tauri::command]
+async fn toggle_vendor_bloat_service(
+    service_name: String,
+    block: bool,
+) -> Result<Vec<zerohook::VendorServiceItem>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        zerohook::toggle_vendor_bloat_service(&service_name, block)
+    })
+    .await
+    .map_err(|e| format!("Failed to toggle vendor service: {e}"))?
+}
+
+#[tauri::command]
+async fn list_inspectable_processes(
+    games: State<'_, Arc<Mutex<GameLibraryManager>>>,
+) -> Result<Vec<zerohook::RunningProcessOption>, String> {
+    let entries = games.lock().unwrap_or_else(|e| e.into_inner()).list();
+    tauri::async_runtime::spawn_blocking(move || zerohook::list_inspectable_processes(&entries))
+        .await
+        .map_err(|e| format!("Failed to list running processes: {e}"))
+}
+
+#[tauri::command]
+async fn inspect_process_hooks(
+    pid: u32,
+    exe_name: String,
+) -> Result<zerohook::LiveHookScanResult, String> {
+    tauri::async_runtime::spawn_blocking(move || zerohook::inspect_process_hooks(pid, &exe_name))
+        .await
+        .map_err(|e| format!("Failed to inspect process hooks: {e}"))?
+}
+
 #[tauri::command]
 async fn export_pc_report_html(
     records: State<'_, Arc<Mutex<UserRecordsManager>>>,
@@ -2967,6 +3151,26 @@ pub fn run() {
             swap_crosshair_preset,
             export_full_config_json,
             import_full_config_json,
+            get_hook_shield_overview,
+            toggle_overlay_dll_block,
+            toggle_overlay_dll_exclusion,
+            toggle_vulkan_layer,
+            apply_all_hook_blocks,
+            list_defender_exclusions,
+            add_defender_exclusion,
+            remove_defender_exclusion,
+            remove_all_zeronoise_defender_exclusions,
+            get_fth_status,
+            clear_fth_tracked_apps,
+            set_fth_enabled,
+            list_game_mode_entries,
+            add_game_mode_entry,
+            remove_game_mode_entry,
+            cleanup_uninstalled_game_mode_entries,
+            list_vendor_bloat_services,
+            toggle_vendor_bloat_service,
+            list_inspectable_processes,
+            inspect_process_hooks,
             scan_cleanable_junk,
             run_safe_cleanup,
             get_debloat_tweaks,
