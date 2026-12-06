@@ -78,7 +78,7 @@ pub struct RamTrimResult {
 
 pub struct SystemMonitor {
     system: System,
-    components: Components,
+    components: Option<Components>,
     last_snapshot: Option<SystemSnapshot>,
     sample_counter: u64,
     cached_cpu_temp: Option<u32>,
@@ -107,11 +107,14 @@ impl SystemMonitor {
             true,
             ProcessRefreshKind::nothing(),
         );
-        let components = Components::new_with_refreshed_list();
 
+        // IMPORTANT: Do NOT call `Components::new_with_refreshed_list()` here!
+        // On Windows, `sysinfo::Components` initializes COM as MTA (`COINIT_MULTITHREADED`),
+        // which causes `tao`'s `OleInitialize` (STA) on the main thread to panic with
+        // `RPC_E_CHANGED_MODE`. Lazily initialize it only on background worker threads.
         Self {
             system,
-            components,
+            components: None,
             last_snapshot: None,
             sample_counter: 0,
             cached_cpu_temp: None,
@@ -119,11 +122,18 @@ impl SystemMonitor {
     }
 
     fn sample_cpu_temp(&mut self) -> Option<u32> {
+        // Never touch WMI/COM on the main UI thread (must remain STA for WebView2)
+        if std::thread::current().name() == Some("main") {
+            return self.cached_cpu_temp;
+        }
         // Refresh thermal sensors every 2nd tick to keep CPU overhead near zero
         if self.sample_counter % 2 == 0 {
-            self.components.refresh(true);
+            let comps = self
+                .components
+                .get_or_insert_with(Components::new_with_refreshed_list);
+            comps.refresh(true);
             let mut best: Option<f32> = None;
-            for comp in self.components.iter() {
+            for comp in comps.iter() {
                 if let Some(t) = comp.temperature() {
                     if t > 5.0 && t < 125.0 {
                         let lbl = comp.label().to_ascii_lowercase();
