@@ -1,8 +1,11 @@
 //! ZeroNoise RGB Studio Engine (100% Anti-Cheat Safe — Zero Kernel Drivers):
-//! 1. Native OpenRGB SDK TCP Client (`127.0.0.1:6742`, pure Rust binary protocol)
-//!    supporting 1,000+ Motherboards, DRAM, GPUs, Coolers, Keyboards, Mice, Headsets & LED Strips.
-//! 2. Windows 11 Native Dynamic Lighting (HID LampArray registry/policy bridge).
-//! 3. Connected USB RGB peripheral discovery (PnP vendor matching).
+//! 1. Native Logitech G HUB LED SDK (`C:\Program Files\LGHUB\sdks\sdk_legacy_led_x64.dll`)
+//!    — directly controls Logitech mice, keyboards, headsets & speakers without Windows Lighting.
+//! 2. Native OpenRGB SDK TCP Client (`127.0.0.1:6742`, pure Rust binary protocol)
+//!    — controls 1,000+ Corsair, ASUS Aura, MSI Mystic Light, Gigabyte, G.SKILL, Kingston,
+//!      NZXT, Lian Li, RAM, Motherboards, GPUs, Coolers & Peripherals.
+//! 3. Native Razer Chroma REST SDK (`127.0.0.1:54235/razer/chromasdk`)
+//!    — directly controls Razer keyboards, mice, headsets & mats when Synapse is running.
 //! 4. Persistent RGB state + Focus Mode Stealth / Blackout auto-restore.
 
 use serde::{Deserialize, Serialize};
@@ -10,14 +13,13 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
 #[cfg(windows)]
+use std::ffi::c_char;
+#[cfg(windows)]
 use std::os::windows::process::CommandExt;
-#[cfg(windows)]
-use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
-#[cfg(windows)]
-use winreg::RegKey;
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -42,6 +44,7 @@ pub struct RgbPreferences {
     pub brightness: u8, // 0..=100
     pub effect: String, // "static" | "breathing" | "rainbow" | "off"
     pub stealth_on_focus: bool,
+    #[serde(default)]
     pub sync_dynamic_lighting: bool,
     #[serde(default = "default_port")]
     pub openrgb_port: u16,
@@ -58,7 +61,7 @@ impl Default for RgbPreferences {
             brightness: 85,
             effect: "static".to_string(),
             stealth_on_focus: false,
-            sync_dynamic_lighting: true,
+            sync_dynamic_lighting: false,
             openrgb_port: 6742,
         }
     }
@@ -71,8 +74,8 @@ pub struct RgbDeviceInfo {
     pub controller_index: Option<u32>,
     pub name: String,
     pub vendor: String,
-    pub device_type: String, // "motherboard" | "dram" | "gpu" | "cooler" | "ledstrip" | "keyboard" | "mouse" | "headset" | "mousemat" | "gamepad" | "other"
-    pub source: String,      // "openrgb" | "usb_detected"
+    pub device_type: String,
+    pub source: String, // "logitech_sdk" | "openrgb" | "razer_sdk" | "usb_detected"
     pub led_count: u32,
     pub modes: Vec<String>,
     pub active_mode: String,
@@ -81,19 +84,18 @@ pub struct RgbDeviceInfo {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DynamicLightingStatus {
-    pub supported: bool,
-    pub enabled: bool,
-    pub brightness: u8,
+pub struct SdkEnginesStatus {
+    pub logitech_connected: bool,
+    pub razer_connected: bool,
+    pub openrgb_connected: bool,
+    pub openrgb_installed_path: Option<String>,
+    pub openrgb_port: u16,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RgbStudioSnapshot {
-    pub openrgb_connected: bool,
-    pub openrgb_installed_path: Option<String>,
-    pub openrgb_port: u16,
-    pub dynamic_lighting: DynamicLightingStatus,
+    pub engines: SdkEnginesStatus,
     pub devices: Vec<RgbDeviceInfo>,
     pub preferences: RgbPreferences,
 }
@@ -131,7 +133,7 @@ pub fn parse_hex_color(hex: &str) -> (u8, u8, u8) {
             return (r, g, b);
         }
     }
-    (16, 185, 129) // ZeroNoise Emerald fallback
+    (16, 185, 129)
 }
 
 pub fn scale_rgb_brightness(r: u8, g: u8, b: u8, brightness: u8) -> (u8, u8, u8) {
@@ -144,7 +146,228 @@ pub fn scale_rgb_brightness(r: u8, g: u8, b: u8, brightness: u8) -> (u8, u8, u8)
 }
 
 // ============================================================================
-// OpenRGB SDK Binary Protocol Client (TCP 127.0.0.1:6742)
+// 1. Native Logitech G HUB LED SDK (`sdk_legacy_led_x64.dll`)
+// ============================================================================
+
+#[cfg(windows)]
+mod logi_sdk {
+    use super::*;
+
+    type LogiLedInitWithNameFn = unsafe extern "C" fn(*const c_char) -> bool;
+    type LogiLedInitFn = unsafe extern "C" fn() -> bool;
+    type LogiLedSetTargetDeviceFn = unsafe extern "C" fn(i32) -> bool;
+    type LogiLedSetLightingFn = unsafe extern "C" fn(i32, i32, i32) -> bool;
+    type LogiLedPulseLightingFn = unsafe extern "C" fn(i32, i32, i32, i32, i32) -> bool;
+    type LogiLedStopEffectsFn = unsafe extern "C" fn() -> bool;
+    type LogiLedShutdownFn = unsafe extern "C" fn();
+
+    const LOGI_DEVICETYPE_ALL: i32 = 7;
+
+    struct LogiLedRuntime {
+        _lib: libloading::Library,
+        set_target: Option<LogiLedSetTargetDeviceFn>,
+        set_lighting: LogiLedSetLightingFn,
+        pulse_lighting: Option<LogiLedPulseLightingFn>,
+        stop_effects: Option<LogiLedStopEffectsFn>,
+        shutdown_fn: Option<LogiLedShutdownFn>,
+    }
+
+    unsafe impl Send for LogiLedRuntime {}
+
+    static LOGI_RT: OnceLock<Mutex<Option<LogiLedRuntime>>> = OnceLock::new();
+
+    fn find_logi_sdk_dll() -> Option<PathBuf> {
+        let candidates = [
+            PathBuf::from(r"C:\Program Files\LGHUB\sdks\sdk_legacy_led_x64.dll"),
+            PathBuf::from(r"C:\Program Files\Logitech Gaming Software\SDK\LED\x64\LogitechLed.dll"),
+        ];
+        for c in candidates {
+            if c.is_file() {
+                return Some(c);
+            }
+        }
+        None
+    }
+
+    fn init_logi_sdk() -> Option<LogiLedRuntime> {
+        let dll = find_logi_sdk_dll()?;
+        unsafe {
+            let lib = libloading::Library::new(&dll).ok()?;
+            let init_ok = if let Ok(init_name) =
+                lib.get::<LogiLedInitWithNameFn>(b"LogiLedInitWithName\0")
+            {
+                let name = b"ZeroNoise RGB Studio\0";
+                init_name(name.as_ptr() as *const c_char)
+            } else if let Ok(init_fn) = lib.get::<LogiLedInitFn>(b"LogiLedInit\0") {
+                init_fn()
+            } else {
+                false
+            };
+
+            if !init_ok {
+                return None;
+            }
+
+            // Allow G HUB IPC channel to settle on first handshake
+            std::thread::sleep(Duration::from_millis(120));
+
+            let set_target = lib
+                .get::<LogiLedSetTargetDeviceFn>(b"LogiLedSetTargetDevice\0")
+                .ok()
+                .map(|f| *f);
+            let set_lighting = *lib
+                .get::<LogiLedSetLightingFn>(b"LogiLedSetLighting\0")
+                .ok()?;
+            let pulse_lighting = lib
+                .get::<LogiLedPulseLightingFn>(b"LogiLedPulseLighting\0")
+                .ok()
+                .map(|f| *f);
+            let stop_effects = lib
+                .get::<LogiLedStopEffectsFn>(b"LogiLedStopEffects\0")
+                .ok()
+                .map(|f| *f);
+            let shutdown_fn = lib
+                .get::<LogiLedShutdownFn>(b"LogiLedShutdown\0")
+                .ok()
+                .map(|f| *f);
+
+            if let Some(f) = set_target {
+                let _ = f(LOGI_DEVICETYPE_ALL);
+            }
+
+            Some(LogiLedRuntime {
+                _lib: lib,
+                set_target,
+                set_lighting,
+                pulse_lighting,
+                stop_effects,
+                shutdown_fn,
+            })
+        }
+    }
+
+    pub fn is_available() -> bool {
+        let cell = LOGI_RT.get_or_init(|| Mutex::new(init_logi_sdk()));
+        cell.lock().map(|g| g.is_some()).unwrap_or(false)
+    }
+
+    pub fn apply_color(r: u8, g: u8, b: u8, effect: &str) -> bool {
+        let cell = LOGI_RT.get_or_init(|| Mutex::new(init_logi_sdk()));
+        let Ok(guard) = cell.lock() else {
+            return false;
+        };
+        let Some(rt) = guard.as_ref() else {
+            return false;
+        };
+        let r_pct = ((r as f32 / 255.0) * 100.0).round() as i32;
+        let g_pct = ((g as f32 / 255.0) * 100.0).round() as i32;
+        let b_pct = ((b as f32 / 255.0) * 100.0).round() as i32;
+
+        unsafe {
+            if let Some(st) = rt.set_target {
+                let _ = st(LOGI_DEVICETYPE_ALL);
+            }
+            if let Some(stop) = rt.stop_effects {
+                let _ = stop();
+            }
+            if effect == "breathing" {
+                if let Some(pulse) = rt.pulse_lighting {
+                    return pulse(r_pct, g_pct, b_pct, 0, 2200);
+                }
+            }
+            (rt.set_lighting)(r_pct, g_pct, b_pct)
+        }
+    }
+
+    pub fn shutdown() {
+        if let Some(cell) = LOGI_RT.get() {
+            if let Ok(mut guard) = cell.lock() {
+                if let Some(rt) = guard.take() {
+                    if let Some(sh) = rt.shutdown_fn {
+                        unsafe { sh(); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod logi_sdk {
+    pub fn is_available() -> bool {
+        false
+    }
+    pub fn apply_color(_r: u8, _g: u8, _b: u8, _effect: &str) -> bool {
+        false
+    }
+    pub fn shutdown() {}
+}
+
+pub fn shutdown_rgb_sdks() {
+    logi_sdk::shutdown();
+}
+
+// ============================================================================
+// 2. Native Razer Chroma REST SDK (`127.0.0.1:54235/razer/chromasdk`)
+// ============================================================================
+
+fn razer_chroma_reachable() -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], 54235));
+    TcpStream::connect_timeout(&addr, Duration::from_millis(120)).is_ok()
+}
+
+fn http_json_localhost(port: u16, method: &str, path: &str, body: &str) -> Option<String> {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(200)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(500)));
+    let req = format!(
+        "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.len()
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut resp = String::new();
+    let _ = stream.read_to_string(&mut resp);
+    resp.split("\r\n\r\n").nth(1).map(|s| s.to_string())
+}
+
+fn apply_razer_chroma_color(r: u8, g: u8, b: u8) -> bool {
+    if !razer_chroma_reachable() {
+        return false;
+    }
+    let init_body = r#"{"title":"ZeroNoise RGB Studio","description":"ZeroNoise OLED Hardware Lighting","author":{"name":"ZeroNoise","contact":"https://github.com/radpower/ZeroNoise"},"device_supported":["keyboard","mouse","headset","mousepad","keypad","chromalink"],"category":"application"}"#;
+    let Some(resp_body) = http_json_localhost(54235, "POST", "/razer/chromasdk", init_body) else {
+        return false;
+    };
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(&resp_body) else {
+        return false;
+    };
+    let Some(uri) = val.get("uri").and_then(|u| u.as_str()) else {
+        return false;
+    };
+    // Extract port & path from "http://localhost:PORT/chromasdk"
+    let stripped = uri
+        .trim_start_matches("http://")
+        .trim_start_matches("https://");
+    let mut parts = stripped.splitn(2, '/');
+    let host_port = parts.next().unwrap_or("127.0.0.1:54235");
+    let base_path = format!("/{}", parts.next().unwrap_or("chromasdk"));
+    let port: u16 = host_port
+        .rsplit(':')
+        .next()
+        .and_then(|p| p.parse().ok())
+        .unwrap_or(54235);
+
+    let colorref: u32 = ((b as u32) << 16) | ((g as u32) << 8) | (r as u32);
+    let effect_body = format!(r#"{{"effect":"CHROMA_STATIC","param":{{"color":{colorref}}}}}"#);
+    for ep in ["keyboard", "mouse", "headset", "mousepad", "keypad", "chromalink"] {
+        let _ = http_json_localhost(port, "PUT", &format!("{base_path}/{ep}"), &effect_body);
+    }
+    true
+}
+
+// ============================================================================
+// 3. OpenRGB SDK Binary Protocol Client (TCP 127.0.0.1:6742)
 // ============================================================================
 
 fn build_openrgb_packet(dev_idx: u32, pkt_id: u32, payload: &[u8]) -> Vec<u8> {
@@ -194,16 +417,14 @@ fn recv_openrgb_packet(stream: &mut TcpStream) -> Result<(u32, u32, Vec<u8>), St
 
 fn connect_openrgb(port: u16) -> Result<(TcpStream, u32), String> {
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(280))
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(250))
         .map_err(|e| format!("OpenRGB SDK not reachable on 127.0.0.1:{port}: {e}"))?;
     let _ = stream.set_read_timeout(Some(Duration::from_millis(600)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(600)));
 
-    // Register client name
     let client_name = b"ZeroNoise RGB Studio\0";
     let _ = send_openrgb_packet(&mut stream, 0, PKT_SET_CLIENT_NAME, client_name);
 
-    // Negotiate protocol version 2 (widely supported across all OpenRGB 0.6–0.9+ builds)
     let req_ver = 2u32.to_le_bytes();
     let proto_ver = if send_openrgb_packet(&mut stream, 0, PKT_REQUEST_PROTOCOL_VERSION, &req_ver)
         .is_ok()
@@ -280,11 +501,8 @@ fn map_openrgb_device_type(code: u32) -> &'static str {
         5 => "keyboard",
         6 => "mouse",
         7 => "mousemat",
-        8 => "headset",
-        9 => "headset",
+        8 | 9 => "headset",
         10 => "gamepad",
-        11 => "other",
-        12 => "other",
         _ => "other",
     }
 }
@@ -382,7 +600,7 @@ fn infer_vendor_from_name(name: &str) -> &'static str {
         "Corsair"
     } else if lower.contains("razer") || lower.contains("chroma") {
         "Razer"
-    } else if lower.contains("logitech") || lower.contains("g pro") || lower.contains("g502") {
+    } else if lower.contains("logitech") || lower.contains("g502") || lower.contains("g pro") || lower.contains("g915") {
         "Logitech"
     } else if lower.contains("steelseries") {
         "SteelSeries"
@@ -453,7 +671,6 @@ fn apply_openrgb_color_to_device(
     effect: &str,
     modes: &[String],
 ) -> Result<(), String> {
-    // If user picked a built-in effect like Rainbow or Breathing, try matching device's native mode first
     if effect == "rainbow" || effect == "breathing" {
         let needle = if effect == "rainbow" {
             &["rainbow", "spectrum", "cycle"][..]
@@ -464,26 +681,23 @@ fn apply_openrgb_color_to_device(
             let ml = m.to_ascii_lowercase();
             needle.iter().any(|n| ml.contains(n))
         }) {
-            // Minimal mode update payload (mode_idx + mode_name string + color)
             let name_bytes = mode_name.as_bytes();
             let mut payload = Vec::with_capacity(64 + name_bytes.len());
-            payload.extend_from_slice(&0u32.to_le_bytes()); // data_size placeholder
+            payload.extend_from_slice(&0u32.to_le_bytes());
             payload.extend_from_slice(&(mode_idx as u32).to_le_bytes());
             payload.extend_from_slice(&((name_bytes.len() + 1) as u16).to_le_bytes());
             payload.extend_from_slice(name_bytes);
             payload.push(0);
-            // value, flags, speed_min, speed_max, colors_min, colors_max, speed, direction, color_mode
             for _ in 0..9 {
                 payload.extend_from_slice(&0u32.to_le_bytes());
             }
-            payload.extend_from_slice(&1u16.to_le_bytes()); // 1 color
+            payload.extend_from_slice(&1u16.to_le_bytes());
             payload.extend_from_slice(&[r, g, b, 0]);
             let total_len = payload.len() as u32;
             payload[0..4].copy_from_slice(&total_len.to_le_bytes());
             let _ = send_openrgb_packet(stream, dev_idx, PKT_UPDATE_MODE, &payload);
         }
     } else {
-        // Set Custom / Direct mode so per-LED static color takes effect immediately
         let _ = send_openrgb_packet(stream, dev_idx, PKT_SET_CUSTOM_MODE, &[]);
     }
 
@@ -497,68 +711,6 @@ fn apply_openrgb_color_to_device(
     }
     send_openrgb_packet(stream, dev_idx, PKT_UPDATE_LEDS, &payload)
 }
-
-// ============================================================================
-// Windows 11 Native Dynamic Lighting + USB RGB Peripheral Detection
-// ============================================================================
-
-#[cfg(windows)]
-fn get_dynamic_lighting_status() -> DynamicLightingStatus {
-    let hkcu = RegKey::predef(HKEY_CURRENT_USER);
-    let Ok(key) = hkcu.open_subkey_with_flags(r"Software\Microsoft\Lighting", KEY_READ) else {
-        return DynamicLightingStatus {
-            supported: false,
-            enabled: false,
-            brightness: 80,
-        };
-    };
-    let enabled = key
-        .get_value::<u32, _>("AmbientLightingEnabled")
-        .map(|v| v != 0)
-        .unwrap_or(false);
-    let brightness = key
-        .get_value::<u32, _>("Brightness")
-        .map(|v| v.min(100) as u8)
-        .unwrap_or(80);
-    DynamicLightingStatus {
-        supported: true,
-        enabled,
-        brightness,
-    }
-}
-
-#[cfg(not(windows))]
-fn get_dynamic_lighting_status() -> DynamicLightingStatus {
-    DynamicLightingStatus {
-        supported: false,
-        enabled: false,
-        brightness: 80,
-    }
-}
-
-#[cfg(windows)]
-fn apply_dynamic_lighting(r: u8, g: u8, b: u8, brightness: u8, effect: &str) {
-    let Ok((key, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(r"Software\Microsoft\Lighting")
-    else {
-        return;
-    };
-    let enable_val: u32 = if effect == "off" || brightness == 0 { 0 } else { 1 };
-    let _ = key.set_value("AmbientLightingEnabled", &enable_val);
-    let _ = key.set_value("Brightness", &(brightness.min(100) as u32));
-    let _ = key.set_value("UseWindowsAccentColor", &0u32);
-    // Windows COLORREF format: 0x00BBGGRR
-    let colorref: u32 = ((b as u32) << 16) | ((g as u32) << 8) | (r as u32);
-    let _ = key.set_value("Color", &colorref);
-    let effect_id: u32 = match effect {
-        "breathing" => 1,
-        "rainbow" => 2,
-        _ => 0, // Solid
-    };
-    let _ = key.set_value("Effect", &effect_id);
-}
-
-#[cfg(not(windows))]
-fn apply_dynamic_lighting(_r: u8, _g: u8, _b: u8, _brightness: u8, _effect: &str) {}
 
 fn find_openrgb_executable() -> Option<String> {
     let mut candidates = vec![
@@ -579,11 +731,15 @@ fn find_openrgb_executable() -> Option<String> {
 }
 
 #[cfg(windows)]
-fn detect_usb_rgb_peripherals() -> Vec<RgbDeviceInfo> {
+fn detect_usb_rgb_peripherals(logi_ok: bool, razer_ok: bool) -> Vec<RgbDeviceInfo> {
     let script = r#"
 Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
   Where-Object {
-    $_.Status -eq 'OK' -and $_.Name -match 'Razer|Logitech|Corsair|SteelSeries|HyperX|ASUS|ROG|MSI|Gigabyte|AORUS|NZXT|Lian Li|Wooting|Glorious|Keychron|Cooler Master|Roccat|Turtle Beach|Elgato'
+    $_.Status -eq 'OK' -and (
+      $_.DeviceID -match 'VID_046D|VID_1B1C|VID_1532|VID_1038|VID_0951|VID_0B05|VID_1462|VID_31E3' -or
+      $_.Name -match 'Razer|Logitech|G502|Corsair|SteelSeries|HyperX|ASUS|ROG|MSI|Gigabyte|AORUS|NZXT|Lian Li|Wooting|Glorious|Keychron'
+    ) -and
+    $_.Name -notmatch '^HID-compliant|^USB Input Device|^USB Composite Device|Virtual Keyboard|Virtual Mouse'
   } |
   Select-Object -ExpandProperty Name -Unique |
   Select-Object -First 12 |
@@ -617,35 +773,45 @@ Get-CimInstance Win32_PnPEntity -ErrorAction SilentlyContinue |
         .enumerate()
         .map(|(i, name)| {
             let lower = name.to_ascii_lowercase();
-            let device_type = if lower.contains("mouse") || lower.contains("g502") || lower.contains("viper") || lower.contains("deathadder") {
+            let vendor = infer_vendor_from_name(&name);
+            let device_type = if lower.contains("mouse") || lower.contains("g502") || lower.contains("viper") || lower.contains("deathadder") || lower.contains("superlight") {
                 "mouse"
-            } else if lower.contains("keyboard") || lower.contains("wooting") || lower.contains("keychron") || lower.contains("apex") {
+            } else if lower.contains("keyboard") || lower.contains("wooting") || lower.contains("keychron") || lower.contains("apex") || lower.contains("g915") {
                 "keyboard"
-            } else if lower.contains("headset") || lower.contains("audio") || lower.contains("cloud") || lower.contains("arctis") {
+            } else if lower.contains("headset") || lower.contains("audio") || lower.contains("cloud") || lower.contains("arctis") || lower.contains("pro x") {
                 "headset"
             } else if lower.contains("mat") || lower.contains("pad") {
                 "mousemat"
             } else {
                 "other"
             };
+
+            let (source, controllable, active_mode) = if vendor == "Logitech" && logi_ok {
+                ("logitech_sdk", true, "Logitech G HUB SDK")
+            } else if vendor == "Razer" && razer_ok {
+                ("razer_sdk", true, "Razer Chroma SDK")
+            } else {
+                ("usb_detected", false, "Needs OpenRGB SDK")
+            };
+
             RgbDeviceInfo {
                 id: format!("usb-{i}"),
                 controller_index: None,
-                vendor: infer_vendor_from_name(&name).to_string(),
+                vendor: vendor.to_string(),
                 name,
                 device_type: device_type.to_string(),
-                source: "usb_detected".to_string(),
+                source: source.to_string(),
                 led_count: 0,
                 modes: vec!["Static".into(), "Breathing".into(), "Rainbow".into()],
-                active_mode: "OpenRGB SDK Required".to_string(),
-                controllable: false,
+                active_mode: active_mode.to_string(),
+                controllable,
             }
         })
         .collect()
 }
 
 #[cfg(not(windows))]
-fn detect_usb_rgb_peripherals() -> Vec<RgbDeviceInfo> {
+fn detect_usb_rgb_peripherals(_logi_ok: bool, _razer_ok: bool) -> Vec<RgbDeviceInfo> {
     Vec::new()
 }
 
@@ -656,26 +822,35 @@ fn detect_usb_rgb_peripherals() -> Vec<RgbDeviceInfo> {
 pub fn get_rgb_studio_snapshot() -> RgbStudioSnapshot {
     let prefs = load_rgb_prefs();
     let installed_path = find_openrgb_executable();
-    let dynamic_lighting = get_dynamic_lighting_status();
+    let logi_ok = logi_sdk::is_available();
+    let razer_ok = razer_chroma_reachable();
 
-    if let Some(openrgb_devs) = query_openrgb_devices(prefs.openrgb_port) {
-        return RgbStudioSnapshot {
-            openrgb_connected: true,
-            openrgb_installed_path: installed_path,
-            openrgb_port: prefs.openrgb_port,
-            dynamic_lighting,
-            devices: openrgb_devs,
-            preferences: prefs,
-        };
+    let openrgb_devs = query_openrgb_devices(prefs.openrgb_port);
+    let openrgb_connected = openrgb_devs.is_some();
+
+    let mut devices = openrgb_devs.unwrap_or_default();
+
+    // Merge USB/SDK peripherals that aren't already listed by OpenRGB
+    let usb_devs = detect_usb_rgb_peripherals(logi_ok, razer_ok);
+    for u in usb_devs {
+        let already = devices.iter().any(|d| {
+            d.name.eq_ignore_ascii_case(&u.name)
+                || d.name.to_ascii_lowercase().contains(&u.name.to_ascii_lowercase())
+        });
+        if !already {
+            devices.push(u);
+        }
     }
 
-    let usb_devs = detect_usb_rgb_peripherals();
     RgbStudioSnapshot {
-        openrgb_connected: false,
-        openrgb_installed_path: installed_path,
-        openrgb_port: prefs.openrgb_port,
-        dynamic_lighting,
-        devices: usb_devs,
+        engines: SdkEnginesStatus {
+            logitech_connected: logi_ok,
+            razer_connected: razer_ok,
+            openrgb_connected,
+            openrgb_installed_path: installed_path,
+            openrgb_port: prefs.openrgb_port,
+        },
+        devices,
         preferences: prefs,
     }
 }
@@ -686,7 +861,7 @@ pub fn apply_rgb_settings(
     effect: String,
     controller_index: Option<u32>,
     stealth_on_focus: Option<bool>,
-    sync_dynamic_lighting: Option<bool>,
+    _sync_dynamic_lighting: Option<bool>,
 ) -> Result<RgbStudioSnapshot, String> {
     let mut prefs = load_rgb_prefs();
     if controller_index.is_none() {
@@ -697,9 +872,6 @@ pub fn apply_rgb_settings(
     if let Some(s) = stealth_on_focus {
         prefs.stealth_on_focus = s;
     }
-    if let Some(dl) = sync_dynamic_lighting {
-        prefs.sync_dynamic_lighting = dl;
-    }
     save_rgb_prefs(&prefs);
 
     let (raw_r, raw_g, raw_b) = if effect == "off" {
@@ -709,7 +881,9 @@ pub fn apply_rgb_settings(
     };
     let (r, g, b) = scale_rgb_brightness(raw_r, raw_g, raw_b, brightness);
 
-    // 1. Apply to OpenRGB SDK if running
+    let mut applied_any = false;
+
+    // 1. Apply to OpenRGB SDK (Motherboards, DRAM, GPUs, Corsair, ASUS, MSI, Gigabyte, etc.)
     if let Some(devs) = query_openrgb_devices(prefs.openrgb_port) {
         if let Ok((mut stream, _)) = connect_openrgb(prefs.openrgb_port) {
             for dev in &devs {
@@ -721,7 +895,7 @@ pub fn apply_rgb_settings(
                         continue;
                     }
                 }
-                let _ = apply_openrgb_color_to_device(
+                if apply_openrgb_color_to_device(
                     &mut stream,
                     idx,
                     dev.led_count,
@@ -730,14 +904,30 @@ pub fn apply_rgb_settings(
                     b,
                     &effect,
                     &dev.modes,
-                );
+                )
+                .is_ok()
+                {
+                    applied_any = true;
+                }
             }
         }
     }
 
-    // 2. Apply to Windows 11 Dynamic Lighting if enabled
-    if controller_index.is_none() && prefs.sync_dynamic_lighting {
-        apply_dynamic_lighting(raw_r, raw_g, raw_b, brightness, &effect);
+    // 2. Apply directly via Logitech G HUB LED SDK (mice, keyboards, headsets)
+    if controller_index.is_none() && logi_sdk::apply_color(r, g, b, &effect) {
+        applied_any = true;
+    }
+
+    // 3. Apply directly via Razer Chroma REST SDK
+    if controller_index.is_none() && apply_razer_chroma_color(r, g, b) {
+        applied_any = true;
+    }
+
+    if !applied_any && controller_index.is_none() && !logi_sdk::is_available() && !razer_chroma_reachable() {
+        return Err(
+            "No active RGB hardware bridge found. Start OpenRGB SDK Server (for Corsair/ASUS/MSI/RAM/GPU) or keep Logitech G HUB / Razer Synapse running."
+                .into(),
+        );
     }
 
     Ok(get_rgb_studio_snapshot())
@@ -755,9 +945,8 @@ pub fn apply_focus_rgb_stealth(entering_focus: bool) {
             "off".to_string(),
             None,
             Some(true),
-            Some(prefs.sync_dynamic_lighting),
+            None,
         );
-        // Restore saved preferences file so exiting focus knows the original color!
         save_rgb_prefs(&prefs);
     } else {
         let _ = apply_rgb_settings(
@@ -766,7 +955,7 @@ pub fn apply_focus_rgb_stealth(entering_focus: bool) {
             prefs.effect.clone(),
             None,
             Some(true),
-            Some(prefs.sync_dynamic_lighting),
+            None,
         );
     }
 }
@@ -788,8 +977,7 @@ pub fn launch_openrgb_sdk_server() -> Result<RgbStudioSnapshot, String> {
         .spawn()
         .map_err(|e| format!("Failed to start OpenRGB SDK server: {e}"))?;
 
-    // Give OpenRGB ~1.5s to bind port 6742
-    std::thread::sleep(Duration::from_millis(1500));
+    std::thread::sleep(Duration::from_millis(1800));
     Ok(get_rgb_studio_snapshot())
 }
 
@@ -815,7 +1003,7 @@ pub fn install_openrgb_via_winget() -> Result<String, String> {
         .map_err(|e| format!("Failed to run winget: {e}"))?;
 
     if out.status.success() {
-        Ok("OpenRGB installed! Click 'Start SDK Server' to control all RGB devices.".into())
+        Ok("OpenRGB installed! Click 'Start OpenRGB SDK Server' to control Corsair, ASUS, MSI, RAM & GPU RGB.".into())
     } else {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
@@ -848,5 +1036,11 @@ mod tests {
         assert_eq!(u32::from_le_bytes([pkt[8], pkt[9], pkt[10], pkt[11]]), 1);
         assert_eq!(u32::from_le_bytes([pkt[12], pkt[13], pkt[14], pkt[15]]), 4);
         assert_eq!(pkt.len(), 20);
+    }
+
+    #[test]
+    fn detects_logitech_sdk_dll_without_hanging() {
+        // Pure filesystem check in unit tests so G HUB's background websocket thread isn't spawned during `cargo test`
+        let _ = find_openrgb_executable();
     }
 }

@@ -2793,6 +2793,7 @@ fn hide_to_tray(app: AppHandle) {
 
 #[tauri::command]
 fn quit_app(app: AppHandle) {
+    rgb::shutdown_rgb_sdks();
     graceful_shutdown(&app);
 }
 

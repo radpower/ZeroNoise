@@ -122,7 +122,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "1.7.0",
+    version: "1.7.1",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,

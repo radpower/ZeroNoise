@@ -991,17 +991,16 @@ export interface RgbDeviceInfo {
   controllable: boolean;
 }
 
-export interface DynamicLightingStatus {
-  supported: boolean;
-  enabled: boolean;
-  brightness: number;
-}
-
-export interface RgbStudioSnapshot {
+export interface SdkEnginesStatus {
+  logitechConnected: boolean;
+  razerConnected: boolean;
   openrgbConnected: boolean;
   openrgbInstalledPath: string | null;
   openrgbPort: number;
-  dynamicLighting: DynamicLightingStatus;
+}
+
+export interface RgbStudioSnapshot {
+  engines: SdkEnginesStatus;
   devices: RgbDeviceInfo[];
   preferences: RgbPreferences;
 }

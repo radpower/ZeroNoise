@@ -108,7 +108,6 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
   const [brightness, setBrightness] = useState(85);
   const [effect, setEffect] = useState<"static" | "breathing" | "rainbow" | "off">("static");
   const [stealthOnFocus, setStealthOnFocus] = useState(false);
-  const [syncDynamicLighting, setSyncDynamicLighting] = useState(true);
   const [deviceColors, setDeviceColors] = useState<Record<string, string>>({});
 
   const loadSnapshot = useCallback(async () => {
@@ -124,7 +123,6 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
           "static"
       );
       setStealthOnFocus(Boolean(snap.preferences.stealthOnFocus));
-      setSyncDynamicLighting(Boolean(snap.preferences.syncDynamicLighting));
     } catch (err) {
       onNotify("error", String(err));
     } finally {
@@ -141,7 +139,6 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
     nextBrightness = brightness,
     nextEffect = effect,
     nextStealth = stealthOnFocus,
-    nextSyncDl = syncDynamicLighting,
     silent = false
   ) => {
     if (!isTauriRuntime()) return;
@@ -153,7 +150,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
         effect: nextEffect,
         controllerIndex: null,
         stealthOnFocus: nextStealth,
-        syncDynamicLighting: nextSyncDl,
+        syncDynamicLighting: false,
       });
       setSnapshot(snap);
       if (!silent) {
@@ -161,7 +158,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
           "success",
           nextEffect === "off"
             ? "Blackout mode applied — all RGB LEDs turned off."
-            : `Applied ${nextEffect.toUpperCase()} (${nextColor.toUpperCase()} · ${nextBrightness}%) to detected RGB hardware.`
+            : `Applied ${nextEffect.toUpperCase()} (${nextColor.toUpperCase()} · ${nextBrightness}%) to connected RGB hardware.`
         );
       }
     } catch (err) {
@@ -199,8 +196,8 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
       const snap = await invoke<RgbStudioSnapshot>("launch_openrgb_sdk_server");
       setSnapshot(snap);
       onNotify(
-        snap.openrgbConnected ? "success" : "info",
-        snap.openrgbConnected
+        snap.engines.openrgbConnected ? "success" : "info",
+        snap.engines.openrgbConnected
           ? `Connected to OpenRGB SDK (${snap.devices.length} hardware controller(s) ready).`
           : "OpenRGB launched — click Rescan in a few seconds once initialized."
       );
@@ -346,48 +343,55 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
         </div>
 
         {/* Engine Status Strip */}
-        <div className="relative z-10 flex flex-wrap items-center gap-2.5 text-[11.5px]">
+        <div className="relative z-10 flex flex-wrap items-center gap-2 text-[11.5px]">
           <span
             className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium ${
-              snapshot?.openrgbConnected
+              snapshot?.engines.logitechConnected
                 ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                : "bg-white/[0.03] border-white/[0.08] text-zinc-500"
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                snapshot?.engines.logitechConnected ? "bg-emerald-400 animate-pulse" : "bg-zinc-600"
+              }`}
+            />
+            <span>Logitech G HUB: {snapshot?.engines.logitechConnected ? "Connected" : "Off"}</span>
+          </span>
+
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium ${
+              snapshot?.engines.razerConnected
+                ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
+                : "bg-white/[0.03] border-white/[0.08] text-zinc-500"
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                snapshot?.engines.razerConnected ? "bg-emerald-400 animate-pulse" : "bg-zinc-600"
+              }`}
+            />
+            <span>Razer Chroma: {snapshot?.engines.razerConnected ? "Connected" : "Off"}</span>
+          </span>
+
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium ${
+              snapshot?.engines.openrgbConnected
+                ? "bg-cyan-500/15 border-cyan-500/35 text-cyan-300"
                 : "bg-white/[0.03] border-white/[0.08] text-zinc-400"
             }`}
           >
             <span
               className={`w-1.5 h-1.5 rounded-full ${
-                snapshot?.openrgbConnected ? "bg-emerald-400 animate-pulse" : "bg-zinc-500"
+                snapshot?.engines.openrgbConnected ? "bg-cyan-400 animate-pulse" : "bg-zinc-600"
               }`}
             />
-            <span>
-              OpenRGB SDK:{" "}
-              {snapshot?.openrgbConnected
-                ? `Connected (${snapshot.devices.length} device${snapshot.devices.length === 1 ? "" : "s"})`
-                : "Not Running"}
-            </span>
-          </span>
-
-          <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border font-medium ${
-              snapshot?.dynamicLighting.enabled
-                ? "bg-cyan-500/15 border-cyan-500/35 text-cyan-300"
-                : "bg-white/[0.03] border-white/[0.08] text-zinc-400"
-            }`}
-          >
-            <Sun className="w-3 h-3" />
-            <span>
-              Win11 Dynamic Lighting:{" "}
-              {snapshot?.dynamicLighting.supported
-                ? snapshot.dynamicLighting.enabled
-                  ? "Active"
-                  : "Available"
-                : "Ready"}
-            </span>
+            <span>OpenRGB SDK: {snapshot?.engines.openrgbConnected ? "Connected" : "Off"}</span>
           </span>
 
           <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border bg-white/[0.02] border-white/[0.07] text-zinc-400 ml-auto">
             <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Zero Kernel Drivers · Anti-Cheat Safe</span>
+            <span>Direct Hardware SDKs</span>
           </span>
         </div>
       </div>
@@ -474,7 +478,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                       setColorHex(p.hex);
                       const nextEff = effect === "off" ? "static" : effect;
                       setEffect(nextEff);
-                      applyMaster(p.hex, brightness, nextEff, stealthOnFocus, syncDynamicLighting, true);
+                      applyMaster(p.hex, brightness, nextEff, stealthOnFocus, true);
                     }}
                     className={`h-8 rounded-xl border-2 transition-all cursor-pointer ${
                       selected
@@ -513,7 +517,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                     type="button"
                     onClick={() => {
                       setEffect(m.id);
-                      applyMaster(colorHex, brightness, m.id, stealthOnFocus, syncDynamicLighting, true);
+                      applyMaster(colorHex, brightness, m.id, stealthOnFocus, true);
                     }}
                     className={`flex items-center justify-center gap-1.5 py-2 rounded-xl text-[12px] font-medium border transition-all cursor-pointer ${
                       active
@@ -543,7 +547,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
               value={brightness}
               onChange={(e) => setBrightness(Number(e.target.value))}
               onPointerUp={() =>
-                applyMaster(colorHex, brightness, effect, stealthOnFocus, syncDynamicLighting, true)
+                applyMaster(colorHex, brightness, effect, stealthOnFocus, true)
               }
               className="w-full accent-emerald-500 cursor-pointer"
             />
@@ -570,7 +574,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                 onClick={() => {
                   const next = !stealthOnFocus;
                   setStealthOnFocus(next);
-                  applyMaster(colorHex, brightness, effect, next, syncDynamicLighting, true);
+                  applyMaster(colorHex, brightness, effect, next, true);
                 }}
                 className={`relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
                   stealthOnFocus
@@ -585,38 +589,6 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                 />
               </button>
             </div>
-
-            <div className="pt-3 border-t border-white/[0.06] flex items-center justify-between gap-3">
-              <div>
-                <h3 className="text-[13.5px] font-semibold text-zinc-100">
-                  Sync Windows 11 Dynamic Lighting
-                </h3>
-                <p className="text-[11.5px] text-zinc-400 mt-0.5">
-                  Applies color &amp; brightness natively to HID LampArray peripherals.
-                </p>
-              </div>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={syncDynamicLighting}
-                onClick={() => {
-                  const next = !syncDynamicLighting;
-                  setSyncDynamicLighting(next);
-                  applyMaster(colorHex, brightness, effect, stealthOnFocus, next, true);
-                }}
-                className={`relative inline-flex h-5.5 w-10 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
-                  syncDynamicLighting
-                    ? "bg-cyan-500 border-cyan-400"
-                    : "bg-zinc-800 border-white/10"
-                }`}
-              >
-                <span
-                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
-                    syncDynamicLighting ? "translate-x-5" : "translate-x-0.5"
-                  }`}
-                />
-              </button>
-            </div>
           </div>
 
           {/* OpenRGB SDK Bridge Card */}
@@ -626,20 +598,18 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                 OpenRGB Hardware Bridge
               </h3>
               <span className="text-[10.5px] font-mono text-zinc-500">
-                TCP :{snapshot?.openrgbPort ?? 6742}
+                TCP :{snapshot?.engines.openrgbPort ?? 6742}
               </span>
             </div>
             <p className="text-[11.5px] text-zinc-400">
-              Unlocks direct per-LED control for <strong>1,000+</strong> ASUS, MSI,
-              Corsair, Razer, Logitech, Gigabyte, G.SKILL, Kingston &amp; NZXT
-              devices without vendor bloatware.
+              Unlocks direct per-LED control for <strong>Corsair, ASUS Aura, MSI Mystic Light, Gigabyte, G.SKILL, Kingston, RAM, Motherboards &amp; GPUs</strong> (Logitech &amp; Razer already work directly!).
             </p>
 
-            {snapshot?.openrgbConnected ? (
+            {snapshot?.engines.openrgbConnected ? (
               <div className="rounded-xl px-3 py-2 bg-emerald-500/12 border border-emerald-500/25 text-[12px] text-emerald-300 font-medium">
                 Live SDK connected — full hardware &amp; peripheral control active.
               </div>
-            ) : snapshot?.openrgbInstalledPath ? (
+            ) : snapshot?.engines.openrgbInstalledPath ? (
               <button
                 type="button"
                 disabled={launchingSdk}
@@ -727,7 +697,7 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                     </div>
                   </div>
 
-                  {dev.controllable ? (
+                  {dev.controllable && dev.controllerIndex !== null ? (
                     <div className="flex items-center gap-1.5 shrink-0">
                       <input
                         type="color"
@@ -757,9 +727,13 @@ export function RgbStudioView({ accentTheme = "emerald", onNotify }: RgbStudioVi
                         <Power className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                  ) : dev.controllable ? (
+                    <span className="text-[10.5px] font-mono px-2.5 py-1 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 shrink-0">
+                      {dev.activeMode}
+                    </span>
                   ) : (
                     <span className="text-[10.5px] font-mono px-2 py-0.5 rounded-md bg-white/[0.04] border border-white/[0.07] text-zinc-400 shrink-0">
-                      USB Detected
+                      Needs OpenRGB SDK
                     </span>
                   )}
                 </div>
