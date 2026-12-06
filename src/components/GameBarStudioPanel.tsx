@@ -45,6 +45,7 @@ const PREVIEW_METRICS: SystemSnapshot = {
     name: "NVIDIA GeForce RTX 4070",
     usagePercent: 48,
     tempCelsius: 62,
+    hotspotTempCelsius: 74,
     vramUsedGb: 4.8,
     vramTotalGb: 12,
   },
@@ -202,6 +203,7 @@ export function GameBarStudioPanel({
       cfg.showCpuTemp === p.showCpuTemp &&
       cfg.showRam === p.showRam &&
       cfg.showGpu === p.showGpu &&
+      cfg.showGpuHotspot === p.showGpuHotspot &&
       cfg.showVram === p.showVram &&
       cfg.showPing === p.showPing &&
       cfg.showClock === p.showClock &&
@@ -322,6 +324,7 @@ export function GameBarStudioPanel({
               { key: "showCpuTemp", label: "CPU Temp °C" },
               { key: "showRam", label: "RAM GB" },
               { key: "showGpu", label: "GPU % & °C" },
+              { key: "showGpuHotspot", label: "GPU Hotspot °C" },
               { key: "showVram", label: "GPU VRAM GB" },
               { key: "showPing", label: "Live Ping (ms)" },
               { key: "showClock", label: "Live Clock" },

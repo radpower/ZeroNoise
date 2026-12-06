@@ -29,6 +29,7 @@ export const DEFAULT_OVERLAY_SETTINGS: Required<OverlaySettings> = {
   showCpu: true,
   showRam: true,
   showGpu: true,
+  showGpuHotspot: false,
   showVram: false,
   showClock: false,
   showCpuTemp: false,
@@ -143,9 +144,12 @@ export const GameBarPill = React.forwardRef<HTMLDivElement, GameBarPillProps>(
     const gpu = metrics?.gpu ?? null;
     const gpuHot =
       guard.gpuTempAlertEnabled &&
-      gpu?.tempCelsius !== null &&
-      gpu?.tempCelsius !== undefined &&
-      gpu.tempCelsius >= guard.gpuTempThresholdC;
+      ((gpu?.tempCelsius !== null &&
+        gpu?.tempCelsius !== undefined &&
+        gpu.tempCelsius >= guard.gpuTempThresholdC) ||
+        (gpu?.hotspotTempCelsius !== null &&
+          gpu?.hotspotTempCelsius !== undefined &&
+          gpu.hotspotTempCelsius >= guard.gpuTempThresholdC + 15));
 
     const isVertical = settings.orientation === "vertical";
     const scaleFactor = Math.min(Math.max(settings.scale, 75), 150) / 100;
@@ -167,6 +171,7 @@ export const GameBarPill = React.forwardRef<HTMLDivElement, GameBarPillProps>(
       settings.showCpuTemp ||
       settings.showRam ||
       settings.showGpu ||
+      settings.showGpuHotspot ||
       settings.showVram ||
       settings.showPing ||
       settings.showClock;
@@ -320,6 +325,29 @@ export const GameBarPill = React.forwardRef<HTMLDivElement, GameBarPillProps>(
                           : ""
                       }${gpu.tempCelsius !== null ? `${gpu.tempCelsius}°` : ""}`
                     : "—"}
+                </span>
+              </div>
+            )}
+
+            {settings.showGpuHotspot && (
+              <div
+                className="flex items-center gap-1"
+                style={{
+                  color:
+                    (gpu?.hotspotTempCelsius ?? 0) >= 95
+                      ? "#fb7185"
+                      : (gpu?.hotspotTempCelsius ?? 0) >= 85
+                      ? "#fcd34d"
+                      : "#fdba74",
+                }}
+                title="GPU Hotspot (Junction) Temperature"
+              >
+                <Thermometer style={{ width: iconPx, height: iconPx }} />
+                <span>
+                  {gpu?.hotspotTempCelsius !== null &&
+                  gpu?.hotspotTempCelsius !== undefined
+                    ? `HS ${gpu.hotspotTempCelsius}°`
+                    : "HS —"}
                 </span>
               </div>
             )}

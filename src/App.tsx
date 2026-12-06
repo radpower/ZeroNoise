@@ -64,7 +64,7 @@ export default function App() {
     isBrowserPreview ? BROWSER_PREVIEW_GAMES : []
   );
   const [envInfo, setEnvInfo] = useState<AppEnvironmentInfo>({
-    version: "1.4.3",
+    version: "1.4.4",
     isElevated: isBrowserPreview ? true : false,
     pollingActive: true,
     pollingIntervalMs: 1500,
@@ -88,6 +88,7 @@ export default function App() {
             name: "NVIDIA GeForce RTX 4070 Ti",
             usagePercent: 36,
             tempCelsius: 54,
+            hotspotTempCelsius: 66,
             vramUsedGb: 3.8,
             vramTotalGb: 12.0,
           },

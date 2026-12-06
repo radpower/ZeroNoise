@@ -26,6 +26,7 @@ export interface GpuSnapshot {
   name: string;
   usagePercent: number | null;
   tempCelsius: number | null;
+  hotspotTempCelsius?: number | null;
   vramUsedGb: number | null;
   vramTotalGb: number | null;
 }
@@ -198,6 +199,7 @@ export interface OverlaySettings {
   showCpu: boolean;
   showRam: boolean;
   showGpu: boolean;
+  showGpuHotspot?: boolean;
   showVram?: boolean;
   showClock: boolean;
   showCpuTemp?: boolean;

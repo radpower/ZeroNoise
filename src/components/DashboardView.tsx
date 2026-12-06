@@ -320,6 +320,7 @@ export function DashboardView({
               <div className="flex items-center gap-2 text-[11px] font-mono tabular-nums">
                 {gpu?.tempCelsius !== null && gpu?.tempCelsius !== undefined && (
                   <span
+                    title="GPU Core Temperature"
                     className={
                       gpu.tempCelsius >= 80
                         ? "text-rose-400"
@@ -331,6 +332,21 @@ export function DashboardView({
                     {gpu.tempCelsius}°C
                   </span>
                 )}
+                {gpu?.hotspotTempCelsius !== null &&
+                  gpu?.hotspotTempCelsius !== undefined && (
+                    <span
+                      title="GPU Hotspot (Junction) Temperature"
+                      className={
+                        gpu.hotspotTempCelsius >= 95
+                          ? "text-rose-400"
+                          : gpu.hotspotTempCelsius >= 85
+                          ? "text-amber-300"
+                          : "text-orange-300/90"
+                      }
+                    >
+                      HS {gpu.hotspotTempCelsius}°
+                    </span>
+                  )}
                 {gpu?.vramTotalGb !== null && gpu?.vramTotalGb !== undefined && (
                   <span className="text-zinc-500">
                     {gpu.vramUsedGb !== null && gpu.vramUsedGb !== undefined

@@ -43,6 +43,8 @@ pub struct OverlaySettings {
     #[serde(default = "default_true")]
     pub show_gpu: bool,
     #[serde(default)]
+    pub show_gpu_hotspot: bool,
+    #[serde(default)]
     pub show_vram: bool,
     #[serde(default)]
     pub show_clock: bool,
@@ -136,6 +138,7 @@ impl Default for OverlaySettings {
             show_cpu: true,
             show_ram: true,
             show_gpu: true,
+            show_gpu_hotspot: false,
             show_vram: false,
             show_clock: false,
             show_cpu_temp: false,

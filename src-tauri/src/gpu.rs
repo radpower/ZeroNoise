@@ -13,6 +13,7 @@ pub struct GpuSnapshot {
     pub name: String,
     pub usage_percent: Option<u32>,
     pub temp_celsius: Option<u32>,
+    pub hotspot_temp_celsius: Option<u32>,
     pub vram_used_gb: Option<f64>,
     pub vram_total_gb: Option<f64>,
 }
@@ -59,6 +60,233 @@ mod win_gpu {
 
     unsafe impl Send for NvmlRuntime {}
     unsafe impl Sync for NvmlRuntime {}
+
+    // -----------------------------------------------------------------------
+    // NVIDIA NVAPI (official user-mode nvapi64.dll) for GPU Hotspot sensor
+    // -----------------------------------------------------------------------
+
+    const NVAPI_ID_INITIALIZE: u32 = 0x0150_E828;
+    const NVAPI_ID_ENUM_PHYSICAL_GPUS: u32 = 0xE5AC_921F;
+    const NVAPI_ID_THERMAL_GET_SENSORS: u32 = 0x65FE_3AAD;
+
+    #[repr(C)]
+    struct NvThermalSensorsV2 {
+        version: u32,
+        mask: u32,
+        reserved: [u32; 8],
+        temperatures: [i32; 32],
+    }
+
+    type NvApiQueryInterfaceFn = unsafe extern "C" fn(u32) -> *const c_void;
+    type NvApiInitFn = unsafe extern "C" fn() -> i32;
+    type NvApiEnumPhysicalGpusFn =
+        unsafe extern "C" fn(*mut [*mut c_void; 64], *mut u32) -> i32;
+    type NvApiThermalGetSensorsFn =
+        unsafe extern "C" fn(*mut c_void, *mut NvThermalSensorsV2) -> i32;
+
+    struct NvApiHotspotRuntime {
+        _lib: libloading::Library,
+        gpu_handle: *mut c_void,
+        get_sensors: NvApiThermalGetSensorsFn,
+        sensor_mask: u32,
+    }
+
+    unsafe impl Send for NvApiHotspotRuntime {}
+    unsafe impl Sync for NvApiHotspotRuntime {}
+
+    fn sanitize_temp_c(temp_c: i32) -> Option<u32> {
+        // Filter out sentinel values (e.g. 0, negative, or RTX 50-series 255°C disabled sensor)
+        if (10..=150).contains(&temp_c) {
+            Some(temp_c as u32)
+        } else {
+            None
+        }
+    }
+
+    fn init_nvapi_hotspot() -> Option<NvApiHotspotRuntime> {
+        unsafe {
+            let lib = libloading::Library::new("nvapi64.dll").ok()?;
+            let query_iface = *lib
+                .get::<NvApiQueryInterfaceFn>(b"nvapi_QueryInterface\0")
+                .ok()?;
+
+            let init_ptr = query_iface(NVAPI_ID_INITIALIZE);
+            let enum_ptr = query_iface(NVAPI_ID_ENUM_PHYSICAL_GPUS);
+            let therm_ptr = query_iface(NVAPI_ID_THERMAL_GET_SENSORS);
+            if init_ptr.is_null() || enum_ptr.is_null() || therm_ptr.is_null() {
+                return None;
+            }
+
+            let nv_init: NvApiInitFn = std::mem::transmute(init_ptr);
+            let nv_enum: NvApiEnumPhysicalGpusFn = std::mem::transmute(enum_ptr);
+            let get_sensors: NvApiThermalGetSensorsFn = std::mem::transmute(therm_ptr);
+
+            if nv_init() != 0 {
+                return None;
+            }
+
+            let mut handles: [*mut c_void; 64] = [std::ptr::null_mut(); 64];
+            let mut count: u32 = 0;
+            if nv_enum(&mut handles, &mut count) != 0 || count == 0 || handles[0].is_null() {
+                return None;
+            }
+            let gpu_handle = handles[0];
+            let version = (2u32 << 16) | (std::mem::size_of::<NvThermalSensorsV2>() as u32);
+
+            // Probe bitmask to find the exact supported thermal sensor mask (LibreHardwareMonitor method)
+            let mut valid_mask: u32 = 0;
+            for bit in 0..32u32 {
+                let mut s = NvThermalSensorsV2 {
+                    version,
+                    mask: 1u32 << bit,
+                    reserved: [0u32; 8],
+                    temperatures: [0i32; 32],
+                };
+                if get_sensors(gpu_handle, &mut s) == 0 {
+                    valid_mask |= 1u32 << bit;
+                }
+            }
+            if valid_mask == 0 {
+                return None;
+            }
+
+            // Verify bit 1 (Hotspot) returns a realistic temperature
+            let mut probe = NvThermalSensorsV2 {
+                version,
+                mask: valid_mask,
+                reserved: [0u32; 8],
+                temperatures: [0i32; 32],
+            };
+            if get_sensors(gpu_handle, &mut probe) != 0 {
+                return None;
+            }
+            let hotspot_c = ((probe.temperatures[1] as f32) / 256.0).round() as i32;
+            sanitize_temp_c(hotspot_c)?;
+
+            Some(NvApiHotspotRuntime {
+                _lib: lib,
+                gpu_handle,
+                get_sensors,
+                sensor_mask: valid_mask,
+            })
+        }
+    }
+
+    fn sample_nvapi_hotspot() -> Option<u32> {
+        let rt = NVAPI_HOTSPOT.get_or_init(init_nvapi_hotspot).as_ref()?;
+        let version = (2u32 << 16) | (std::mem::size_of::<NvThermalSensorsV2>() as u32);
+        let mut s = NvThermalSensorsV2 {
+            version,
+            mask: rt.sensor_mask,
+            reserved: [0u32; 8],
+            temperatures: [0i32; 32],
+        };
+        unsafe {
+            if (rt.get_sensors)(rt.gpu_handle, &mut s) != 0 {
+                return None;
+            }
+        }
+        let hotspot_c = ((s.temperatures[1] as f32) / 256.0).round() as i32;
+        sanitize_temp_c(hotspot_c)
+    }
+
+    // -----------------------------------------------------------------------
+    // AMD ADL (official user-mode atiadlxx.dll) for Radeon Core & Hotspot
+    // -----------------------------------------------------------------------
+
+    const ADL_ODN_TEMPERATURE_EDGE: i32 = 1;
+    const ADL_ODN_TEMPERATURE_HOTSPOT: i32 = 2;
+
+    type AdlMainMallocCallback = unsafe extern "C" fn(i32) -> *mut c_void;
+    type Adl2MainControlCreateFn =
+        unsafe extern "C" fn(AdlMainMallocCallback, i32, *mut *mut c_void) -> i32;
+    type Adl2AdapterCountFn = unsafe extern "C" fn(*mut c_void, *mut i32) -> i32;
+    type Adl2OdnTempGetFn =
+        unsafe extern "C" fn(*mut c_void, i32, i32, *mut i32) -> i32;
+
+    unsafe extern "C" fn adl_malloc_cb(size: i32) -> *mut c_void {
+        if size <= 0 {
+            return std::ptr::null_mut();
+        }
+        let layout = std::alloc::Layout::from_size_align(size as usize, 8).unwrap();
+        std::alloc::alloc(layout) as *mut c_void
+    }
+
+    struct AdlTempRuntime {
+        _lib: libloading::Library,
+        context: *mut c_void,
+        adapter_index: i32,
+        get_odn_temp: Adl2OdnTempGetFn,
+    }
+
+    unsafe impl Send for AdlTempRuntime {}
+    unsafe impl Sync for AdlTempRuntime {}
+
+    fn init_adl_temp() -> Option<AdlTempRuntime> {
+        unsafe {
+            let lib = libloading::Library::new("atiadlxx.dll")
+                .or_else(|_| libloading::Library::new("atiadlxy.dll"))
+                .ok()?;
+
+            let create = *lib
+                .get::<Adl2MainControlCreateFn>(b"ADL2_Main_Control_Create\0")
+                .ok()?;
+            let get_count = *lib
+                .get::<Adl2AdapterCountFn>(b"ADL2_Adapter_NumberOfAdapters_Get\0")
+                .ok()?;
+            let get_odn_temp = *lib
+                .get::<Adl2OdnTempGetFn>(b"ADL2_OverdriveN_Temperature_Get\0")
+                .ok()?;
+
+            let mut context: *mut c_void = std::ptr::null_mut();
+            if create(adl_malloc_cb, 1, &mut context) != 0 || context.is_null() {
+                return None;
+            }
+
+            let mut count: i32 = 0;
+            if get_count(context, &mut count) != 0 || count <= 0 {
+                return None;
+            }
+
+            for idx in 0..count.min(32) {
+                let mut raw: i32 = 0;
+                if get_odn_temp(context, idx, ADL_ODN_TEMPERATURE_EDGE, &mut raw) == 0
+                    && sanitize_temp_c(raw / 1000).is_some()
+                {
+                    return Some(AdlTempRuntime {
+                        _lib: lib,
+                        context,
+                        adapter_index: idx,
+                        get_odn_temp,
+                    });
+                }
+            }
+            None
+        }
+    }
+
+    fn sample_adl_temps() -> (Option<u32>, Option<u32>) {
+        let Some(rt) = ADL_TEMP.get_or_init(init_adl_temp).as_ref() else {
+            return (None, None);
+        };
+        let mut edge_raw: i32 = 0;
+        let mut hotspot_raw: i32 = 0;
+        let edge = unsafe {
+            if (rt.get_odn_temp)(rt.context, rt.adapter_index, ADL_ODN_TEMPERATURE_EDGE, &mut edge_raw) == 0 {
+                sanitize_temp_c(edge_raw / 1000)
+            } else {
+                None
+            }
+        };
+        let hotspot = unsafe {
+            if (rt.get_odn_temp)(rt.context, rt.adapter_index, ADL_ODN_TEMPERATURE_HOTSPOT, &mut hotspot_raw) == 0 {
+                sanitize_temp_c(hotspot_raw / 1000)
+            } else {
+                None
+            }
+        };
+        (edge, hotspot)
+    }
 
     // -----------------------------------------------------------------------
     // Windows PDH (Performance Data Helper) for AMD Radeon / Intel Arc GPUs
@@ -232,6 +460,8 @@ mod win_gpu {
     }
 
     static NVML: OnceLock<Option<NvmlRuntime>> = OnceLock::new();
+    static NVAPI_HOTSPOT: OnceLock<Option<NvApiHotspotRuntime>> = OnceLock::new();
+    static ADL_TEMP: OnceLock<Option<AdlTempRuntime>> = OnceLock::new();
     static PDH_GPU: OnceLock<Mutex<Option<PdhGpuRuntime>>> = OnceLock::new();
     static FALLBACK_GPU_INFO: OnceLock<Option<(String, Option<f64>)>> = OnceLock::new();
 
@@ -380,25 +610,30 @@ mod win_gpu {
                 }
             };
 
+            let hotspot_temp_celsius = sample_nvapi_hotspot();
+
             return Some(GpuSnapshot {
                 name: nvml.name.clone(),
                 usage_percent,
                 temp_celsius,
+                hotspot_temp_celsius,
                 vram_used_gb,
                 vram_total_gb,
             });
         }
 
-        // AMD Radeon / Intel Arc / Generic WDDM GPU fallback with live Windows PDH metrics
+        // AMD Radeon / Intel Arc / Generic WDDM GPU fallback with live Windows PDH + AMD ADL metrics
         FALLBACK_GPU_INFO
             .get_or_init(read_registry_gpu_info)
             .as_ref()
             .map(|(name, vram_total_gb)| {
                 let (usage_percent, vram_used_gb) = sample_pdh_gpu();
+                let (temp_celsius, hotspot_temp_celsius) = sample_adl_temps();
                 GpuSnapshot {
                     name: name.clone(),
                     usage_percent,
-                    temp_celsius: None,
+                    temp_celsius,
+                    hotspot_temp_celsius,
                     vram_used_gb,
                     vram_total_gb: *vram_total_gb,
                 }
@@ -415,3 +650,22 @@ mod win_gpu {
 }
 
 pub use win_gpu::sample_gpu;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gpu_snapshot_samples_cleanly_without_panicking() {
+        if let Some(snap) = sample_gpu() {
+            assert!(!snap.name.is_empty());
+            if let Some(hs) = snap.hotspot_temp_celsius {
+                assert!((10..=150).contains(&hs), "unexpected hotspot temp: {hs}");
+            }
+            println!(
+                "[GPU Test] {} | core={:?}°C | hotspot={:?}°C | util={:?}%",
+                snap.name, snap.temp_celsius, snap.hotspot_temp_celsius, snap.usage_percent
+            );
+        }
+    }
+}
