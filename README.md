@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="./docs/assets/hero-v2.svg" alt="ZeroNoise — Native Windows Performance Monitor & Debloater" width="100%" />
+  <img src="./docs/assets/hero-v3.svg" alt="ZeroNoise — Native Windows Performance Monitor & Debloater" width="100%" />
 </p>
 
 <h1 align="center">ZeroNoise</h1>
