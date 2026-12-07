@@ -109,7 +109,7 @@
 ## Anti-Cheat & Safety Guarantees
 
 <p align="center">
-  <img src="./docs/assets/safety-animated.svg" alt="ZeroNoise Anti-Cheat and Safety Architecture" width="100%" />
+  <img src="./docs/assets/safety-v2.svg" alt="ZeroNoise Anti-Cheat and Safety Architecture" width="100%" />
 </p>
 
 ZeroNoise is engineered to stay **100% compliant with every major anti-cheat** (Riot Vanguard, Easy Anti-Cheat, BattlEye, FACEIT, Ricochet, EA AntiCheat):
