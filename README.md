@@ -37,18 +37,24 @@
 ## Screenshots
 
 <p align="center">
-  <strong>Dashboard &amp; Delta Telemetry</strong><br />
-  <img src="docs/assets/dashboard.png" alt="ZeroNoise Dashboard" width="92%" />
+  <strong>Overview &amp; Live Hardware Telemetry (v2.1.1)</strong><br />
+  <img src="docs/assets/dashboard.png?v=2" alt="ZeroNoise Overview Dashboard" width="94%" />
 </p>
 
 <p align="center">
-  <strong>Game Library &amp; 1-Click Profile Launcher (Official Steam Artwork)</strong><br />
-  <img src="docs/assets/game-library.png" alt="ZeroNoise Game Library" width="92%" />
+  <strong>Game / Focus Mode — Freeze, EcoQoS &amp; Reversible Boosts</strong><br />
+  <img src="docs/assets/focus-mode.png?v=2" alt="ZeroNoise Focus Mode" width="94%" />
 </p>
 
 <p align="center">
-  <strong>Game / Focus Mode — Freeze, EcoQoS (E-Cores) &amp; Dynamic Gaming Boosts</strong><br />
-  <img src="docs/assets/focus-mode.png" alt="ZeroNoise Focus Mode" width="92%" />
+  <strong>Game Library &amp; 1-Click Profile Launcher</strong><br />
+  <img src="docs/assets/game-library.png?v=2" alt="ZeroNoise Game Library" width="94%" />
+</p>
+
+<p align="center">
+  <strong>Hardware Benchmarks &amp; System Tools</strong><br />
+  <img src="docs/assets/benchmarks.png" alt="ZeroNoise Hardware Benchmarks" width="49%" />
+  <img src="docs/assets/system-tools.png" alt="ZeroNoise System Tools" width="49%" />
 </p>
 
 ---
