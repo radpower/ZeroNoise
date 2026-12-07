@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.jpg" alt="ZeroNoise Banner" width="100%" />
+  <img src="./docs/assets/hero-animated.svg" alt="ZeroNoise — Native Windows Performance Monitor & Debloater" width="100%" />
 </p>
 
 <h1 align="center">ZeroNoise</h1>
@@ -101,6 +101,10 @@
 ---
 
 ## Anti-Cheat & Safety Guarantees
+
+<p align="center">
+  <img src="./docs/assets/safety-animated.svg" alt="ZeroNoise Anti-Cheat and Safety Architecture" width="100%" />
+</p>
 
 ZeroNoise is engineered to stay **100% compliant with every major anti-cheat** (Riot Vanguard, Easy Anti-Cheat, BattlEye, FACEIT, Ricochet, EA AntiCheat):
 - **Never** opens handles to game executables or anti-cheat processes.
