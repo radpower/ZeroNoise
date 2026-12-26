@@ -515,6 +515,24 @@ pub fn get_hook_shield_overview() -> HookShieldOverview {
 
 pub fn toggle_overlay_dll_block(full_path: &str, block: bool) -> Result<HookShieldOverview, String> {
     let p = Path::new(full_path);
+    let overview = get_hook_shield_overview();
+    let store_check = load_store();
+    let is_known_discovered = overview
+        .dlls
+        .iter()
+        .any(|d| d.full_path.eq_ignore_ascii_case(full_path));
+    let is_previously_blocked = !block
+        && store_check
+            .blocked_dlls
+            .iter()
+            .any(|x| x.eq_ignore_ascii_case(full_path));
+    if !is_known_discovered && !is_previously_blocked {
+        return Err(
+            "Refusing to modify ACL on a file that is not a discovered overlay/hook DLL."
+                .to_string(),
+        );
+    }
+
     set_dll_acl_block(p, block)?;
 
     let mut store = load_store();
@@ -564,8 +582,14 @@ pub fn toggle_vulkan_layer(
         _ => return Err("Invalid registry hive".into()),
     };
     let key = RegKey::predef(root)
-        .open_subkey_with_flags(subkey, KEY_WRITE)
+        .open_subkey_with_flags(subkey, KEY_READ | KEY_WRITE)
         .map_err(|e| format!("Administrator privileges required to modify {hive} Vulkan layer: {e}"))?;
+    // Only allow toggling pre-existing registered Vulkan layers; never register new arbitrary manifests
+    if key.get_raw_value(manifest_path).is_err() {
+        return Err(format!(
+            "Refusing to modify unregistered Vulkan layer '{manifest_path}'."
+        ));
+    }
     let val: u32 = if disable { 1 } else { 0 };
     key.set_value(manifest_path, &val)
         .map_err(|e| format!("Failed to update Vulkan layer: {e}"))?;
@@ -635,11 +659,27 @@ pub struct DefenderExclusionsSnapshot {
 }
 
 pub fn is_safe_defender_exclusion_path(raw: &str) -> Result<String, String> {
-    let trimmed = raw.trim().trim_end_matches(['\\', '/']);
-    if trimmed.len() < 4 || !trimmed.contains(':') {
-        return Err("Refusing to exclude a whole drive or invalid path.".into());
+    let normalized_raw = raw.trim().replace('/', "\\");
+    let trimmed = normalized_raw.trim_end_matches('\\');
+    if trimmed.len() < 4
+        || !trimmed.contains(':')
+        || trimmed.contains('*')
+        || trimmed.contains('?')
+        || trimmed.contains("..")
+        || trimmed.contains('~')
+        || trimmed.starts_with(r"\\")
+    {
+        return Err("Refusing to exclude a whole drive, wildcard, traversal, or invalid path.".into());
     }
-    let lower = trimmed.to_ascii_lowercase();
+    let effective = fs::canonicalize(trimmed)
+        .map(|p| {
+            p.to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .trim_end_matches('\\')
+                .to_string()
+        })
+        .unwrap_or_else(|_| trimmed.to_string());
+    let lower = effective.to_ascii_lowercase();
     let forbidden_exact = [
         r"c:\windows",
         r"c:\program files",
@@ -654,20 +694,27 @@ pub fn is_safe_defender_exclusion_path(raw: &str) -> Result<String, String> {
         return Err("Refusing to exclude folders inside C:\\Windows.".into());
     }
     if let Ok(profile) = std::env::var("USERPROFILE") {
-        let prof_lower = profile.trim_end_matches(['\\', '/']).to_ascii_lowercase();
+        let prof_lower = profile
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase();
         if lower == prof_lower
             || lower == format!(r"{prof_lower}\downloads")
             || lower == format!(r"{prof_lower}\desktop")
             || lower == format!(r"{prof_lower}\documents")
             || lower == format!(r"{prof_lower}\appdata")
+            || lower == format!(r"{prof_lower}\appdata\local")
+            || lower == format!(r"{prof_lower}\appdata\local\temp")
+            || lower.starts_with(&format!(r"{prof_lower}\appdata\local\temp\"))
+            || lower == format!(r"{prof_lower}\appdata\roaming")
         {
             return Err(
-                "Refusing to exclude your user root, Downloads, Desktop, or AppData folder."
+                "Refusing to exclude your user root, Downloads, Desktop, Temp, or AppData folder."
                     .into(),
             );
         }
     }
-    Ok(trimmed.to_string())
+    Ok(effective)
 }
 
 #[cfg(windows)]
@@ -757,8 +804,41 @@ pub fn add_defender_exclusion(kind: &str, raw_value: &str) -> Result<DefenderExc
         is_safe_defender_exclusion_path(raw_value)?
     } else if kind == "process" {
         let t = raw_value.trim();
-        if !t.to_ascii_lowercase().ends_with(".exe") || t.len() < 5 {
-            return Err("Process exclusion must be a valid .exe name or path.".into());
+        let lower = t.to_ascii_lowercase();
+        if !lower.ends_with(".exe")
+            || t.len() < 5
+            || t.contains('*')
+            || t.contains('?')
+            || t.contains("..")
+        {
+            return Err("Process exclusion must be a valid .exe name or path without wildcards.".into());
+        }
+        let base_name = Path::new(&lower)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or(&lower);
+        const FORBIDDEN_PROCESSES: &[&str] = &[
+            "cmd.exe",
+            "powershell.exe",
+            "pwsh.exe",
+            "wscript.exe",
+            "cscript.exe",
+            "mshta.exe",
+            "rundll32.exe",
+            "regsvr32.exe",
+            "svchost.exe",
+            "explorer.exe",
+            "lsass.exe",
+            "csrss.exe",
+            "winlogon.exe",
+            "services.exe",
+            "certutil.exe",
+            "bitsadmin.exe",
+        ];
+        if FORBIDDEN_PROCESSES.contains(&base_name) || lower.starts_with(r"c:\windows\") {
+            return Err(format!(
+                "Refusing to exclude critical Windows system/shell binary '{base_name}'."
+            ));
         }
         t.to_string()
     } else {
@@ -1319,7 +1399,7 @@ const ANTI_CHEAT_GAME_EXES: &[&str] = &[
     "discovery.exe",
 ];
 
-fn is_anticheat_game(exe_name: &str) -> bool {
+pub(crate) fn is_anticheat_game(exe_name: &str) -> bool {
     let lower = exe_name.to_ascii_lowercase();
     safety::is_protected_process(&lower, None)
         || ANTI_CHEAT_GAME_EXES.iter().any(|g| *g == lower)
@@ -1438,12 +1518,26 @@ pub fn list_inspectable_processes(games: &[GameEntry]) -> Vec<RunningProcessOpti
 
 #[cfg(windows)]
 pub fn inspect_process_hooks(pid: u32, exe_name: &str) -> Result<LiveHookScanResult, String> {
-    if is_anticheat_game(exe_name) {
+    // Resolve the actual process name from the OS so a caller cannot spoof exe_name to bypass Anti-Cheat protection
+    let mut sys = sysinfo::System::new();
+    sys.refresh_processes(
+        sysinfo::ProcessesToUpdate::Some(&[sysinfo::Pid::from_u32(pid)]),
+        true,
+    );
+    let real_name = sys
+        .process(sysinfo::Pid::from_u32(pid))
+        .map(|p| p.name().to_string_lossy().to_string())
+        .unwrap_or_else(|| exe_name.to_string());
+
+    if is_anticheat_game(exe_name)
+        || is_anticheat_game(&real_name)
+        || crate::safety::is_protected_process(&real_name, Some(pid))
+    {
         return Ok(LiveHookScanResult {
             pid,
-            process_name: exe_name.to_string(),
+            process_name: real_name,
             anti_cheat_skipped: true,
-            verdict: "Protected by Anti-Cheat — inspection skipped to keep ZeroNoise 100% anti-cheat safe.".to_string(),
+            verdict: "Protected by Anti-Cheat or System Safety Lock — inspection skipped to keep ZeroNoise 100% safe.".to_string(),
             hooks: Vec::new(),
         });
     }

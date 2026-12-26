@@ -14,6 +14,69 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub(crate) fn validate_launch_target(target: &str, strict_custom: bool) -> Result<(), String> {
+    let trimmed = target.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control()) {
+        return Err("Invalid launch target.".to_string());
+    }
+    if trimmed.starts_with(r"\\") || trimmed.starts_with("//") {
+        return Err("Network/UNC launch targets are not allowed.".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("://") {
+        const ALLOWED_SCHEMES: &[&str] = &[
+            "steam://",
+            "com.epicgames.launcher://",
+            "uplay://",
+            "battlenet://",
+            "origin://",
+            "ea://",
+            "goggalaxy://",
+            "xbox://",
+            "ms-xbl-",
+        ];
+        if ALLOWED_SCHEMES.iter().any(|s| lower.starts_with(s)) {
+            return Ok(());
+        }
+        return Err("Unsupported or unsafe launcher URI scheme.".to_string());
+    }
+
+    let path = Path::new(trimmed);
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(|s| s.to_ascii_lowercase())
+        .unwrap_or_default();
+
+    const FORBIDDEN_LAUNCH_BINS: &[&str] = &[
+        "cmd.exe",
+        "powershell.exe",
+        "pwsh.exe",
+        "wscript.exe",
+        "cscript.exe",
+        "mshta.exe",
+        "rundll32.exe",
+        "regsvr32.exe",
+        "certutil.exe",
+        "bitsadmin.exe",
+        "msiexec.exe",
+    ];
+    if FORBIDDEN_LAUNCH_BINS.contains(&file_name.as_str()) {
+        return Err(format!(
+            "Refusing to register or launch system shell/script host '{file_name}'."
+        ));
+    }
+
+    if strict_custom && !lower.ends_with(".exe") {
+        return Err(
+            "Custom game target must be a local .exe executable or a supported launcher URI."
+                .to_string(),
+        );
+    }
+
+    Ok(())
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GameEntry {
@@ -221,6 +284,7 @@ impl GameLibraryManager {
         if clean_name.is_empty() || clean_target.is_empty() {
             return Err("Please provide both the game name and executable/URI.".to_string());
         }
+        validate_launch_target(&clean_target, true)?;
 
         let mut proc_name = process_name
             .map(|p| normalize_process_name(&p))
@@ -1223,27 +1287,132 @@ mod win_games {
         all
     }
 
+    fn system_explorer_path() -> PathBuf {
+        let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string());
+        PathBuf::from(root).join("explorer.exe")
+    }
+
+    /// Launches a local `.exe` with optional arguments under the non-elevated desktop user's
+    /// medium-integrity token (duplicated from the desktop Shell window / explorer.exe) so games
+    /// never inherit ZeroNoise's Administrator token.
+    fn spawn_deelevated_exe(exe_path: &str, args: Option<&str>) -> Result<(), String> {
+        use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
+        use windows::core::{PCWSTR, PWSTR};
+        use windows::Win32::Foundation::{CloseHandle, HANDLE};
+        use windows::Win32::Security::{
+            DuplicateTokenEx, SecurityImpersonation, TokenPrimary, TOKEN_ASSIGN_PRIMARY,
+            TOKEN_DUPLICATE, TOKEN_QUERY,
+        };
+        use windows::Win32::System::Threading::{
+            CreateProcessWithTokenW, OpenProcess, OpenProcessToken, CREATE_UNICODE_ENVIRONMENT,
+            LOGON_WITH_PROFILE, PROCESS_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION,
+            STARTUPINFOW,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId};
+
+        fn to_wide(s: &str) -> Vec<u16> {
+            OsStr::new(s).encode_wide().chain(Some(0)).collect()
+        }
+
+        unsafe {
+            let shell_hwnd = GetShellWindow();
+            if shell_hwnd.0.is_null() {
+                return Err("Desktop shell window unavailable for de-elevated launch.".to_string());
+            }
+            let mut shell_pid: u32 = 0;
+            GetWindowThreadProcessId(shell_hwnd, Some(&mut shell_pid));
+            if shell_pid == 0 {
+                return Err("Could not resolve desktop shell PID.".to_string());
+            }
+
+            let shell_proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, shell_pid)
+                .map_err(|e| format!("OpenProcess(shell) failed: {e}"))?;
+
+            let mut shell_token = HANDLE::default();
+            let open_tok = OpenProcessToken(shell_proc, TOKEN_DUPLICATE | TOKEN_QUERY, &mut shell_token);
+            let _ = CloseHandle(shell_proc);
+            open_tok.map_err(|e| format!("OpenProcessToken(shell) failed: {e}"))?;
+
+            let mut primary_token = HANDLE::default();
+            let dup = DuplicateTokenEx(
+                shell_token,
+                TOKEN_ASSIGN_PRIMARY | TOKEN_DUPLICATE | TOKEN_QUERY,
+                None,
+                SecurityImpersonation,
+                TokenPrimary,
+                &mut primary_token,
+            );
+            let _ = CloseHandle(shell_token);
+            dup.map_err(|e| format!("DuplicateTokenEx failed: {e}"))?;
+
+            let cmd_str = match args {
+                Some(a) if !a.trim().is_empty() => format!("\"{exe_path}\" {}", a.trim()),
+                _ => format!("\"{exe_path}\""),
+            };
+            let mut cmd_wide = to_wide(&cmd_str);
+            let app_wide = to_wide(exe_path);
+            let cwd_wide = Path::new(exe_path)
+                .parent()
+                .and_then(|p| p.to_str())
+                .map(to_wide);
+
+            let mut si = STARTUPINFOW::default();
+            si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+            let mut pi = PROCESS_INFORMATION::default();
+
+            let res = CreateProcessWithTokenW(
+                primary_token,
+                LOGON_WITH_PROFILE,
+                PCWSTR(app_wide.as_ptr()),
+                PWSTR(cmd_wide.as_mut_ptr()),
+                CREATE_UNICODE_ENVIRONMENT,
+                None,
+                cwd_wide
+                    .as_ref()
+                    .map(|w| PCWSTR(w.as_ptr()))
+                    .unwrap_or(PCWSTR::null()),
+                &si,
+                &mut pi,
+            );
+            let _ = CloseHandle(primary_token);
+
+            if let Err(e) = res {
+                return Err(format!("Failed to launch game as standard user: {e}"));
+            }
+            if !pi.hProcess.is_invalid() {
+                let _ = CloseHandle(pi.hProcess);
+            }
+            if !pi.hThread.is_invalid() {
+                let _ = CloseHandle(pi.hThread);
+            }
+            Ok(())
+        }
+    }
+
     pub fn launch_target_as_user(target: &str, launch_args: Option<&str>) -> Result<(), String> {
+        super::validate_launch_target(target, false)?;
         let extra = launch_args.map(|s| s.trim()).filter(|s| !s.is_empty());
+        let explorer = system_explorer_path();
         if let Some(args) = extra {
             if target.starts_with("steam://rungameid/") {
                 // Steam URI protocol supports `steam://rungameid/<id>//<args>`
                 let combined = format!("{target}//{args}");
-                Command::new("explorer.exe")
+                Command::new(&explorer)
                     .arg(&combined)
                     .spawn()
                     .map_err(|e| format!("Failed to launch Steam game with args: {e}"))?;
                 return Ok(());
             } else if Path::new(target).is_file() {
-                let split_args: Vec<&str> = args.split_whitespace().collect();
-                Command::new(target)
-                    .args(&split_args)
-                    .spawn()
-                    .map_err(|e| format!("Failed to launch game executable with args: {e}"))?;
+                return spawn_deelevated_exe(target, Some(args));
+            }
+        }
+        if Path::new(target).is_file() && target.to_ascii_lowercase().ends_with(".exe") {
+            if spawn_deelevated_exe(target, None).is_ok() {
                 return Ok(());
             }
         }
-        Command::new("explorer.exe")
+        Command::new(&explorer)
             .arg(target)
             .spawn()
             .map_err(|e| format!("Failed to launch game: {e}"))?;

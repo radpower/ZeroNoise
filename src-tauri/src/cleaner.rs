@@ -141,6 +141,21 @@ fn build_clean_targets() -> Vec<CleanTargetDef> {
     ]
 }
 
+fn is_reparse_or_symlink(meta: &fs::Metadata) -> bool {
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+        if (meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT) != 0 {
+            return true;
+        }
+    }
+    false
+}
+
 fn measure_dir(dir: &Path) -> (u64, usize) {
     let mut bytes = 0u64;
     let mut files = 0usize;
@@ -152,9 +167,12 @@ fn measure_dir(dir: &Path) -> (u64, usize) {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            let Ok(meta) = entry.metadata() else {
+            let Ok(meta) = fs::symlink_metadata(&path) else {
                 continue;
             };
+            if is_reparse_or_symlink(&meta) {
+                continue;
+            }
             if meta.is_dir() {
                 stack.push(path);
             } else if meta.is_file() {
@@ -178,10 +196,16 @@ fn clean_dir_contents(dir: &Path) -> (u64, usize, usize) {
 
     for entry in entries.flatten() {
         let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
+        let Ok(meta) = fs::symlink_metadata(&path) else {
             skipped += 1;
             continue;
         };
+
+        // Never traverse or follow NTFS junctions / symlinks / reparse points
+        if is_reparse_or_symlink(&meta) {
+            skipped += 1;
+            continue;
+        }
 
         if meta.is_dir() {
             let (b, d, s) = clean_dir_contents(&path);

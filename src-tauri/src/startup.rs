@@ -101,13 +101,19 @@ mod win_startup {
             _ => return Err("Invalid startup scope.".to_string()),
         };
 
-        if is_protected_startup(name, "") {
+        let hive = RegKey::predef(root);
+        let command_str = hive
+            .open_subkey(RUN_SUBKEY)
+            .ok()
+            .and_then(|run_key| run_key.get_value::<String, _>(name).ok())
+            .unwrap_or_default();
+
+        if is_protected_startup(name, &command_str) {
             return Err(format!(
                 "'{name}' is protected by Safety Lock and cannot be modified."
             ));
         }
 
-        let hive = RegKey::predef(root);
         let (approved, _) = hive
             .create_subkey(APPROVED_SUBKEY)
             .map_err(|e| format!("Failed to open StartupApproved Registry key: {e}"))?;

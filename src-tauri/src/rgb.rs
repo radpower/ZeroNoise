@@ -124,7 +124,7 @@ pub fn save_rgb_prefs(prefs: &RgbPreferences) {
 
 pub fn parse_hex_color(hex: &str) -> (u8, u8, u8) {
     let clean = hex.trim().trim_start_matches('#');
-    if clean.len() == 6 {
+    if clean.is_ascii() && clean.len() == 6 {
         if let (Ok(r), Ok(g), Ok(b)) = (
             u8::from_str_radix(&clean[0..2], 16),
             u8::from_str_radix(&clean[2..4], 16),
@@ -713,15 +713,11 @@ fn apply_openrgb_color_to_device(
 }
 
 fn find_openrgb_executable() -> Option<String> {
-    let mut candidates = vec![
+    // Only trust admin-protected Program Files install paths when running elevated
+    let candidates = [
         PathBuf::from(r"C:\Program Files\OpenRGB\OpenRGB.exe"),
         PathBuf::from(r"C:\Program Files (x86)\OpenRGB\OpenRGB.exe"),
-        PathBuf::from(r"C:\OpenRGB\OpenRGB.exe"),
     ];
-    if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        candidates.push(PathBuf::from(&local).join(r"Programs\OpenRGB\OpenRGB.exe"));
-        candidates.push(PathBuf::from(&local).join(r"OpenRGB\OpenRGB.exe"));
-    }
     for p in candidates {
         if p.is_file() {
             return Some(p.to_string_lossy().to_string());

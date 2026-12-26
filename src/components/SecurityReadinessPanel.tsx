@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
@@ -207,11 +207,14 @@ export function SecurityReadinessPanel({
     }
   }, [onNotify, loadCrashes]);
 
+  const hasLoadedRef = useRef(false);
+
   useEffect(() => {
-    if (!report && !loading) {
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
       loadReport();
     }
-  }, [report, loading, loadReport]);
+  }, [loadReport]);
 
   const handleCopySingle = async (label: string, value: string) => {
     try {

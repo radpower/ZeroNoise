@@ -278,8 +278,9 @@ impl HotkeyController {
                 }
 
                 let mut msg = MSG::default();
-                // Blocks at ~0% CPU until Windows delivers a hotkey or rebind message
-                while GetMessageW(&mut msg, HWND::default(), 0, 0).as_bool() {
+                // Blocks at ~0% CPU until Windows delivers a hotkey or rebind message.
+                // Check `> 0` because GetMessageW returns -1 on error (which `.as_bool()` treats as true).
+                while GetMessageW(&mut msg, HWND::default(), 0, 0).0 > 0 {
                     if msg.message == WM_HOTKEY {
                         on_hotkey(&app, msg.wParam.0 as i32);
                     } else if msg.message == WM_APP + 1 {

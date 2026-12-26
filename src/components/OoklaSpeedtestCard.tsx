@@ -141,7 +141,11 @@ export function OoklaSpeedtestCard({
         setLiveMbps(p.downloadMbps ?? 0);
       }
     }).then((fn) => {
-      unlistenFn = fn;
+      if (active) {
+        unlistenFn = fn;
+      } else {
+        fn();
+      }
     });
 
     return () => {

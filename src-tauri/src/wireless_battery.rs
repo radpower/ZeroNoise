@@ -1,0 +1,1863 @@
+//! Native Windows Wireless Device Battery Monitor & Dynamic Taskbar Tray Indicator.
+//!
+//! Zero PowerShell overhead — uses native Win32 APIs:
+//! 1. Bluetooth / BLE (GATT & HFP) via `cfgmgr32.dll` (`DEVPKEY_Bluetooth_Battery`)
+//! 2. Xbox / XInput Wireless Controllers via `xinput1_4.dll` (`XInputGetBatteryInformation`)
+//! 3. 2.4GHz Gaming Peripherals via `setupapi.dll` + `hid.dll`:
+//!    - Logitech HID++ 2.0 (Lightspeed / Bolt / Unifying receivers & direct wireless)
+//!    - Sony DualSense / DualShock 4 wireless HID battery reports
+//!    - Standard HID Battery Strength (`UsagePage 0x06 / Usage 0x20`)
+//!
+//! Renders a crisp 32x32 RGBA percentage badge dynamically in memory for a dedicated
+//! Windows System Tray icon (`zeronoise-wireless-battery-tray`).
+
+use crate::profiles::WirelessBatterySettings;
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tauri::image::Image;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager};
+
+pub const BATTERY_TRAY_ID: &str = "zeronoise-wireless-battery-tray";
+const ICON_SIZE: u32 = 32;
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WirelessBatteryDevice {
+    pub id: String,
+    pub name: String,
+    pub category: String,
+    pub transport: String,
+    pub battery_percent: u8,
+    pub is_charging: bool,
+    pub is_low: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WirelessBatterySnapshot {
+    pub enabled: bool,
+    pub devices: Vec<WirelessBatteryDevice>,
+    pub active_device_id: Option<String>,
+    pub pinned_device_id: Option<String>,
+    pub low_battery_threshold: u8,
+    pub poll_interval_secs: u64,
+    pub hide_when_empty: bool,
+    pub last_updated_epoch: u64,
+}
+
+struct ControllerInner {
+    settings: WirelessBatterySettings,
+    devices: Vec<WirelessBatteryDevice>,
+    last_updated_epoch: u64,
+    force_refresh: bool,
+    shutdown: bool,
+}
+
+pub struct WirelessBatteryController {
+    inner: Mutex<ControllerInner>,
+    wakeup: Condvar,
+}
+
+impl WirelessBatteryController {
+    pub fn new(settings: WirelessBatterySettings) -> Self {
+        Self {
+            inner: Mutex::new(ControllerInner {
+                settings,
+                devices: Vec::new(),
+                last_updated_epoch: 0,
+                force_refresh: true,
+                shutdown: false,
+            }),
+            wakeup: Condvar::new(),
+        }
+    }
+
+    pub fn update_settings(&self, settings: WirelessBatterySettings) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.settings = settings;
+        guard.force_refresh = true;
+        self.wakeup.notify_all();
+    }
+
+    pub fn set_pinned_device(&self, pinned_id: Option<String>) -> WirelessBatterySettings {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.settings.pinned_device_id = pinned_id;
+        guard.force_refresh = true;
+        let updated = guard.settings.clone();
+        self.wakeup.notify_all();
+        updated
+    }
+
+    pub fn trigger_refresh(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.force_refresh = true;
+        self.wakeup.notify_all();
+    }
+
+    pub fn shutdown(&self) {
+        let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        guard.shutdown = true;
+        self.wakeup.notify_all();
+    }
+
+    pub fn snapshot(&self) -> WirelessBatterySnapshot {
+        let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        build_snapshot(&guard.settings, &guard.devices, guard.last_updated_epoch)
+    }
+
+    pub fn scan_now(&self, app: &AppHandle) -> WirelessBatterySnapshot {
+        let settings = {
+            let guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.settings.clone()
+        };
+        let devices = scan_all_wireless_devices(settings.low_battery_threshold);
+        let now = now_epoch_secs();
+        let snap = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            guard.devices = devices;
+            guard.last_updated_epoch = now;
+            guard.force_refresh = false;
+            build_snapshot(&guard.settings, &guard.devices, now)
+        };
+        sync_battery_tray_icon(app, &snap);
+        let _ = app.emit("wireless-battery-updated", &snap);
+        snap
+    }
+}
+
+pub fn start_wireless_battery_watcher<F, G>(
+    app: AppHandle,
+    controller: Arc<WirelessBatteryController>,
+    on_open_main: F,
+    on_pin_device: G,
+) where
+    F: Fn(&AppHandle) + Send + Sync + 'static,
+    G: Fn(&AppHandle, Option<String>) + Send + Sync + 'static,
+{
+    let open_cb = Arc::new(on_open_main);
+    let pin_cb = Arc::new(on_pin_device);
+
+    // Ensure tray icon is initialized on startup according to saved preferences.
+    let initial_snap = controller.snapshot();
+    if initial_snap.enabled && !initial_snap.hide_when_empty {
+        ensure_battery_tray_created(&app, &initial_snap, open_cb.clone(), pin_cb.clone());
+    }
+
+    let _ = std::thread::Builder::new()
+        .name("zeronoise-wireless-battery".into())
+        .spawn(move || {
+            loop {
+                let (settings, should_shutdown) = {
+                    let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.shutdown {
+                        break;
+                    }
+                    if !guard.force_refresh {
+                        if !guard.settings.enabled {
+                            guard = controller
+                                .wakeup
+                                .wait(guard)
+                                .unwrap_or_else(|e| e.into_inner());
+                        } else {
+                            let wait = Duration::from_secs(
+                                guard.settings.poll_interval_secs.clamp(15, 300),
+                            );
+                            let (g, _) = controller
+                                .wakeup
+                                .wait_timeout(guard, wait)
+                                .unwrap_or_else(|e| e.into_inner());
+                            guard = g;
+                        }
+                    }
+                    let shut = guard.shutdown;
+                    guard.force_refresh = false;
+                    (guard.settings.clone(), shut)
+                };
+
+                if should_shutdown {
+                    break;
+                }
+
+                if !settings.enabled {
+                    let snap = {
+                        let guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        build_snapshot(&guard.settings, &guard.devices, guard.last_updated_epoch)
+                    };
+                    hide_battery_tray_icon(&app);
+                    let _ = app.emit("wireless-battery-updated", &snap);
+                    continue;
+                }
+
+                let devices = scan_all_wireless_devices(settings.low_battery_threshold);
+                let now = now_epoch_secs();
+                let snap = {
+                    let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    guard.devices = devices;
+                    guard.last_updated_epoch = now;
+                    build_snapshot(&guard.settings, &guard.devices, now)
+                };
+
+                if snap.hide_when_empty && snap.devices.is_empty() {
+                    hide_battery_tray_icon(&app);
+                } else {
+                    ensure_battery_tray_created(&app, &snap, open_cb.clone(), pin_cb.clone());
+                    sync_battery_tray_icon(&app, &snap);
+                }
+
+                let _ = app.emit("wireless-battery-updated", &snap);
+            }
+        });
+}
+
+fn now_epoch_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+pub fn select_active_device<'a>(
+    devices: &'a [WirelessBatteryDevice],
+    pinned_device_id: Option<&str>,
+) -> Option<&'a WirelessBatteryDevice> {
+    if devices.is_empty() {
+        return None;
+    }
+    if let Some(pin) = pinned_device_id {
+        if let Some(found) = devices.iter().find(|d| d.id == pin) {
+            return Some(found);
+        }
+    }
+    // Auto mode: show the device with the lowest battery so you never get caught off guard.
+    devices
+        .iter()
+        .min_by_key(|d| (d.battery_percent, d.name.as_str()))
+}
+
+fn build_snapshot(
+    settings: &WirelessBatterySettings,
+    devices: &[WirelessBatteryDevice],
+    last_updated_epoch: u64,
+) -> WirelessBatterySnapshot {
+    let threshold = settings.low_battery_threshold.clamp(5, 50);
+    let updated_devices: Vec<WirelessBatteryDevice> = devices
+        .iter()
+        .cloned()
+        .map(|mut d| {
+            d.is_low = !d.is_charging && d.battery_percent <= threshold;
+            d
+        })
+        .collect();
+    let active_device_id =
+        select_active_device(&updated_devices, settings.pinned_device_id.as_deref())
+            .map(|d| d.id.clone());
+
+    WirelessBatterySnapshot {
+        enabled: settings.enabled,
+        devices: updated_devices,
+        active_device_id,
+        pinned_device_id: settings.pinned_device_id.clone(),
+        low_battery_threshold: threshold,
+        poll_interval_secs: settings.poll_interval_secs.clamp(15, 300),
+        hide_when_empty: settings.hide_when_empty,
+        last_updated_epoch,
+    }
+}
+
+fn build_tray_tooltip(snap: &WirelessBatterySnapshot) -> String {
+    if snap.devices.is_empty() {
+        return "ZeroNoise Wireless Battery\nNo wireless devices detected".to_string();
+    }
+    let mut lines = Vec::with_capacity(snap.devices.len() + 1);
+    lines.push("ZeroNoise Wireless Battery".to_string());
+    for dev in &snap.devices {
+        let charge_str = if dev.is_charging { " ⚡" } else { "" };
+        let low_str = if dev.is_low { " [LOW]" } else { "" };
+        let star = if snap.active_device_id.as_deref() == Some(dev.id.as_str()) {
+            "★ "
+        } else {
+            ""
+        };
+        lines.push(format!(
+            "{}{}: {}%{}{} ({})",
+            star, dev.name, dev.battery_percent, charge_str, low_str, dev.transport
+        ));
+    }
+    // Windows NOTIFYICONDATAW szTip max is 127 chars; keep it clean and within limit.
+    let joined = lines.join("\n");
+    if joined.chars().count() <= 125 {
+        joined
+    } else {
+        joined.chars().take(122).collect::<String>() + "..."
+    }
+}
+
+fn build_tray_menu(app: &AppHandle, snap: &WirelessBatterySnapshot) -> tauri::Result<Menu<tauri::Wry>> {
+    let header_text = if snap.devices.is_empty() {
+        "Wireless Battery — No devices".to_string()
+    } else {
+        format!("Wireless Battery ({} detected)", snap.devices.len())
+    };
+    let header = MenuItem::with_id(app, "wb_header", header_text, false, None::<&str>)?;
+
+    let auto_prefix = if snap.pinned_device_id.is_none() {
+        "✓ "
+    } else {
+        "   "
+    };
+    let auto_item = MenuItem::with_id(
+        app,
+        "wb_auto",
+        format!("{}Auto (Lowest Battery)", auto_prefix),
+        true,
+        None::<&str>,
+    )?;
+
+    let mut device_items: Vec<MenuItem<tauri::Wry>> = Vec::new();
+    for dev in &snap.devices {
+        let is_pinned = snap.pinned_device_id.as_deref() == Some(dev.id.as_str());
+        let prefix = if is_pinned { "✓ " } else { "   " };
+        let charge = if dev.is_charging { " ⚡" } else { "" };
+        let low = if dev.is_low { " !" } else { "" };
+        let label = format!(
+            "{}{} — {}%{}{} ({})",
+            prefix, dev.name, dev.battery_percent, charge, low, dev.transport
+        );
+        let id = format!("wb_pin:{}", dev.id);
+        device_items.push(MenuItem::with_id(app, id, label, true, None::<&str>)?);
+    }
+
+    let sep1 = PredefinedMenuItem::separator(app)?;
+    let sep2 = PredefinedMenuItem::separator(app)?;
+    let refresh_item = MenuItem::with_id(app, "wb_refresh", "Refresh Now", true, None::<&str>)?;
+    let open_item = MenuItem::with_id(app, "wb_open", "Open ZeroNoise", true, None::<&str>)?;
+
+    let mut refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = Vec::new();
+    refs.push(&header);
+    refs.push(&sep1);
+    refs.push(&auto_item);
+    for item in &device_items {
+        refs.push(item);
+    }
+    refs.push(&sep2);
+    refs.push(&refresh_item);
+    refs.push(&open_item);
+
+    Menu::with_items(app, &refs)
+}
+
+fn ensure_battery_tray_created<F, G>(
+    app: &AppHandle,
+    snap: &WirelessBatterySnapshot,
+    on_open_main: Arc<F>,
+    on_pin_device: Arc<G>,
+) where
+    F: Fn(&AppHandle) + Send + Sync + 'static,
+    G: Fn(&AppHandle, Option<String>) + Send + Sync + 'static,
+{
+    if let Some(existing) = app.tray_by_id(BATTERY_TRAY_ID) {
+        let _ = existing.set_visible(true);
+        return;
+    }
+
+    let active = select_active_device(&snap.devices, snap.pinned_device_id.as_deref());
+    let icon = render_battery_tray_icon(
+        active.map(|d| (d.battery_percent, d.is_charging)),
+        snap.low_battery_threshold,
+    );
+    let tooltip = build_tray_tooltip(snap);
+    let Ok(menu) = build_tray_menu(app, snap) else {
+        return;
+    };
+
+    let _ = TrayIconBuilder::with_id(BATTERY_TRAY_ID)
+        .icon(icon)
+        .tooltip(tooltip)
+        .menu(&menu)
+        .show_menu_on_left_click(true)
+        .on_menu_event(move |app_handle, event| {
+            let id = event.id.as_ref();
+            if id == "wb_open" {
+                on_open_main(app_handle);
+            } else if id == "wb_refresh" {
+                if let Some(ctrl) = app_handle.try_state::<Arc<WirelessBatteryController>>() {
+                    ctrl.trigger_refresh();
+                }
+            } else if id == "wb_auto" {
+                on_pin_device(app_handle, None);
+            } else if let Some(dev_id) = id.strip_prefix("wb_pin:") {
+                on_pin_device(app_handle, Some(dev_id.to_string()));
+            }
+        })
+        .build(app);
+}
+
+fn sync_battery_tray_icon(app: &AppHandle, snap: &WirelessBatterySnapshot) {
+    let Some(tray) = app.tray_by_id(BATTERY_TRAY_ID) else {
+        return;
+    };
+    if !snap.enabled || (snap.hide_when_empty && snap.devices.is_empty()) {
+        let _ = tray.set_visible(false);
+        return;
+    }
+    let _ = tray.set_visible(true);
+    let active = select_active_device(&snap.devices, snap.pinned_device_id.as_deref());
+    let icon = render_battery_tray_icon(
+        active.map(|d| (d.battery_percent, d.is_charging)),
+        snap.low_battery_threshold,
+    );
+    let _ = tray.set_icon(Some(icon));
+    let _ = tray.set_tooltip(Some(build_tray_tooltip(snap)));
+    if let Ok(menu) = build_tray_menu(app, snap) {
+        let _ = tray.set_menu(Some(menu));
+    }
+}
+
+fn hide_battery_tray_icon(app: &AppHandle) {
+    if let Some(tray) = app.tray_by_id(BATTERY_TRAY_ID) {
+        let _ = tray.set_visible(false);
+    }
+}
+
+// ============================================================================
+// Dynamic 32x32 RGBA Battery Percentage Tray Icon Renderer
+// ============================================================================
+
+/// 5x7 crisp bitmap font for digits 0-9 and '-'. Each row uses the lower 5 bits (MSB left).
+fn glyph_5x7(ch: char) -> [u8; 7] {
+    match ch {
+        '0' => [0b01110, 0b10001, 0b10011, 0b10101, 0b11001, 0b10001, 0b01110],
+        '1' => [0b00100, 0b01100, 0b00100, 0b00100, 0b00100, 0b00100, 0b01110],
+        '2' => [0b01110, 0b10001, 0b00001, 0b00110, 0b01000, 0b10000, 0b11111],
+        '3' => [0b11110, 0b00001, 0b00001, 0b01110, 0b00001, 0b00001, 0b11110],
+        '4' => [0b00010, 0b00110, 0b01010, 0b10010, 0b11111, 0b00010, 0b00010],
+        '5' => [0b11111, 0b10000, 0b11110, 0b00001, 0b00001, 0b10001, 0b01110],
+        '6' => [0b01110, 0b10000, 0b11110, 0b10001, 0b10001, 0b10001, 0b01110],
+        '7' => [0b11111, 0b00001, 0b00010, 0b00100, 0b01000, 0b01000, 0b01000],
+        '8' => [0b01110, 0b10001, 0b10001, 0b01110, 0b10001, 0b10001, 0b01110],
+        '9' => [0b01110, 0b10001, 0b10001, 0b01111, 0b00001, 0b00001, 0b01110],
+        '-' => [0b00000, 0b00000, 0b00000, 0b11111, 0b00000, 0b00000, 0b00000],
+        _ => [0; 7],
+    }
+}
+
+fn set_pixel(buf: &mut [u8], x: i32, y: i32, rgba: [u8; 4]) {
+    if x < 0 || y < 0 || x >= ICON_SIZE as i32 || y >= ICON_SIZE as i32 {
+        return;
+    }
+    let idx = ((y as u32 * ICON_SIZE + x as u32) * 4) as usize;
+    buf[idx] = rgba[0];
+    buf[idx + 1] = rgba[1];
+    buf[idx + 2] = rgba[2];
+    buf[idx + 3] = rgba[3];
+}
+
+fn fill_rounded_rect(
+    buf: &mut [u8],
+    x0: i32,
+    y0: i32,
+    x1: i32,
+    y1: i32,
+    radius: i32,
+    rgba: [u8; 4],
+) {
+    for y in y0..=y1 {
+        for x in x0..=x1 {
+            let dx = if x < x0 + radius {
+                x0 + radius - x
+            } else if x > x1 - radius {
+                x - (x1 - radius)
+            } else {
+                0
+            };
+            let dy = if y < y0 + radius {
+                y0 + radius - y
+            } else if y > y1 - radius {
+                y - (y1 - radius)
+            } else {
+                0
+            };
+            if dx * dx + dy * dy <= radius * radius + 1 {
+                set_pixel(buf, x, y, rgba);
+            }
+        }
+    }
+}
+
+fn draw_text_scaled(
+    buf: &mut [u8],
+    text: &str,
+    center_x: i32,
+    top_y: i32,
+    scale_x: i32,
+    scale_y: i32,
+    spacing: i32,
+    rgba: [u8; 4],
+) {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return;
+    }
+    let char_w = 5 * scale_x;
+    let total_w = chars.len() as i32 * char_w + (chars.len() as i32 - 1) * spacing;
+    let mut cursor_x = center_x - total_w / 2;
+
+    for ch in chars {
+        let glyph = glyph_5x7(ch);
+        for (row_idx, row_bits) in glyph.iter().enumerate() {
+            for col in 0..5 {
+                if (row_bits & (1 << (4 - col))) != 0 {
+                    for sy in 0..scale_y {
+                        for sx in 0..scale_x {
+                            set_pixel(
+                                buf,
+                                cursor_x + col * scale_x + sx,
+                                top_y + row_idx as i32 * scale_y + sy,
+                                rgba,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        cursor_x += char_w + spacing;
+    }
+}
+
+/// Renders a crisp 32x32 RGBA tray icon showing the battery percentage and a color-coded bar.
+pub fn render_battery_tray_icon(
+    battery: Option<(u8, bool)>,
+    low_threshold: u8,
+) -> Image<'static> {
+    let mut buf = vec![0u8; (ICON_SIZE * ICON_SIZE * 4) as usize];
+
+    let (accent, text_color, label, fill_pct) = match battery {
+        None => (
+            [148, 163, 184, 255], // Slate-400
+            [203, 213, 225, 255],
+            "--".to_string(),
+            0u8,
+        ),
+        Some((pct, charging)) => {
+            let clamped = pct.min(100);
+            let accent = if charging {
+                [34, 211, 238, 255] // Cyan-400
+            } else if clamped <= low_threshold {
+                [239, 68, 68, 255] // Red-500
+            } else if clamped < 50 {
+                [245, 158, 11, 255] // Amber-500
+            } else {
+                [16, 185, 129, 255] // Emerald-500
+            };
+            let text_col = if clamped <= low_threshold && !charging {
+                [254, 202, 202, 255] // Soft red-white for urgent glanceability
+            } else {
+                [250, 250, 250, 255] // Crisp white
+            };
+            (accent, text_col, clamped.to_string(), clamped)
+        }
+    };
+
+    // Dark OLED pill background with subtle colored border (legible on both dark & light taskbars)
+    let border_col = [accent[0], accent[1], accent[2], 195];
+    fill_rounded_rect(&mut buf, 1, 1, 30, 30, 6, border_col);
+    fill_rounded_rect(&mut buf, 2, 2, 29, 29, 5, [12, 14, 18, 245]);
+
+    // Draw percentage digits in upper region (y = 5..19)
+    if label.len() >= 3 {
+        // "100": 3 chars * 5px + 2 * 2px spacing = 19px wide, scale_y = 2 (14px tall)
+        draw_text_scaled(&mut buf, &label, 16, 5, 1, 2, 2, text_color);
+    } else {
+        // 1-2 digits or "--": 2x2 bold crisp digits (each 10x14, total 22px wide)
+        draw_text_scaled(&mut buf, &label, 16, 5, 2, 2, 2, text_color);
+    }
+
+    // Bottom battery charge bar (x = 4..27, y = 23..27)
+    let bar_x0 = 4;
+    let bar_x1 = 27;
+    let bar_w = bar_x1 - bar_x0 + 1;
+    fill_rounded_rect(&mut buf, bar_x0, 23, bar_x1, 27, 1, [39, 39, 46, 255]);
+    if fill_pct > 0 {
+        let filled_w = ((bar_w as f32 * (fill_pct as f32 / 100.0)).round() as i32).clamp(2, bar_w);
+        fill_rounded_rect(
+            &mut buf,
+            bar_x0,
+            23,
+            bar_x0 + filled_w - 1,
+            27,
+            1,
+            accent,
+        );
+    }
+
+    Image::new_owned(buf, ICON_SIZE, ICON_SIZE)
+}
+
+// ============================================================================
+// Device Name & Category Helpers
+// ============================================================================
+
+pub fn clean_bluetooth_name(raw: &str) -> String {
+    let mut s = raw.trim().to_string();
+    let suffixes = [
+        " Hands-Free AG Audio",
+        " Hands-Free",
+        " Avrcp Transport",
+        " Stereo",
+        " LE Audio",
+        " Bluetooth",
+        " HID Device",
+        " GATT Service",
+    ];
+    for suf in suffixes {
+        if let Some(stripped) = s.strip_suffix(suf) {
+            if stripped.trim().len() >= 2 {
+                s = stripped.trim().to_string();
+            }
+        }
+    }
+    s
+}
+
+pub fn categorize_device_name(name: &str) -> String {
+    let low = name.to_lowercase();
+    if low.contains("mouse")
+        || low.contains("superlight")
+        || low.contains("g305")
+        || low.contains("g502")
+        || low.contains("g pro")
+        || low.contains("mx master")
+        || low.contains("mx anywhere")
+        || low.contains("deathadder")
+        || low.contains("viper")
+        || low.contains("basilisk")
+        || low.contains("aerox")
+        || low.contains("pulsar")
+        || low.contains("lamzu")
+        || low.contains("model o")
+        || low.contains("finalmouse")
+        || low.contains("scimitar")
+        || low.contains("naga")
+        || low.contains("rival")
+    {
+        "Mouse".to_string()
+    } else if low.contains("keyboard")
+        || low.contains("keychron")
+        || low.contains("g915")
+        || low.contains("mx keys")
+        || low.contains("mx mechanical")
+        || low.contains("blackwidow")
+        || low.contains("apex pro")
+        || low.contains("wooting")
+        || low.contains("anne pro")
+        || low.contains("nuphy")
+    {
+        "Keyboard".to_string()
+    } else if low.contains("xbox")
+        || low.contains("dualsense")
+        || low.contains("dualshock")
+        || low.contains("controller")
+        || low.contains("gamepad")
+        || low.contains("joy-con")
+        || low.contains("pro controller")
+        || low.contains("8bitdo")
+    {
+        "Controller".to_string()
+    } else if low.contains("airpod")
+        || low.contains("earbud")
+        || low.contains("buds")
+        || low.contains("wf-1000")
+        || low.contains("freebuds")
+    {
+        "Earbuds".to_string()
+    } else if low.contains("headset")
+        || low.contains("headphone")
+        || low.contains("arctis")
+        || low.contains("cloud")
+        || low.contains("kraken")
+        || low.contains("blackshark")
+        || low.contains("virtuoso")
+        || low.contains("barracuda")
+        || low.contains("astro")
+        || low.contains("pro x")
+        || low.contains("g733")
+        || low.contains("g435")
+        || low.contains("wh-1000")
+        || low.contains("bose")
+        || low.contains("jbl")
+        || low.contains("sennheiser")
+        || low.contains("audio")
+    {
+        "Headset".to_string()
+    } else {
+        "Other".to_string()
+    }
+}
+
+/// Parses Logitech HID++ 2.0 `0x1004` (Unified Battery) response bytes [4..7].
+pub fn parse_hidpp_unified_battery(params: &[u8]) -> Option<(u8, bool)> {
+    if params.len() < 3 {
+        return None;
+    }
+    let soc = params[0];
+    let level_flags = params[1];
+    let charging_status = params[2];
+    let is_charging = matches!(charging_status, 1 | 2 | 3);
+
+    let pct = if soc <= 100 && soc > 0 {
+        soc
+    } else if (level_flags & 0x08) != 0 {
+        95
+    } else if (level_flags & 0x04) != 0 {
+        60
+    } else if (level_flags & 0x02) != 0 {
+        25
+    } else if (level_flags & 0x01) != 0 {
+        10
+    } else if soc == 0 && is_charging {
+        5
+    } else {
+        return None;
+    };
+    Some((pct.min(100), is_charging))
+}
+
+/// Parses Logitech HID++ 2.0 `0x1000` (Battery Status) response bytes [4..7].
+pub fn parse_hidpp_battery_status(params: &[u8]) -> Option<(u8, bool)> {
+    if params.len() < 3 {
+        return None;
+    }
+    let level = params[0];
+    let status = params[2];
+    if level > 100 {
+        return None;
+    }
+    let is_charging = matches!(status, 1 | 2 | 3 | 4);
+    Some((level, is_charging))
+}
+
+/// Parses Sony DualSense / DualShock 4 raw HID battery byte.
+pub fn parse_sony_battery_byte(byte: u8) -> (u8, bool) {
+    let level_nibble = byte & 0x0F;
+    let status_nibble = (byte >> 4) & 0x0F;
+    let is_charging = status_nibble == 0x01;
+    let pct = if status_nibble == 0x02 {
+        100
+    } else {
+        ((level_nibble.min(10) as u16 * 10) + 5).min(100) as u8
+    };
+    (pct, is_charging)
+}
+
+// ============================================================================
+// Master Collector (Windows Native)
+// ============================================================================
+
+pub fn scan_all_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice> {
+    #[cfg(windows)]
+    {
+        let mut by_id: HashMap<String, WirelessBatteryDevice> = HashMap::new();
+
+        for dev in win_collect::collect_bluetooth_devices(low_threshold) {
+            by_id.insert(dev.id.clone(), dev);
+        }
+        for dev in win_collect::collect_xinput_devices(low_threshold) {
+            by_id.insert(dev.id.clone(), dev);
+        }
+        for dev in win_collect::collect_hid_wireless_devices(low_threshold) {
+            // Avoid duplicating a Bluetooth device already detected via CfgMgr32
+            let already_named = by_id
+                .values()
+                .any(|existing| existing.name.eq_ignore_ascii_case(&dev.name));
+            if !already_named {
+                by_id.insert(dev.id.clone(), dev);
+            }
+        }
+
+        let mut list: Vec<WirelessBatteryDevice> = by_id.into_values().collect();
+        list.sort_by(|a, b| {
+            a.battery_percent
+                .cmp(&b.battery_percent)
+                .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+        });
+        list
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = low_threshold;
+        Vec::new()
+    }
+}
+
+#[cfg(windows)]
+mod win_collect {
+    use super::*;
+    use std::ffi::c_void;
+    use std::ptr;
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Guid {
+        data1: u32,
+        data2: u16,
+        data3: u16,
+        data4: [u8; 8],
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct DevPropKey {
+        fmtid: Guid,
+        pid: u32,
+    }
+
+    const DEVPKEY_BLUETOOTH_BATTERY: DevPropKey = DevPropKey {
+        fmtid: Guid {
+            data1: 0x104EA319,
+            data2: 0x6EE2,
+            data3: 0x4701,
+            data4: [0xBD, 0x47, 0x8D, 0xDB, 0xF4, 0x25, 0xBB, 0xE5],
+        },
+        pid: 2,
+    };
+
+    const DEVPKEY_DEVICE_FRIENDLY_NAME: DevPropKey = DevPropKey {
+        fmtid: Guid {
+            data1: 0xA45C254E,
+            data2: 0xDF1C,
+            data3: 0x4EFD,
+            data4: [0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0],
+        },
+        pid: 14,
+    };
+
+    const DEVPKEY_DEVICE_DESC: DevPropKey = DevPropKey {
+        fmtid: Guid {
+            data1: 0xA45C254E,
+            data2: 0xDF1C,
+            data3: 0x4EFD,
+            data4: [0x80, 0x20, 0x67, 0xD1, 0x46, 0xA8, 0x50, 0xE0],
+        },
+        pid: 2,
+    };
+
+    const DEVPKEY_DEVICE_CONTAINER_ID: DevPropKey = DevPropKey {
+        fmtid: Guid {
+            data1: 0x8C7ED206,
+            data2: 0x3F8A,
+            data3: 0x4827,
+            data4: [0xB3, 0xAB, 0xAE, 0x9E, 0x1F, 0xAE, 0xFC, 0x6C],
+        },
+        pid: 2,
+    };
+
+    const CR_SUCCESS: u32 = 0;
+    const CM_GETIDLIST_FILTER_PRESENT: u32 = 0x0000_0100;
+    const DEVPROP_TYPE_BYTE: u32 = 0x0000_0003;
+    const DEVPROP_TYPE_UINT32: u32 = 0x0000_0007;
+    const DEVPROP_TYPE_GUID: u32 = 0x0000_000D;
+    const DEVPROP_TYPE_STRING: u32 = 0x0000_0012;
+
+    type CmGetDeviceIdListSizeW =
+        unsafe extern "system" fn(*mut u32, *const u16, u32) -> u32;
+    type CmGetDeviceIdListW =
+        unsafe extern "system" fn(*const u16, *mut u16, u32, u32) -> u32;
+    type CmLocateDevNodeW = unsafe extern "system" fn(*mut u32, *const u16, u32) -> u32;
+    type CmGetDevNodePropertyW = unsafe extern "system" fn(
+        u32,
+        *const DevPropKey,
+        *mut u32,
+        *mut u8,
+        *mut u32,
+        u32,
+    ) -> u32;
+
+    fn read_devnode_string(
+        get_prop: CmGetDevNodePropertyW,
+        dev_inst: u32,
+        key: &DevPropKey,
+    ) -> Option<String> {
+        unsafe {
+            let mut prop_type = 0u32;
+            let mut buf = vec![0u8; 512];
+            let mut buf_len = buf.len() as u32;
+            let res = get_prop(
+                dev_inst,
+                key,
+                &mut prop_type,
+                buf.as_mut_ptr(),
+                &mut buf_len,
+                0,
+            );
+            if res != CR_SUCCESS || prop_type != DEVPROP_TYPE_STRING || buf_len < 2 {
+                return None;
+            }
+            let u16_len = (buf_len as usize) / 2;
+            let wide: Vec<u16> = buf[..u16_len * 2]
+                .chunks_exact(2)
+                .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                .take_while(|&v| v != 0)
+                .collect();
+            let s = String::from_utf16_lossy(&wide).trim().to_string();
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        }
+    }
+
+    fn read_devnode_container_id(
+        get_prop: CmGetDevNodePropertyW,
+        dev_inst: u32,
+    ) -> Option<String> {
+        unsafe {
+            let mut prop_type = 0u32;
+            let mut buf = [0u8; 16];
+            let mut buf_len = buf.len() as u32;
+            let res = get_prop(
+                dev_inst,
+                &DEVPKEY_DEVICE_CONTAINER_ID,
+                &mut prop_type,
+                buf.as_mut_ptr(),
+                &mut buf_len,
+                0,
+            );
+            if res != CR_SUCCESS || prop_type != DEVPROP_TYPE_GUID || buf_len != 16 {
+                return None;
+            }
+            let mut hex = String::with_capacity(32);
+            for b in buf {
+                hex.push_str(&format!("{:02x}", b));
+            }
+            Some(hex)
+        }
+    }
+
+    /// 1. Native Bluetooth & BLE battery collector via `cfgmgr32.dll`.
+    pub fn collect_bluetooth_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice> {
+        let Ok(lib) = (unsafe { libloading::Library::new("cfgmgr32.dll") }) else {
+            return Vec::new();
+        };
+
+        unsafe {
+            let Ok(get_list_size) = lib.get::<CmGetDeviceIdListSizeW>(b"CM_Get_Device_ID_List_SizeW\0") else {
+                return Vec::new();
+            };
+            let Ok(get_list) = lib.get::<CmGetDeviceIdListW>(b"CM_Get_Device_ID_ListW\0") else {
+                return Vec::new();
+            };
+            let Ok(locate_node) = lib.get::<CmLocateDevNodeW>(b"CM_Locate_DevNodeW\0") else {
+                return Vec::new();
+            };
+            let Ok(get_prop) = lib.get::<CmGetDevNodePropertyW>(b"CM_Get_DevNode_PropertyW\0") else {
+                return Vec::new();
+            };
+
+            let mut list_len = 0u32;
+            if get_list_size(&mut list_len, ptr::null(), CM_GETIDLIST_FILTER_PRESENT) != CR_SUCCESS
+                || list_len == 0
+            {
+                return Vec::new();
+            }
+
+            let mut buf = vec![0u16; list_len as usize];
+            if get_list(ptr::null(), buf.as_mut_ptr(), list_len, CM_GETIDLIST_FILTER_PRESENT)
+                != CR_SUCCESS
+            {
+                return Vec::new();
+            }
+
+            let mut results: HashMap<String, WirelessBatteryDevice> = HashMap::new();
+            let mut start = 0usize;
+            while start < buf.len() {
+                if buf[start] == 0 {
+                    break;
+                }
+                let mut end = start;
+                while end < buf.len() && buf[end] != 0 {
+                    end += 1;
+                }
+                let instance_id = String::from_utf16_lossy(&buf[start..end]);
+                let upper = instance_id.to_ascii_uppercase();
+
+                let is_bt_candidate = upper.starts_with("BTHENUM\\")
+                    || upper.starts_with("BTHLE\\")
+                    || upper.starts_with("BTHLEDEVICE\\")
+                    || upper.contains("BTHENUM")
+                    || upper.contains("{00001812");
+
+                if is_bt_candidate {
+                    let mut wide_z = buf[start..end].to_vec();
+                    wide_z.push(0);
+                    let mut dev_inst = 0u32;
+                    if locate_node(&mut dev_inst, wide_z.as_ptr(), 0) == CR_SUCCESS {
+                        let mut prop_type = 0u32;
+                        let mut bat_buf = [0u8; 8];
+                        let mut bat_len = bat_buf.len() as u32;
+                        if get_prop(
+                            dev_inst,
+                            &DEVPKEY_BLUETOOTH_BATTERY,
+                            &mut prop_type,
+                            bat_buf.as_mut_ptr(),
+                            &mut bat_len,
+                            0,
+                        ) == CR_SUCCESS
+                        {
+                            let pct_opt = if prop_type == DEVPROP_TYPE_BYTE && bat_len >= 1 {
+                                Some(bat_buf[0])
+                            } else if prop_type == DEVPROP_TYPE_UINT32 && bat_len >= 4 {
+                                let v = u32::from_le_bytes([
+                                    bat_buf[0], bat_buf[1], bat_buf[2], bat_buf[3],
+                                ]);
+                                if v <= 100 {
+                                    Some(v as u8)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                None
+                            };
+
+                            if let Some(pct) = pct_opt.filter(|&p| p <= 100) {
+                                let raw_name = read_devnode_string(*get_prop, dev_inst, &DEVPKEY_DEVICE_FRIENDLY_NAME)
+                                    .or_else(|| read_devnode_string(*get_prop, dev_inst, &DEVPKEY_DEVICE_DESC))
+                                    .unwrap_or_else(|| "Bluetooth Device".to_string());
+                                let name = clean_bluetooth_name(&raw_name);
+                                let container_key = read_devnode_container_id(*get_prop, dev_inst)
+                                    .unwrap_or_else(|| name.to_lowercase());
+                                let dev_id = format!("bt:{}", container_key);
+                                let category = categorize_device_name(&name);
+                                let transport = if upper.contains("BTHLE") || upper.contains("{00001812") {
+                                    "Bluetooth LE".to_string()
+                                } else {
+                                    "Bluetooth".to_string()
+                                };
+
+                                // Prefer cleaner / more descriptive names if multiple nodes share ContainerId
+                                let should_insert = match results.get(&dev_id) {
+                                    None => true,
+                                    Some(existing) => {
+                                        existing.name == "Bluetooth Device"
+                                            || (name.len() > existing.name.len()
+                                                && !name.to_lowercase().contains("service"))
+                                    }
+                                };
+                                if should_insert {
+                                    results.insert(
+                                        dev_id.clone(),
+                                        WirelessBatteryDevice {
+                                            id: dev_id,
+                                            name,
+                                            category,
+                                            transport,
+                                            battery_percent: pct,
+                                            is_charging: false,
+                                            is_low: pct <= low_threshold,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+                start = end + 1;
+            }
+
+            results.into_values().collect()
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // 2. XInput Wireless Controller Collector (`xinput1_4.dll` / `xinput1_3.dll`)
+    // ------------------------------------------------------------------------
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct XInputBatteryInformation {
+        battery_type: u8,
+        battery_level: u8,
+    }
+
+    type XInputGetBatteryInformationFn =
+        unsafe extern "system" fn(u32, u8, *mut XInputBatteryInformation) -> u32;
+
+    const BATTERY_DEVTYPE_GAMEPAD: u8 = 0x00;
+    const BATTERY_TYPE_ALKALINE: u8 = 0x02;
+    const BATTERY_TYPE_NIMH: u8 = 0x03;
+
+    pub fn collect_xinput_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice> {
+        let lib = unsafe {
+            libloading::Library::new("xinput1_4.dll")
+                .or_else(|_| libloading::Library::new("xinput1_3.dll"))
+        };
+        let Ok(lib) = lib else {
+            return Vec::new();
+        };
+
+        unsafe {
+            let Ok(get_bat) =
+                lib.get::<XInputGetBatteryInformationFn>(b"XInputGetBatteryInformation\0")
+            else {
+                return Vec::new();
+            };
+
+            let mut out = Vec::new();
+            for slot in 0..4u32 {
+                let mut info = XInputBatteryInformation::default();
+                if get_bat(slot, BATTERY_DEVTYPE_GAMEPAD, &mut info) == 0
+                    && (info.battery_type == BATTERY_TYPE_ALKALINE
+                        || info.battery_type == BATTERY_TYPE_NIMH)
+                {
+                    let pct = match info.battery_level {
+                        0 => 10,
+                        1 => 30,
+                        2 => 65,
+                        _ => 100,
+                    };
+                    out.push(WirelessBatteryDevice {
+                        id: format!("xinput:{}", slot),
+                        name: format!("Xbox Wireless Controller #{}", slot + 1),
+                        category: "Controller".to_string(),
+                        transport: "XInput".to_string(),
+                        battery_percent: pct,
+                        is_charging: false,
+                        is_low: pct <= low_threshold,
+                    });
+                }
+            }
+            out
+        }
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. 2.4GHz Gaming Peripherals & HID Battery Collector (Logitech HID++ 2.0,
+    //    Sony DualSense/DS4, Standard HID Battery Strength)
+    // ------------------------------------------------------------------------
+
+    #[repr(C)]
+    struct SpDeviceInterfaceData {
+        cb_size: u32,
+        interface_class_guid: Guid,
+        flags: u32,
+        reserved: usize,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct HiddAttributes {
+        size: u32,
+        vendor_id: u16,
+        product_id: u16,
+        version_number: u16,
+    }
+
+    #[repr(C)]
+    #[derive(Default)]
+    struct HidpCaps {
+        usage: u16,
+        usage_page: u16,
+        input_report_byte_length: u16,
+        output_report_byte_length: u16,
+        feature_report_byte_length: u16,
+        reserved: [u16; 17],
+        number_link_collection_nodes: u16,
+        number_input_button_caps: u16,
+        number_input_value_caps: u16,
+        number_input_data_indices: u16,
+        number_output_button_caps: u16,
+        number_output_value_caps: u16,
+        number_output_data_indices: u16,
+        number_feature_button_caps: u16,
+        number_feature_value_caps: u16,
+        number_feature_data_indices: u16,
+    }
+
+    #[repr(C)]
+    struct Overlapped {
+        internal: usize,
+        internal_high: usize,
+        offset: u32,
+        offset_high: u32,
+        h_event: *mut c_void,
+    }
+
+    const DIGCF_PRESENT: u32 = 0x0000_0002;
+    const DIGCF_DEVICEINTERFACE: u32 = 0x0000_0010;
+    const GENERIC_READ: u32 = 0x8000_0000;
+    const GENERIC_WRITE: u32 = 0x4000_0000;
+    const FILE_SHARE_READ: u32 = 0x0000_0001;
+    const FILE_SHARE_WRITE: u32 = 0x0000_0002;
+    const OPEN_EXISTING: u32 = 3;
+    const FILE_FLAG_OVERLAPPED: u32 = 0x4000_0000;
+    const INVALID_HANDLE_VALUE: isize = -1;
+    const WAIT_OBJECT_0: u32 = 0;
+
+    type HidDGetHidGuidFn = unsafe extern "system" fn(*mut Guid);
+    type HidDGetAttributesFn = unsafe extern "system" fn(*mut c_void, *mut HiddAttributes) -> u8;
+    type HidDGetProductStringFn = unsafe extern "system" fn(*mut c_void, *mut u16, u32) -> u8;
+    type HidDGetPreparsedDataFn = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> u8;
+    type HidDFreePreparsedDataFn = unsafe extern "system" fn(*mut c_void) -> u8;
+    type HidPGetCapsFn = unsafe extern "system" fn(*mut c_void, *mut HidpCaps) -> i32;
+
+    type SetupDiGetClassDevsWFn =
+        unsafe extern "system" fn(*const Guid, *const u16, *mut c_void, u32) -> isize;
+    type SetupDiEnumDeviceInterfacesFn = unsafe extern "system" fn(
+        isize,
+        *mut c_void,
+        *const Guid,
+        u32,
+        *mut SpDeviceInterfaceData,
+    ) -> i32;
+    type SetupDiGetDeviceInterfaceDetailWFn = unsafe extern "system" fn(
+        isize,
+        *mut SpDeviceInterfaceData,
+        *mut u8,
+        u32,
+        *mut u32,
+        *mut c_void,
+    ) -> i32;
+    type SetupDiDestroyDeviceInfoListFn = unsafe extern "system" fn(isize) -> i32;
+
+    extern "system" {
+        fn CreateFileW(
+            lpFileName: *const u16,
+            dwDesiredAccess: u32,
+            dwShareMode: u32,
+            lpSecurityAttributes: *mut c_void,
+            dwCreationDisposition: u32,
+            dwFlagsAndAttributes: u32,
+            hTemplateFile: *mut c_void,
+        ) -> isize;
+        fn ReadFile(
+            hFile: *mut c_void,
+            lpBuffer: *mut u8,
+            nNumberOfBytesToRead: u32,
+            lpNumberOfBytesRead: *mut u32,
+            lpOverlapped: *mut Overlapped,
+        ) -> i32;
+        fn WriteFile(
+            hFile: *mut c_void,
+            lpBuffer: *const u8,
+            nNumberOfBytesToWrite: u32,
+            lpNumberOfBytesWritten: *mut u32,
+            lpOverlapped: *mut Overlapped,
+        ) -> i32;
+        fn CreateEventW(
+            lpEventAttributes: *mut c_void,
+            bManualReset: i32,
+            bInitialState: i32,
+            lpName: *const u16,
+        ) -> *mut c_void;
+        fn WaitForSingleObject(hHandle: *mut c_void, dwMilliseconds: u32) -> u32;
+        fn GetOverlappedResult(
+            hFile: *mut c_void,
+            lpOverlapped: *mut Overlapped,
+            lpNumberOfBytesTransferred: *mut u32,
+            bWait: i32,
+        ) -> i32;
+        fn CancelIoEx(hFile: *mut c_void, lpOverlapped: *mut Overlapped) -> i32;
+    }
+
+    struct ScopedHandle(*mut c_void);
+    impl Drop for ScopedHandle {
+        fn drop(&mut self) {
+            if !self.0.is_null() && self.0 as isize != INVALID_HANDLE_VALUE {
+                unsafe {
+                    let _ = windows::Win32::Foundation::CloseHandle(
+                        windows::Win32::Foundation::HANDLE(self.0),
+                    );
+                }
+            }
+        }
+    }
+
+    unsafe fn open_hid(path_wide: &[u16], access: u32, overlapped: bool) -> Option<ScopedHandle> {
+        let flags = if overlapped { FILE_FLAG_OVERLAPPED } else { 0 };
+        let h = CreateFileW(
+            path_wide.as_ptr(),
+            access,
+            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            ptr::null_mut(),
+            OPEN_EXISTING,
+            flags,
+            ptr::null_mut(),
+        );
+        if h == INVALID_HANDLE_VALUE || h == 0 {
+            None
+        } else {
+            Some(ScopedHandle(h as *mut c_void))
+        }
+    }
+
+    unsafe fn overlapped_write(handle: *mut c_void, data: &[u8], timeout_ms: u32) -> bool {
+        let ev = CreateEventW(ptr::null_mut(), 1, 0, ptr::null());
+        if ev.is_null() {
+            return false;
+        }
+        let _ev_guard = ScopedHandle(ev);
+        let mut ov = Overlapped {
+            internal: 0,
+            internal_high: 0,
+            offset: 0,
+            offset_high: 0,
+            h_event: ev,
+        };
+        let mut written = 0u32;
+        let ok = WriteFile(
+            handle,
+            data.as_ptr(),
+            data.len() as u32,
+            &mut written,
+            &mut ov,
+        );
+        if ok != 0 {
+            return true;
+        }
+        if WaitForSingleObject(ev, timeout_ms) == WAIT_OBJECT_0 {
+            let mut transferred = 0u32;
+            GetOverlappedResult(handle, &mut ov, &mut transferred, 0) != 0
+        } else {
+            CancelIoEx(handle, &mut ov);
+            false
+        }
+    }
+
+    unsafe fn overlapped_read(handle: *mut c_void, buf: &mut [u8], timeout_ms: u32) -> Option<usize> {
+        let ev = CreateEventW(ptr::null_mut(), 1, 0, ptr::null());
+        if ev.is_null() {
+            return None;
+        }
+        let _ev_guard = ScopedHandle(ev);
+        let mut ov = Overlapped {
+            internal: 0,
+            internal_high: 0,
+            offset: 0,
+            offset_high: 0,
+            h_event: ev,
+        };
+        let mut read_bytes = 0u32;
+        let ok = ReadFile(
+            handle,
+            buf.as_mut_ptr(),
+            buf.len() as u32,
+            &mut read_bytes,
+            &mut ov,
+        );
+        if ok != 0 {
+            return Some(read_bytes as usize);
+        }
+        if WaitForSingleObject(ev, timeout_ms) == WAIT_OBJECT_0 {
+            let mut transferred = 0u32;
+            if GetOverlappedResult(handle, &mut ov, &mut transferred, 0) != 0 {
+                return Some(transferred as usize);
+            }
+        } else {
+            CancelIoEx(handle, &mut ov);
+        }
+        None
+    }
+
+    /// Sends a Logitech HID++ 2.0 request and waits briefly for the matching reply.
+    unsafe fn hidpp_exchange(
+        handle: *mut c_void,
+        report_id: u8,
+        report_len: usize,
+        dev_idx: u8,
+        feat_idx: u8,
+        func_id: u8,
+        params: &[u8],
+    ) -> Option<Vec<u8>> {
+        let sw_id: u8 = 0x0A;
+        let mut out = vec![0u8; report_len];
+        out[0] = report_id;
+        out[1] = dev_idx;
+        out[2] = feat_idx;
+        out[3] = ((func_id & 0x0F) << 4) | sw_id;
+        for (i, &b) in params.iter().enumerate() {
+            if 4 + i < out.len() {
+                out[4 + i] = b;
+            }
+        }
+
+        if !overlapped_write(handle, &out, 80) {
+            return None;
+        }
+
+        let mut in_buf = vec![0u8; report_len.max(20)];
+        for _ in 0..4 {
+            let n = overlapped_read(handle, &mut in_buf, 80)?;
+            if n < 7 {
+                continue;
+            }
+            // HID++ error reply
+            if in_buf[1] == dev_idx && (in_buf[2] == 0x8F || in_buf[2] == 0xFF) {
+                return None;
+            }
+            if in_buf[1] == dev_idx && in_buf[2] == feat_idx && (in_buf[3] & 0x0F) == sw_id {
+                return Some(in_buf[..n].to_vec());
+            }
+        }
+        None
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    unsafe fn query_logitech_hidpp_slot(
+        handle: *mut c_void,
+        report_id: u8,
+        report_len: usize,
+        dev_idx: u8,
+        fallback_name: &str,
+        vid: u16,
+        pid: u16,
+        low_threshold: u8,
+    ) -> Option<WirelessBatteryDevice> {
+        // 1. Try Unified Battery (0x1004)
+        let mut battery: Option<(u8, bool)> = None;
+        if let Some(resp) = hidpp_exchange(handle, report_id, report_len, dev_idx, 0x00, 0x00, &[0x10, 0x04]) {
+            let feat_idx = resp[4];
+            if feat_idx != 0 {
+                if let Some(bat_resp) =
+                    hidpp_exchange(handle, report_id, report_len, dev_idx, feat_idx, 0x01, &[])
+                {
+                    battery = parse_hidpp_unified_battery(&bat_resp[4..]);
+                }
+            }
+        }
+
+        // 2. Fallback to Battery Status (0x1000)
+        if battery.is_none() {
+            if let Some(resp) =
+                hidpp_exchange(handle, report_id, report_len, dev_idx, 0x00, 0x00, &[0x10, 0x00])
+            {
+                let feat_idx = resp[4];
+                if feat_idx != 0 {
+                    if let Some(bat_resp) =
+                        hidpp_exchange(handle, report_id, report_len, dev_idx, feat_idx, 0x00, &[])
+                    {
+                        battery = parse_hidpp_battery_status(&bat_resp[4..]);
+                    }
+                }
+            }
+        }
+
+        let (pct, is_charging) = battery?;
+
+        // Try to read real device name via HID++ 0x0005 (GetDeviceNameType)
+        let mut device_name = fallback_name.to_string();
+        if let Some(resp) =
+            hidpp_exchange(handle, report_id, report_len, dev_idx, 0x00, 0x00, &[0x00, 0x05])
+        {
+            let name_feat = resp[4];
+            if name_feat != 0 {
+                if let Some(len_resp) =
+                    hidpp_exchange(handle, report_id, report_len, dev_idx, name_feat, 0x00, &[])
+                {
+                    let total_len = (len_resp[4] as usize).min(48);
+                    if total_len > 0 {
+                        let mut name_bytes = Vec::with_capacity(total_len);
+                        let mut offset = 0usize;
+                        while offset < total_len {
+                            if let Some(chunk) = hidpp_exchange(
+                                handle,
+                                report_id,
+                                report_len,
+                                dev_idx,
+                                name_feat,
+                                0x01,
+                                &[offset as u8],
+                            ) {
+                                let avail = chunk.len().saturating_sub(4);
+                                let take = (total_len - offset).min(avail);
+                                if take == 0 {
+                                    break;
+                                }
+                                name_bytes.extend_from_slice(&chunk[4..4 + take]);
+                                offset += take;
+                            } else {
+                                break;
+                            }
+                        }
+                        let parsed = String::from_utf8_lossy(&name_bytes)
+                            .trim_matches('\0')
+                            .trim()
+                            .to_string();
+                        if parsed.len() >= 2 {
+                            device_name = parsed;
+                        }
+                    }
+                }
+            }
+        }
+
+        let category = categorize_device_name(&device_name);
+        Some(WirelessBatteryDevice {
+            id: format!("hidpp:{:04x}:{:04x}:{}", vid, pid, dev_idx),
+            name: device_name,
+            category,
+            transport: "2.4GHz HID".to_string(),
+            battery_percent: pct,
+            is_charging,
+            is_low: !is_charging && pct <= low_threshold,
+        })
+    }
+
+    pub fn collect_hid_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice> {
+        let Ok(hid_lib) = (unsafe { libloading::Library::new("hid.dll") }) else {
+            return Vec::new();
+        };
+        let Ok(setup_lib) = (unsafe { libloading::Library::new("setupapi.dll") }) else {
+            return Vec::new();
+        };
+
+        unsafe {
+            let Ok(get_hid_guid) = hid_lib.get::<HidDGetHidGuidFn>(b"HidD_GetHidGuid\0") else {
+                return Vec::new();
+            };
+            let Ok(get_attrs) = hid_lib.get::<HidDGetAttributesFn>(b"HidD_GetAttributes\0") else {
+                return Vec::new();
+            };
+            let Ok(get_product) =
+                hid_lib.get::<HidDGetProductStringFn>(b"HidD_GetProductString\0")
+            else {
+                return Vec::new();
+            };
+            let Ok(get_preparsed) =
+                hid_lib.get::<HidDGetPreparsedDataFn>(b"HidD_GetPreparsedData\0")
+            else {
+                return Vec::new();
+            };
+            let Ok(free_preparsed) =
+                hid_lib.get::<HidDFreePreparsedDataFn>(b"HidD_FreePreparsedData\0")
+            else {
+                return Vec::new();
+            };
+            let Ok(get_caps) = hid_lib.get::<HidPGetCapsFn>(b"HidP_GetCaps\0") else {
+                return Vec::new();
+            };
+
+            let Ok(get_class_devs) =
+                setup_lib.get::<SetupDiGetClassDevsWFn>(b"SetupDiGetClassDevsW\0")
+            else {
+                return Vec::new();
+            };
+            let Ok(enum_ifaces) =
+                setup_lib.get::<SetupDiEnumDeviceInterfacesFn>(b"SetupDiEnumDeviceInterfaces\0")
+            else {
+                return Vec::new();
+            };
+            let Ok(get_detail) = setup_lib
+                .get::<SetupDiGetDeviceInterfaceDetailWFn>(b"SetupDiGetDeviceInterfaceDetailW\0")
+            else {
+                return Vec::new();
+            };
+            let Ok(destroy_list) =
+                setup_lib.get::<SetupDiDestroyDeviceInfoListFn>(b"SetupDiDestroyDeviceInfoList\0")
+            else {
+                return Vec::new();
+            };
+
+            let mut hid_guid = Guid {
+                data1: 0,
+                data2: 0,
+                data3: 0,
+                data4: [0; 8],
+            };
+            get_hid_guid(&mut hid_guid);
+
+            let dev_info = get_class_devs(
+                &hid_guid,
+                ptr::null(),
+                ptr::null_mut(),
+                DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
+            );
+            if dev_info == INVALID_HANDLE_VALUE || dev_info == 0 {
+                return Vec::new();
+            }
+
+            let mut results: HashMap<String, WirelessBatteryDevice> = HashMap::new();
+            let mut visited_logi_receivers = std::collections::HashSet::<(u16, u16)>::new();
+            let mut idx = 0u32;
+
+            loop {
+                let mut iface_data = SpDeviceInterfaceData {
+                    cb_size: std::mem::size_of::<SpDeviceInterfaceData>() as u32,
+                    interface_class_guid: hid_guid,
+                    flags: 0,
+                    reserved: 0,
+                };
+                if enum_ifaces(dev_info, ptr::null_mut(), &hid_guid, idx, &mut iface_data) == 0 {
+                    break;
+                }
+                idx += 1;
+
+                let mut req_size = 0u32;
+                get_detail(
+                    dev_info,
+                    &mut iface_data,
+                    ptr::null_mut(),
+                    0,
+                    &mut req_size,
+                    ptr::null_mut(),
+                );
+                if !(8..=4096).contains(&req_size) {
+                    continue;
+                }
+
+                let mut detail_buf = vec![0u8; req_size as usize];
+                // On 64-bit Windows, sizeof(SP_DEVICE_INTERFACE_DETAIL_DATA_W) is 8; on 32-bit it is 6.
+                let cb_size_detail: u32 = if cfg!(target_pointer_width = "64") { 8 } else { 6 };
+                detail_buf[0..4].copy_from_slice(&cb_size_detail.to_le_bytes());
+
+                if get_detail(
+                    dev_info,
+                    &mut iface_data,
+                    detail_buf.as_mut_ptr(),
+                    req_size,
+                    ptr::null_mut(),
+                    ptr::null_mut(),
+                ) == 0
+                {
+                    continue;
+                }
+
+                let path_bytes = &detail_buf[4..];
+                let path_wide: Vec<u16> = path_bytes
+                    .chunks_exact(2)
+                    .map(|c| u16::from_le_bytes([c[0], c[1]]))
+                    .take_while(|&v| v != 0)
+                    .chain(std::iter::once(0))
+                    .collect();
+
+                // Open with access=0 first (zero interference with drivers/anti-cheats)
+                let Some(query_handle) = open_hid(&path_wide, 0, false) else {
+                    continue;
+                };
+
+                let mut attrs = HiddAttributes {
+                    size: std::mem::size_of::<HiddAttributes>() as u32,
+                    ..Default::default()
+                };
+                if get_attrs(query_handle.0, &mut attrs) == 0 {
+                    continue;
+                }
+
+                let mut preparsed = ptr::null_mut();
+                if get_preparsed(query_handle.0, &mut preparsed) == 0 || preparsed.is_null() {
+                    continue;
+                }
+                let mut caps = HidpCaps::default();
+                let caps_ok = get_caps(preparsed, &mut caps) >= 0;
+                free_preparsed(preparsed);
+                if !caps_ok {
+                    continue;
+                }
+
+                let mut prod_buf = [0u16; 128];
+                let prod_name = if get_product(
+                    query_handle.0,
+                    prod_buf.as_mut_ptr(),
+                    (prod_buf.len() * 2) as u32,
+                ) != 0
+                {
+                    let end = prod_buf.iter().position(|&c| c == 0).unwrap_or(prod_buf.len());
+                    String::from_utf16_lossy(&prod_buf[..end]).trim().to_string()
+                } else {
+                    String::new()
+                };
+
+                drop(query_handle);
+
+                // A) Logitech HID++ 2.0 (VID 0x046D, UsagePage 0xFF00, Long/Short report)
+                if attrs.vendor_id == 0x046D
+                    && caps.usage_page == 0xFF00
+                    && (caps.output_report_byte_length == 20 || caps.output_report_byte_length == 7)
+                    && visited_logi_receivers.insert((attrs.vendor_id, attrs.product_id))
+                {
+                    let report_id = if caps.output_report_byte_length >= 20 {
+                        0x11
+                    } else {
+                        0x10
+                    };
+                    let report_len = caps.output_report_byte_length as usize;
+                    if let Some(rw) = open_hid(&path_wide, GENERIC_READ | GENERIC_WRITE, true) {
+                        let fallback = if prod_name.is_empty() {
+                            "Logitech Wireless Device".to_string()
+                        } else {
+                            prod_name.clone()
+                        };
+                        // Try direct device (0xFF) first, then receiver slots 1..=6
+                        let mut found_direct = false;
+                        if let Some(dev) = query_logitech_hidpp_slot(
+                            rw.0,
+                            report_id,
+                            report_len,
+                            0xFF,
+                            &fallback,
+                            attrs.vendor_id,
+                            attrs.product_id,
+                            low_threshold,
+                        ) {
+                            results.insert(dev.id.clone(), dev);
+                            found_direct = true;
+                        }
+                        if !found_direct {
+                            for slot in 1..=6u8 {
+                                if let Some(dev) = query_logitech_hidpp_slot(
+                                    rw.0,
+                                    report_id,
+                                    report_len,
+                                    slot,
+                                    &fallback,
+                                    attrs.vendor_id,
+                                    attrs.product_id,
+                                    low_threshold,
+                                ) {
+                                    results.insert(dev.id.clone(), dev);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // B) Sony DualSense (0x0CE6, 0x0DF2) & DualShock 4 (0x05C4, 0x09CC)
+                if attrs.vendor_id == 0x054C
+                    && matches!(attrs.product_id, 0x0CE6 | 0x0DF2 | 0x05C4 | 0x09CC)
+                    && caps.usage_page == 0x01
+                    && caps.usage == 0x05
+                    && caps.input_report_byte_length >= 64
+                {
+                    if let Some(ro) = open_hid(&path_wide, GENERIC_READ, true) {
+                        let mut in_buf = vec![0u8; caps.input_report_byte_length as usize];
+                        if let Some(n) = overlapped_read(ro.0, &mut in_buf, 100) {
+                            let bat_byte = match (attrs.product_id, in_buf[0]) {
+                                (0x0CE6 | 0x0DF2, 0x01) if n > 53 => Some(in_buf[53]),
+                                (0x0CE6 | 0x0DF2, 0x31) if n > 54 => Some(in_buf[54]),
+                                (0x05C4 | 0x09CC, 0x01) if n > 30 => Some(in_buf[30]),
+                                (0x05C4 | 0x09CC, 0x11) if n > 32 => Some(in_buf[32]),
+                                _ => None,
+                            };
+                            if let Some(b) = bat_byte {
+                                let (pct, is_charging) = parse_sony_battery_byte(b);
+                                let name = if !prod_name.is_empty() {
+                                    prod_name.clone()
+                                } else if matches!(attrs.product_id, 0x0CE6 | 0x0DF2) {
+                                    "DualSense Wireless Controller".to_string()
+                                } else {
+                                    "DualShock 4 Wireless Controller".to_string()
+                                };
+                                let id = format!("sony:{:04x}:{:04x}", attrs.vendor_id, attrs.product_id);
+                                results.insert(
+                                    id.clone(),
+                                    WirelessBatteryDevice {
+                                        id,
+                                        name,
+                                        category: "Controller".to_string(),
+                                        transport: "2.4GHz HID".to_string(),
+                                        battery_percent: pct,
+                                        is_charging,
+                                        is_low: !is_charging && pct <= low_threshold,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+
+            destroy_list(dev_info);
+            results.into_values().collect()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_icon_renders_valid_32x32_rgba_for_all_states() {
+        let cases = [
+            None,
+            Some((100, false)),
+            Some((85, false)),
+            Some((35, false)),
+            Some((15, false)),
+            Some((60, true)),
+            Some((5, false)),
+        ];
+        for case in cases {
+            let img = render_battery_tray_icon(case, 20);
+            assert_eq!(img.width(), 32);
+            assert_eq!(img.height(), 32);
+            assert_eq!(img.rgba().len(), 32 * 32 * 4);
+            // Center pill pixel should be opaque
+            let center_alpha = img.rgba()[((16 * 32 + 16) * 4) + 3];
+            assert!(center_alpha > 200);
+        }
+    }
+
+    #[test]
+    fn select_active_device_prefers_pinned_and_falls_back_to_lowest() {
+        let devices = vec![
+            WirelessBatteryDevice {
+                id: "bt:a".into(),
+                name: "Headset".into(),
+                category: "Headset".into(),
+                transport: "Bluetooth".into(),
+                battery_percent: 80,
+                is_charging: false,
+                is_low: false,
+            },
+            WirelessBatteryDevice {
+                id: "hidpp:1".into(),
+                name: "G PRO X SUPERLIGHT".into(),
+                category: "Mouse".into(),
+                transport: "2.4GHz HID".into(),
+                battery_percent: 24,
+                is_charging: false,
+                is_low: false,
+            },
+        ];
+
+        assert_eq!(
+            select_active_device(&devices, None).map(|d| d.id.as_str()),
+            Some("hidpp:1")
+        );
+        assert_eq!(
+            select_active_device(&devices, Some("bt:a")).map(|d| d.id.as_str()),
+            Some("bt:a")
+        );
+        assert_eq!(
+            select_active_device(&devices, Some("missing")).map(|d| d.id.as_str()),
+            Some("hidpp:1")
+        );
+    }
+
+    #[test]
+    fn clean_bluetooth_name_and_categorize_work() {
+        assert_eq!(
+            clean_bluetooth_name("AirPods Pro Hands-Free AG Audio"),
+            "AirPods Pro"
+        );
+        assert_eq!(categorize_device_name("AirPods Pro"), "Earbuds");
+        assert_eq!(categorize_device_name("PRO X SUPERLIGHT"), "Mouse");
+        assert_eq!(categorize_device_name("Keychron K2"), "Keyboard");
+        assert_eq!(categorize_device_name("Xbox Wireless Controller #1"), "Controller");
+    }
+
+    #[test]
+    fn hidpp_and_sony_battery_parsers_work() {
+        assert_eq!(parse_hidpp_unified_battery(&[78, 0x04, 0x00]), Some((78, false)));
+        assert_eq!(parse_hidpp_unified_battery(&[52, 0x04, 0x01]), Some((52, true)));
+        assert_eq!(parse_hidpp_battery_status(&[42, 0x00, 0x00]), Some((42, false)));
+        assert_eq!(parse_sony_battery_byte(0x07), (75, false));
+        assert_eq!(parse_sony_battery_byte(0x15), (55, true));
+        assert_eq!(parse_sony_battery_byte(0x20), (100, false));
+    }
+}

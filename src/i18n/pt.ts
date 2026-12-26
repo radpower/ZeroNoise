@@ -63,6 +63,28 @@ export const pt: TranslationDict = {
     restoreConfirm:
       "Restaurar este backup? O ZeroNoise cria automaticamente uma cópia de segurança dos teus ficheiros atuais antes de restaurar.",
   },
+  wirelessBattery: {
+    title: "Indicador de Bateria Wireless na Barra de Tarefas",
+    subtitle:
+      "Percentagem de bateria em tempo real na área de notificação do Windows para periféricos Bluetooth, XInput e 2.4GHz.",
+    trayEnabled: "Indicador na Barra",
+    trayActive: "Ativo na Barra",
+    trayOff: "Desativado",
+    rescan: "Atualizar",
+    scanning: "A procurar...",
+    autoLowest: "Auto (Mais Baixa)",
+    pinned: "Fixado",
+    pinToTaskbar: "Fixar",
+    charging: "A carregar",
+    lowBattery: "Fraca",
+    hideWhenEmpty: "Esconder ícone quando não houver dispositivos wireless ligados",
+    lowThreshold: "Alerta Fraca",
+    pollInterval: "Intervalo",
+    emptyState:
+      "Nenhum dispositivo wireless com leitura de bateria detetado. Liga um headset/rato/teclado Bluetooth, comando Xbox, DualSense ou periférico Logitech 2.4GHz e clica em Atualizar.",
+    trayPreviewLabel: "Ícone na Barra",
+    supportedProtocols: "Bluetooth / BLE • Xbox XInput • Logitech HID++ 2.0 • DualSense/DS4",
+  },
   onboarding: {
     badge: "Configuração Rápida",
     stepOf: "Passo {step} de 3",

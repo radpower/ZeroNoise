@@ -103,9 +103,16 @@ mod win_gpu {
         }
     }
 
+    const LOAD_LIBRARY_SEARCH_SYSTEM32: u32 = 0x0000_0800;
+
+    unsafe fn load_system_dll(name: &str) -> Result<libloading::Library, libloading::Error> {
+        libloading::os::windows::Library::load_with_flags(name, LOAD_LIBRARY_SEARCH_SYSTEM32)
+            .map(Into::into)
+    }
+
     fn init_nvapi_hotspot() -> Option<NvApiHotspotRuntime> {
         unsafe {
-            let lib = libloading::Library::new("nvapi64.dll").ok()?;
+            let lib = load_system_dll("nvapi64.dll").ok()?;
             let query_iface = *lib
                 .get::<NvApiQueryInterfaceFn>(b"nvapi_QueryInterface\0")
                 .ok()?;
@@ -200,6 +207,7 @@ mod win_gpu {
     type AdlMainMallocCallback = unsafe extern "C" fn(i32) -> *mut c_void;
     type Adl2MainControlCreateFn =
         unsafe extern "C" fn(AdlMainMallocCallback, i32, *mut *mut c_void) -> i32;
+    type Adl2MainControlDestroyFn = unsafe extern "C" fn(*mut c_void) -> i32;
     type Adl2AdapterCountFn = unsafe extern "C" fn(*mut c_void, *mut i32) -> i32;
     type Adl2OdnTempGetFn =
         unsafe extern "C" fn(*mut c_void, i32, i32, *mut i32) -> i32;
@@ -208,7 +216,9 @@ mod win_gpu {
         if size <= 0 {
             return std::ptr::null_mut();
         }
-        let layout = std::alloc::Layout::from_size_align(size as usize, 8).unwrap();
+        let Ok(layout) = std::alloc::Layout::from_size_align(size as usize, 8) else {
+            return std::ptr::null_mut();
+        };
         std::alloc::alloc(layout) as *mut c_void
     }
 
@@ -224,13 +234,17 @@ mod win_gpu {
 
     fn init_adl_temp() -> Option<AdlTempRuntime> {
         unsafe {
-            let lib = libloading::Library::new("atiadlxx.dll")
-                .or_else(|_| libloading::Library::new("atiadlxy.dll"))
+            let lib = load_system_dll("atiadlxx.dll")
+                .or_else(|_| load_system_dll("atiadlxy.dll"))
                 .ok()?;
 
             let create = *lib
                 .get::<Adl2MainControlCreateFn>(b"ADL2_Main_Control_Create\0")
                 .ok()?;
+            let destroy = lib
+                .get::<Adl2MainControlDestroyFn>(b"ADL2_Main_Control_Destroy\0")
+                .ok()
+                .map(|s| *s);
             let get_count = *lib
                 .get::<Adl2AdapterCountFn>(b"ADL2_Adapter_NumberOfAdapters_Get\0")
                 .ok()?;
@@ -245,6 +259,9 @@ mod win_gpu {
 
             let mut count: i32 = 0;
             if get_count(context, &mut count) != 0 || count <= 0 {
+                if let Some(destroy_fn) = destroy {
+                    let _ = destroy_fn(context);
+                }
                 return None;
             }
 
@@ -260,6 +277,9 @@ mod win_gpu {
                         get_odn_temp,
                     });
                 }
+            }
+            if let Some(destroy_fn) = destroy {
+                let _ = destroy_fn(context);
             }
             None
         }
@@ -339,8 +359,12 @@ mod win_gpu {
 
     fn init_pdh_gpu() -> Option<PdhGpuRuntime> {
         unsafe {
-            let lib = libloading::Library::new("pdh.dll").ok()?;
+            let lib = load_system_dll("pdh.dll").ok()?;
             let open_query = *lib.get::<PdhOpenQueryWFn>(b"PdhOpenQueryW\0").ok()?;
+            let close_query = lib
+                .get::<unsafe extern "system" fn(*mut c_void) -> i32>(b"PdhCloseQuery\0")
+                .ok()
+                .map(|s| *s);
             let add_counter = *lib
                 .get::<PdhAddEnglishCounterWFn>(b"PdhAddEnglishCounterW\0")
                 .ok()?;
@@ -365,6 +389,9 @@ mod win_gpu {
             let _ = add_counter(query, vram_path.as_ptr(), 0, &mut vram_counter);
 
             if util_counter.is_null() && vram_counter.is_null() {
+                if let Some(close_fn) = close_query {
+                    let _ = close_fn(query);
+                }
                 return None;
             }
 
@@ -403,7 +430,8 @@ mod win_gpu {
                 return None;
             }
 
-            let mut raw = vec![0u8; buf_size as usize];
+            // 8-byte aligned backing buffer for PdhFmtCounterValueItemW (contains *mut u16 & f64)
+            let mut raw = vec![0u64; (buf_size as usize).div_ceil(8)];
             let status2 = get_array(
                 counter,
                 PDH_FMT_DOUBLE,
@@ -467,7 +495,7 @@ mod win_gpu {
 
     fn init_nvml() -> Option<NvmlRuntime> {
         unsafe {
-            let lib = libloading::Library::new("nvml.dll")
+            let lib = load_system_dll("nvml.dll")
                 .or_else(|_| {
                     libloading::Library::new(
                         r"C:\Program Files\NVIDIA Corporation\NVSMI\nvml.dll",

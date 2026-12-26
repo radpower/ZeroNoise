@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   CheckCircle2,
@@ -74,11 +74,14 @@ export function PowerPlanCard({ previewMode, onNotify }: PowerPlanCardProps) {
     }
   }, [onNotify]);
 
+  const hasLoadedRef = useRef(false);
+
   useEffect(() => {
-    if (!state && !loading) {
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
       loadState();
     }
-  }, [state, loading, loadState]);
+  }, [loadState]);
 
   const handleSelectPlan = async (guid: string, name: string) => {
     if (!isTauriRuntime()) return;

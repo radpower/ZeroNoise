@@ -308,6 +308,35 @@ export interface CrosshairSettings {
 
 export type AppLanguage = "en" | "pt";
 
+export interface WirelessBatterySettings {
+  enabled: boolean;
+  pinnedDeviceId: string | null;
+  pollIntervalSecs: number;
+  lowBatteryThreshold: number;
+  hideWhenEmpty: boolean;
+}
+
+export interface WirelessBatteryDevice {
+  id: string;
+  name: string;
+  category: "Mouse" | "Keyboard" | "Headset" | "Earbuds" | "Controller" | "Other" | string;
+  transport: string;
+  batteryPercent: number;
+  isCharging: boolean;
+  isLow: boolean;
+}
+
+export interface WirelessBatterySnapshot {
+  enabled: boolean;
+  devices: WirelessBatteryDevice[];
+  activeDeviceId: string | null;
+  pinnedDeviceId: string | null;
+  lowBatteryThreshold: number;
+  pollIntervalSecs: number;
+  hideWhenEmpty: boolean;
+  lastUpdatedEpoch: number;
+}
+
 export interface AppPreferences {
   pollingIntervalMs: number;
   startWithWindows: boolean;
@@ -330,6 +359,7 @@ export interface AppPreferences {
   streamSafeAutoGuard?: boolean;
   laptopAutoBatteryMode?: boolean;
   weeklyMaintenanceEnabled?: boolean;
+  wirelessBattery?: WirelessBatterySettings;
 }
 
 export interface UserProfile {

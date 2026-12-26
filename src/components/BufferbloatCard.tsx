@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   AlertTriangle,
@@ -67,11 +67,14 @@ export function BufferbloatCard({
     }
   }, []);
 
+  const hasLoadedRef = useRef(false);
+
   useEffect(() => {
-    if (!nic && !loadingNic) {
+    if (!hasLoadedRef.current) {
+      hasLoadedRef.current = true;
       loadNic();
     }
-  }, [nic, loadingNic, loadNic]);
+  }, [loadNic]);
 
   const handleRunBufferbloat = async () => {
     if (!isTauriRuntime() || testingBloat) return;

@@ -61,6 +61,28 @@ export const en = {
     restoreConfirm:
       "Restore this backup? ZeroNoise will automatically save a pre-restore safety snapshot of your current config first.",
   },
+  wirelessBattery: {
+    title: "Wireless Battery Taskbar Indicator",
+    subtitle:
+      "Live battery percentage badge in the Windows taskbar notification area for Bluetooth, XInput & 2.4GHz peripherals.",
+    trayEnabled: "Taskbar Indicator",
+    trayActive: "Active in Taskbar",
+    trayOff: "Disabled",
+    rescan: "Rescan",
+    scanning: "Scanning...",
+    autoLowest: "Auto (Lowest)",
+    pinned: "Pinned",
+    pinToTaskbar: "Pin",
+    charging: "Charging",
+    lowBattery: "Low",
+    hideWhenEmpty: "Hide icon when no wireless devices are connected",
+    lowThreshold: "Low Alert",
+    pollInterval: "Interval",
+    emptyState:
+      "No wireless battery-reporting devices detected yet. Connect a Bluetooth headset/mouse/keyboard, Xbox controller, DualSense, or Logitech 2.4GHz peripheral and click Rescan.",
+    trayPreviewLabel: "Taskbar Badge",
+    supportedProtocols: "Bluetooth / BLE • Xbox XInput • Logitech HID++ 2.0 • DualSense/DS4",
+  },
   onboarding: {
     badge: "Quick Setup",
     stepOf: "Step {step} of 3",

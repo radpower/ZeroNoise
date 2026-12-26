@@ -274,6 +274,13 @@ impl SystemMonitor {
 /// System/kernel PIDs (<= 4) and protected/inaccessible processes are safely skipped.
 #[cfg(windows)]
 pub fn trim_standby_ram() -> Result<RamTrimResult, String> {
+    trim_standby_ram_excluding(&std::collections::HashSet::new())
+}
+
+#[cfg(windows)]
+pub fn trim_standby_ram_excluding(
+    exclude_exes: &std::collections::HashSet<String>,
+) -> Result<RamTrimResult, String> {
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::System::ProcessStatus::EmptyWorkingSet;
     use windows::Win32::System::Threading::{
@@ -299,7 +306,13 @@ pub fn trim_standby_ram() -> Result<RamTrimResult, String> {
     for (pid, proc_info) in sys.processes() {
         let raw_pid = pid.as_u32();
         let name = proc_info.name().to_string_lossy();
-        if raw_pid <= 4 || raw_pid == self_pid || crate::safety::is_protected_process(&name, Some(raw_pid)) {
+        let norm_name = crate::safety::normalize_process_name(&name);
+        if raw_pid <= 4
+            || raw_pid == self_pid
+            || crate::safety::is_protected_process(&name, Some(raw_pid))
+            || crate::zerohook::is_anticheat_game(&name)
+            || exclude_exes.contains(&norm_name)
+        {
             skipped_processes += 1;
             continue;
         }

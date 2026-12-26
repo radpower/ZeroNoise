@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import {
@@ -38,6 +38,7 @@ import { AimReflexPanel } from "./AimReflexPanel";
 import { BandwidthHogsCard } from "./BandwidthHogsCard";
 import { BufferbloatCard } from "./BufferbloatCard";
 import { ConnectedDevicesCard } from "./ConnectedDevicesCard";
+import { WirelessBatteryCard } from "./WirelessBatteryCard";
 import { InputTestersPanel } from "./InputTestersPanel";
 import { MonitorTestModal } from "./MonitorTestModal";
 import { MousePollingTester } from "./MousePollingTester";
@@ -94,6 +95,7 @@ const TOOL_DIRECTORY: {
   { id: "nic", label: "NIC Gaming Tweaks & Route Tracer", keywords: "nic eee interrupt route tracer mtr", tab: "network", group: "dns_nic" },
   { id: "hogs", label: "Disk & Network Bandwidth Hogs", keywords: "bandwidth hogs disk network process", tab: "network", group: "dns_nic" },
   { id: "hz", label: "Display Refresh Rate (Hz) & Monitor Test", keywords: "hz refresh rate monitor dead pixel ufo", tab: "display", group: "av" },
+  { id: "wireless_battery", label: "Wireless Device Battery Taskbar Indicator", keywords: "battery wireless bluetooth headset mouse keyboard controller xbox dualsense logitech tray taskbar bateria", tab: "display", group: "av" },
   { id: "audio", label: "Audio Switcher & Per-App Volume Mixer", keywords: "audio headset speaker volume mixer mute", tab: "display", group: "av" },
   { id: "input", label: "Mouse Polling Hz, Double-Click & Keyboard NKRO", keywords: "mouse polling hz keyboard nkro double click chatter", tab: "display", group: "peripherals" },
   { id: "aim", label: "Sensitivity Converter & Reflex Test", keywords: "sensitivity edpi cm360 reflex reaction aim", tab: "display", group: "peripherals" },
@@ -239,10 +241,15 @@ export function ToolsView({
     try {
       const items = await invoke<DnsBenchmarkItem[]>("benchmark_dns_servers");
       setDnsList(items);
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Could not benchmark DNS servers."
+      );
     } finally {
       setBenchmarkingDns(false);
     }
-  }, [benchmarkingDns]);
+  }, [benchmarkingDns, onNotify]);
 
   const handlePingGameServers = useCallback(async () => {
     if (!isTauriRuntime() || pingingServers) return;
@@ -250,10 +257,15 @@ export function ToolsView({
     try {
       const items = await invoke<GameServerPingItem[]>("ping_game_servers");
       setGamePings(items);
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Could not ping game servers."
+      );
     } finally {
       setPingingServers(false);
     }
-  }, [pingingServers]);
+  }, [pingingServers, onNotify]);
 
   const handleApplyDns = async (providerId: string) => {
     if (!isTauriRuntime() || applyingDnsId) return;
@@ -418,10 +430,15 @@ export function ToolsView({
       setSelectedCleanIds(
         cats.filter((c) => c.available && c.sizeMb > 0).map((c) => c.id)
       );
+    } catch (err) {
+      onNotify(
+        "error",
+        typeof err === "string" ? err : "Could not scan storage and junk folders."
+      );
     } finally {
       setScanningJunk(false);
     }
-  }, [scanningJunk]);
+  }, [scanningJunk, onNotify]);
 
   const handleTrimSsd = async (mountPoint: string) => {
     if (!isTauriRuntime() || trimmingDrive) return;
@@ -577,26 +594,25 @@ export function ToolsView({
     }
   };
 
+  const loadedTabsRef = useRef<Set<string>>(new Set());
+
   useEffect(() => {
     if (!isTauriRuntime()) return;
+    if (loadedTabsRef.current.has(subTab)) return;
+    loadedTabsRef.current.add(subTab);
+
     if (subTab === "network") {
-      if (dnsList.length === 0) handleBenchmarkDns();
-      if (gamePings.length === 0) handlePingGameServers();
+      handleBenchmarkDns();
+      handlePingGameServers();
     } else if (subTab === "display") {
-      if (displays.length === 0) handleLoadDisplayAudio();
+      handleLoadDisplayAudio();
     } else if (subTab === "storage") {
-      if (cleanCategories.length === 0) handleScanStorageAndJunk();
+      handleScanStorageAndJunk();
     } else if (subTab === "startup") {
-      if (startupApps.length === 0 && !backups) handleLoadStartupAndBackups();
+      handleLoadStartupAndBackups();
     }
   }, [
     subTab,
-    dnsList.length,
-    gamePings.length,
-    displays.length,
-    cleanCategories.length,
-    startupApps.length,
-    backups,
     handleBenchmarkDns,
     handlePingGameServers,
     handleLoadDisplayAudio,
@@ -1079,6 +1095,9 @@ export function ToolsView({
 
           {displayGroup === "av" && (
             <div className="space-y-5">
+          {/* Wireless Device Battery Taskbar Indicator */}
+          <WirelessBatteryCard previewMode={previewMode} onNotify={onNotify} />
+
           {/* Connected Monitors & Gaming Peripherals (Real EDID + USB Names) */}
           <ConnectedDevicesCard previewMode={previewMode} />
 

@@ -107,8 +107,10 @@ mod nt_native {
 
     fn get_nt_api() -> Result<&'static NtProcessApi, String> {
         let res = NT_API.get_or_init(|| unsafe {
-            let library = libloading::Library::new("ntdll.dll")
-                .map_err(|e| format!("Failed to load ntdll.dll: {e}"))?;
+            let library: libloading::Library =
+                libloading::os::windows::Library::load_with_flags("ntdll.dll", 0x0000_0800)
+                    .map(Into::into)
+                    .map_err(|e| format!("Failed to load ntdll.dll: {e}"))?;
 
             let nt_suspend = *library
                 .get::<NtSuspendResumeFn>(b"NtSuspendProcess\0")

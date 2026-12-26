@@ -656,8 +656,8 @@ if ($sorted.Count -eq 0) { '[]' } else { ConvertTo-Json -InputObject @($sorted) 
                 .replace('\r', " ")
                 .replace('\n', " ");
             let compact: String = msg.split_whitespace().collect::<Vec<_>>().join(" ");
-            let detail = if compact.len() > 260 {
-                format!("{}...", &compact[..260])
+            let detail = if compact.chars().count() > 260 {
+                format!("{}...", compact.chars().take(260).collect::<String>())
             } else {
                 compact.clone()
             };

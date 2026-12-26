@@ -101,10 +101,52 @@ fn save_custom_targets(targets: &[ConfigBackupTarget]) {
 
 pub(crate) fn is_safe_archive_filename(file_name: &str) -> bool {
     !file_name.is_empty()
+        && !file_name.starts_with('.')
         && !file_name.contains('/')
         && !file_name.contains('\\')
+        && !file_name.contains(':')
         && !file_name.contains("..")
+        && !file_name.contains('\0')
         && file_name.ends_with(".zip")
+}
+
+fn is_safe_restore_destination(dest: &Path) -> Result<(), String> {
+    let raw = dest.to_string_lossy().replace('/', "\\");
+    let trimmed = raw.trim().trim_end_matches('\\');
+    if trimmed.len() < 4 || !trimmed.contains(':') || trimmed.starts_with(r"\\") || trimmed.contains("..") {
+        return Err("Refusing to restore into an invalid or root path.".to_string());
+    }
+    let normalized = fs::canonicalize(dest)
+        .map(|p| {
+            p.to_string_lossy()
+                .trim_start_matches(r"\\?\")
+                .trim_end_matches('\\')
+                .to_ascii_lowercase()
+        })
+        .unwrap_or_else(|_| trimmed.to_ascii_lowercase());
+
+    let forbidden_prefixes = [
+        r"c:\windows",
+        r"c:\program files\windowsapps",
+        r"c:\programdata\microsoft\windows",
+        r"c:\system volume information",
+    ];
+    if forbidden_prefixes
+        .iter()
+        .any(|p| normalized == *p || normalized.starts_with(&format!(r"{p}\")))
+    {
+        return Err("Refusing to restore backup into a protected Windows system folder.".to_string());
+    }
+    let forbidden_exact = [
+        r"c:\program files",
+        r"c:\program files (x86)",
+        r"c:\programdata",
+        r"c:\users",
+    ];
+    if forbidden_exact.iter().any(|p| normalized == *p) {
+        return Err("Refusing to restore backup into a top-level system folder.".to_string());
+    }
+    Ok(())
 }
 
 fn sanitize_slug(id: &str) -> String {
@@ -365,9 +407,12 @@ pub fn restore_config_backup(file_name: &str) -> Result<RestoreBackupResult, Str
         );
     };
 
+    // Validate restore destination before touching the filesystem
+    let dest = Path::new(&dest_path);
+    is_safe_restore_destination(dest)?;
+
     // Create an automatic pre-restore safety snapshot if the destination currently has files
     let mut safety_backup_file: Option<String> = None;
-    let dest = Path::new(&dest_path);
     if dest.exists() {
         let has_files = fs::read_dir(dest)
             .ok()
@@ -402,8 +447,33 @@ pub fn restore_config_backup(file_name: &str) -> Result<RestoreBackupResult, Str
 
     let zip_escaped = zip_path.to_string_lossy().replace('\'', "''");
     let dst_escaped = dest_path.replace('\'', "''");
+    // Extract safely with Zip-Slip protection: verify every entry resolves inside DestinationPath
     let script = format!(
-        "Expand-Archive -Path '{zip_escaped}' -DestinationPath '{dst_escaped}' -Force -ErrorAction Stop"
+        r#"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$destRoot = [System.IO.Path]::GetFullPath('{dst_escaped}')
+if (-not $destRoot.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {{
+    $destRoot = $destRoot + [System.IO.Path]::DirectorySeparatorChar
+}}
+$archive = [System.IO.Compression.ZipFile]::OpenRead('{zip_escaped}')
+try {{
+    foreach ($entry in $archive.Entries) {{
+        $targetPath = [System.IO.Path]::GetFullPath((Join-Path $destRoot $entry.FullName))
+        if (-not $targetPath.StartsWith($destRoot, [System.StringComparison]::OrdinalIgnoreCase)) {{
+            throw "Blocked unsafe archive entry (path traversal): $($entry.FullName)"
+        }}
+        if ([string]::IsNullOrEmpty($entry.Name)) {{
+            [System.IO.Directory]::CreateDirectory($targetPath) | Out-Null
+        }} else {{
+            $parentDir = [System.IO.Path]::GetDirectoryName($targetPath)
+            if ($parentDir) {{ [System.IO.Directory]::CreateDirectory($parentDir) | Out-Null }}
+            [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $targetPath, $true)
+        }}
+    }}
+}} finally {{
+    $archive.Dispose()
+}}
+"#
     );
 
     let out = Command::new("powershell.exe")

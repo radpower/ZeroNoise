@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Activity,
@@ -94,11 +94,14 @@ export function BandwidthHogsCard({
     }
   }, [onNotify]);
 
+  const hasLoadedRef = useRef(false);
+
   useEffect(() => {
-    if (!previewMode && items.length === 0 && !scanning) {
+    if (!previewMode && !hasLoadedRef.current) {
+      hasLoadedRef.current = true;
       handleScan();
     }
-  }, [previewMode, items.length, scanning, handleScan]);
+  }, [previewMode, handleScan]);
 
   const handleAddToFocus = async (exeName: string) => {
     if (!isTauriRuntime()) return;
@@ -108,18 +111,20 @@ export function BandwidthHogsCard({
         exeName,
         label: exeName.replace(/\.exe$/i, ""),
         category: "Background",
-        mode: "eco",
+        mode: "ecoQos",
       });
       setAddedNames((prev) => ({ ...prev, [exeName.toLowerCase()]: true }));
       onNotify("success", `Added ${exeName} to Focus Mode targets (EcoQoS).`);
     } catch (err) {
-      onNotify(
-        "info",
+      const msg =
         typeof err === "string"
           ? err
-          : `${exeName} is already in Focus Mode or protected.`
-      );
-      setAddedNames((prev) => ({ ...prev, [exeName.toLowerCase()]: true }));
+          : `Could not add ${exeName} to Focus Mode.`;
+      const alreadyExists = msg.toLowerCase().includes("already");
+      onNotify(alreadyExists ? "info" : "error", msg);
+      if (alreadyExists) {
+        setAddedNames((prev) => ({ ...prev, [exeName.toLowerCase()]: true }));
+      }
     } finally {
       setBusyName(null);
     }

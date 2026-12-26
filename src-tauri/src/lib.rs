@@ -27,6 +27,7 @@ mod startup;
 mod storage;
 mod v14_features;
 mod winget;
+mod wireless_battery;
 mod zerohook;
 
 use audio::{AudioDeviceInfo, AudioSessionInfo};
@@ -61,7 +62,10 @@ use process_control::{
 };
 use profiles::{
     AppPreferences, CrosshairSettings, OverlaySettings, ProfileManager, ProfilesStateSnapshot,
-    UserProfile,
+    UserProfile, WirelessBatterySettings,
+};
+use wireless_battery::{
+    start_wireless_battery_watcher, WirelessBatteryController, WirelessBatterySnapshot,
 };
 use serde::Serialize;
 use specs::HardwareRigSpecs;
@@ -917,6 +921,9 @@ fn graceful_shutdown(app: &AppHandle) {
     if let Some(rpc) = app.try_state::<Arc<DiscordRpcController>>() {
         rpc.disconnect();
     }
+    if let Some(wb) = app.try_state::<Arc<WirelessBatteryController>>() {
+        wb.shutdown();
+    }
     if let Some(controller) = app.try_state::<Arc<PollingController>>() {
         controller.shutdown();
     }
@@ -1454,8 +1461,57 @@ fn update_app_preferences(
             });
         }
     }
+    if updated_prefs.wireless_battery != prev_prefs.wireless_battery {
+        if let Some(wb) = app.try_state::<Arc<WirelessBatteryController>>() {
+            wb.update_settings(updated_prefs.wireless_battery.clone());
+        }
+    }
     let _ = app.emit("profiles-changed", &snapshot);
     Ok(snapshot)
+}
+
+#[tauri::command]
+fn get_wireless_battery_snapshot(
+    wb: State<'_, Arc<WirelessBatteryController>>,
+) -> WirelessBatterySnapshot {
+    wb.snapshot()
+}
+
+#[tauri::command]
+async fn scan_wireless_batteries(
+    app: AppHandle,
+    wb: State<'_, Arc<WirelessBatteryController>>,
+) -> Result<WirelessBatterySnapshot, String> {
+    let ctrl = wb.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || ctrl.scan_now(&app))
+        .await
+        .map_err(|e| format!("Wireless battery scan task failed: {}", e))
+}
+
+#[tauri::command]
+fn update_wireless_battery_settings(
+    app: AppHandle,
+    profiles: State<'_, Arc<Mutex<ProfileManager>>>,
+    wb: State<'_, Arc<WirelessBatteryController>>,
+    settings: WirelessBatterySettings,
+) -> Result<WirelessBatterySnapshot, String> {
+    let clamped = WirelessBatterySettings {
+        enabled: settings.enabled,
+        pinned_device_id: settings.pinned_device_id,
+        poll_interval_secs: settings.poll_interval_secs.clamp(15, 300),
+        low_battery_threshold: settings.low_battery_threshold.clamp(5, 50),
+        hide_when_empty: settings.hide_when_empty,
+    };
+    let snapshot = {
+        let mut pm = profiles.lock().unwrap_or_else(|e| e.into_inner());
+        let mut prefs = pm.preferences();
+        prefs.wireless_battery = clamped.clone();
+        let _ = pm.update_preferences(prefs)?;
+        pm.snapshot()
+    };
+    wb.update_settings(clamped);
+    let _ = app.emit("profiles-changed", &snapshot);
+    Ok(wb.snapshot())
 }
 
 #[tauri::command]
@@ -3027,6 +3083,9 @@ pub fn run() {
                 prefs.discord_rpc_enabled,
                 prefs.discord_app_id.clone(),
             ));
+            let wireless_battery = Arc::new(WirelessBatteryController::new(
+                prefs.wireless_battery.clone(),
+            ));
 
             app.manage(polling_controller.clone());
             app.manage(profiles_arc);
@@ -3037,6 +3096,7 @@ pub fn run() {
             app.manage(trigger_controller.clone());
             app.manage(hotkey_controller.clone());
             app.manage(discord_rpc.clone());
+            app.manage(wireless_battery.clone());
             app.manage(Arc::new(Mutex::new(None::<String>)));
             app.manage(Arc::new(Mutex::new(None::<CrosshairSettings>)));
 
@@ -3086,6 +3146,31 @@ pub fn run() {
                 }
             });
             start_smart_guards_thread(app.handle().clone());
+            start_wireless_battery_watcher(
+                app.handle().clone(),
+                wireless_battery,
+                show_main_window,
+                |handle, pinned_id| {
+                    if let Some(wb) = handle.try_state::<Arc<WirelessBatteryController>>() {
+                        let updated_wb = wb.set_pinned_device(pinned_id);
+                        if let Some(pm_arc) = handle.try_state::<Arc<Mutex<ProfileManager>>>() {
+                            let snap_opt = {
+                                let mut pm = pm_arc.lock().unwrap_or_else(|e| e.into_inner());
+                                let mut prefs = pm.preferences();
+                                prefs.wireless_battery = updated_wb;
+                                if pm.update_preferences(prefs).is_ok() {
+                                    Some(pm.snapshot())
+                                } else {
+                                    None
+                                }
+                            };
+                            if let Some(snap) = snap_opt {
+                                let _ = handle.emit("profiles-changed", &snap);
+                            }
+                        }
+                    }
+                },
+            );
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -3132,6 +3217,9 @@ pub fn run() {
             upgrade_winget_package,
             run_hardware_benchmark_suite,
             list_connected_devices,
+            get_wireless_battery_snapshot,
+            scan_wireless_batteries,
+            update_wireless_battery_settings,
             get_user_records,
             save_reaction_pb,
             save_speedtest_record,

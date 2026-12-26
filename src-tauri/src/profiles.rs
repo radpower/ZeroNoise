@@ -347,6 +347,41 @@ fn default_duck_percent() -> u8 {
     15
 }
 
+fn default_wireless_poll_secs() -> u64 {
+    45
+}
+
+fn default_low_battery_threshold() -> u8 {
+    20
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct WirelessBatterySettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub pinned_device_id: Option<String>,
+    #[serde(default = "default_wireless_poll_secs")]
+    pub poll_interval_secs: u64,
+    #[serde(default = "default_low_battery_threshold")]
+    pub low_battery_threshold: u8,
+    #[serde(default)]
+    pub hide_when_empty: bool,
+}
+
+impl Default for WirelessBatterySettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            pinned_device_id: None,
+            poll_interval_secs: default_wireless_poll_secs(),
+            low_battery_threshold: default_low_battery_threshold(),
+            hide_when_empty: false,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppPreferences {
@@ -389,6 +424,8 @@ pub struct AppPreferences {
     pub laptop_auto_battery_mode: bool,
     #[serde(default)]
     pub weekly_maintenance_enabled: bool,
+    #[serde(default)]
+    pub wireless_battery: WirelessBatterySettings,
 }
 
 impl Default for AppPreferences {
@@ -415,6 +452,7 @@ impl Default for AppPreferences {
             stream_safe_auto_guard: false,
             laptop_auto_battery_mode: false,
             weekly_maintenance_enabled: false,
+            wireless_battery: WirelessBatterySettings::default(),
         }
     }
 }

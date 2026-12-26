@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import {
   Camera,
@@ -49,11 +49,14 @@ export function ConnectedDevicesCard({ previewMode }: ConnectedDevicesCardProps)
     }
   }, []);
 
+  const hasLoadedRef = useRef(false);
+
   useEffect(() => {
-    if (!previewMode && devices.length === 0 && !loading) {
+    if (!previewMode && !hasLoadedRef.current) {
+      hasLoadedRef.current = true;
       loadDevices();
     }
-  }, [previewMode, devices.length, loading, loadDevices]);
+  }, [previewMode, loadDevices]);
 
   const iconFor = (cat: string) => {
     switch (cat) {

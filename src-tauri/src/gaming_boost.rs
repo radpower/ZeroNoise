@@ -216,8 +216,10 @@ mod win_boost {
 
     fn get_timer_api() -> Result<&'static NtTimerApi, String> {
         let res = NT_TIMER_API.get_or_init(|| unsafe {
-            let library = libloading::Library::new("ntdll.dll")
-                .map_err(|e| format!("Failed to load ntdll.dll: {e}"))?;
+            let library: libloading::Library =
+                libloading::os::windows::Library::load_with_flags("ntdll.dll", 0x0000_0800)
+                    .map(Into::into)
+                    .map_err(|e| format!("Failed to load ntdll.dll: {e}"))?;
             let set_timer_res = *library
                 .get::<NtSetTimerResolutionFn>(b"NtSetTimerResolution\0")
                 .map_err(|e| format!("NtSetTimerResolution unavailable: {e}"))?;
