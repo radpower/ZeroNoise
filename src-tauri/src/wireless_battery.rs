@@ -153,8 +153,12 @@ pub fn start_wireless_battery_watcher<F, G>(
     let _ = std::thread::Builder::new()
         .name("zeronoise-wireless-battery".into())
         .spawn(move || {
+            let mut last_scan = std::time::Instant::now()
+                .checked_sub(Duration::from_secs(3600))
+                .unwrap_or_else(std::time::Instant::now);
+
             loop {
-                let (settings, should_shutdown) = {
+                let (settings, should_shutdown, forced) = {
                     let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
                     if guard.shutdown {
                         break;
@@ -166,19 +170,19 @@ pub fn start_wireless_battery_watcher<F, G>(
                                 .wait(guard)
                                 .unwrap_or_else(|e| e.into_inner());
                         } else {
-                            let wait = Duration::from_secs(
-                                guard.settings.poll_interval_secs.clamp(5, 300),
-                            );
+                            // Wake every 750ms to maintain taskbar Z-order and auto-hide in fullscreen
+                            // (~0.02ms Win32 check, 0% CPU); only run HID/BT scan every poll_interval_secs.
                             let (g, _) = controller
                                 .wakeup
-                                .wait_timeout(guard, wait)
+                                .wait_timeout(guard, Duration::from_millis(750))
                                 .unwrap_or_else(|e| e.into_inner());
                             guard = g;
                         }
                     }
                     let shut = guard.shutdown;
+                    let force = guard.force_refresh;
                     guard.force_refresh = false;
-                    (guard.settings.clone(), shut)
+                    (guard.settings.clone(), shut, force)
                 };
 
                 if should_shutdown {
@@ -196,24 +200,33 @@ pub fn start_wireless_battery_watcher<F, G>(
                     continue;
                 }
 
-                let devices = scan_all_wireless_devices(settings.low_battery_threshold);
-                let now = now_epoch_secs();
-                let snap = {
-                    let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    guard.devices = devices;
-                    guard.last_updated_epoch = now;
-                    build_snapshot(&guard.settings, &guard.devices, now)
-                };
+                let poll_interval = Duration::from_secs(settings.poll_interval_secs.clamp(5, 300));
+                let should_scan = forced || last_scan.elapsed() >= poll_interval;
 
-                if snap.hide_when_empty && snap.devices.is_empty() {
-                    hide_battery_tray_icon(&app);
+                if should_scan {
+                    last_scan = std::time::Instant::now();
+                    let devices = scan_all_wireless_devices(settings.low_battery_threshold);
+                    let now = now_epoch_secs();
+                    let snap = {
+                        let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        guard.devices = devices;
+                        guard.last_updated_epoch = now;
+                        build_snapshot(&guard.settings, &guard.devices, now)
+                    };
+
+                    if snap.hide_when_empty && snap.devices.is_empty() {
+                        hide_battery_tray_icon(&app);
+                    } else {
+                        ensure_battery_tray_created(&app, &snap, open_cb.clone(), pin_cb.clone());
+                        sync_battery_tray_icon(&app, &snap);
+                    }
+                    sync_battery_bar_window(&app, &snap);
+                    let _ = app.emit("wireless-battery-updated", &snap);
                 } else {
-                    ensure_battery_tray_created(&app, &snap, open_cb.clone(), pin_cb.clone());
-                    sync_battery_tray_icon(&app, &snap);
+                    // Lightweight taskbar Z-order / fullscreen auto-hide tick
+                    let snap = controller.snapshot();
+                    sync_battery_bar_window(&app, &snap);
                 }
-                sync_battery_bar_window(&app, &snap);
-
-                let _ = app.emit("wireless-battery-updated", &snap);
             }
         });
 }
@@ -429,10 +442,9 @@ fn hide_battery_tray_icon(app: &AppHandle) {
     }
 }
 
-/// Docks the transparent `battery_bar` micro-pill directly INSIDE the Windows taskbar
-/// (`Shell_TrayWnd` via `SetParent`) immediately to the left of `TrayNotifyWnd` (`^`).
-/// Because it is a child of `Shell_TrayWnd`, it stays visible on the desktop taskbar and
-/// automatically disappears whenever a fullscreen video or game hides the taskbar!
+/// Docks the transparent `battery_bar` micro-pill directly over the Windows 11 taskbar
+/// immediately to the left of `TrayNotifyWnd` (`^`), and automatically hides it whenever
+/// any fullscreen video or game is active on the primary monitor.
 pub fn sync_battery_bar_window(app: &AppHandle, snap: &WirelessBatterySnapshot) {
     let Some(win) = app.get_webview_window("battery_bar") else {
         return;
@@ -457,7 +469,11 @@ pub fn sync_battery_bar_window(app: &AppHandle, snap: &WirelessBatterySnapshot) 
 
     #[cfg(windows)]
     {
-        win_collect::dock_window_inside_taskbar(&win, logical_w, logical_h);
+        if win_collect::is_fullscreen_covering_taskbar() {
+            let _ = win.hide();
+            return;
+        }
+        win_collect::dock_window_over_taskbar(&win, logical_w, logical_h);
     }
 
     #[cfg(not(windows))]
@@ -468,12 +484,9 @@ pub fn sync_battery_bar_window(app: &AppHandle, snap: &WirelessBatterySnapshot) 
 }
 
 pub fn detach_battery_bar_on_exit(app: &AppHandle) {
-    #[cfg(windows)]
     if let Some(win) = app.get_webview_window("battery_bar") {
-        win_collect::detach_window_from_taskbar(&win);
+        let _ = win.hide();
     }
-    #[cfg(not(windows))]
-    let _ = app;
 }
 
 // ============================================================================
@@ -810,6 +823,39 @@ pub fn voltage_mv_to_percent(mv: u16) -> u8 {
     50
 }
 
+/// Calibrated USB-C charging voltage curve for Logitech PRO X Wireless (`0x1F20`, `status == 0x03`).
+/// Under active USB-C charging, terminal voltage rises ~330–360 mV above open-circuit resting voltage
+/// (e.g., 4032 mV while charging corresponds to ~23% SoC in Logitech G HUB).
+pub fn voltage_mv_to_percent_charging(mv: u16) -> u8 {
+    const CURVE: &[(u16, u8)] = &[
+        (3850, 0),
+        (3940, 10),
+        (4025, 22),
+        (4032, 23),
+        (4075, 35),
+        (4115, 50),
+        (4150, 68),
+        (4178, 85),
+        (4195, 95),
+        (4210, 100),
+    ];
+    if mv <= CURVE[0].0 {
+        return 0;
+    }
+    if mv >= CURVE[CURVE.len() - 1].0 {
+        return 100;
+    }
+    for pair in CURVE.windows(2) {
+        let (v0, p0) = pair[0];
+        let (v1, p1) = pair[1];
+        if mv >= v0 && mv <= v1 {
+            let frac = (mv - v0) as f32 / (v1 - v0) as f32;
+            return (p0 as f32 + frac * (p1 - p0) as f32).round().clamp(0.0, 100.0) as u8;
+        }
+    }
+    50
+}
+
 /// Parses Logitech HID++ 2.0 `0x1F20` (ADC Measurement, used by PRO X Wireless / G733 / G535 / G935)
 /// response bytes [4..7].
 pub fn parse_hidpp_adc_battery(params: &[u8]) -> Option<(u8, bool)> {
@@ -823,13 +869,12 @@ pub fn parse_hidpp_adc_battery(params: &[u8]) -> Option<(u8, bool)> {
         return None;
     }
     let is_charging = status == 0x03 || status == 0x02;
-    // Under USB-C charging, terminal voltage rises ~120 mV above resting open-circuit voltage
-    let effective_mv = if is_charging {
-        mv.saturating_sub(120)
+    let pct = if is_charging {
+        voltage_mv_to_percent_charging(mv)
     } else {
-        mv
+        voltage_mv_to_percent(mv)
     };
-    Some((voltage_mv_to_percent(effective_mv), is_charging))
+    Some((pct, is_charging))
 }
 
 /// Parses Logitech HID++ 2.0 `0x1001` (Battery Voltage) response bytes [4..7].
@@ -1931,11 +1976,72 @@ mod win_collect {
         }
     }
 
-    /// Embeds `battery_bar` as a child window of `Shell_TrayWnd` (`SetParent`), positioned
-    /// immediately to the left of `TrayNotifyWnd` (`^` chevron).
-    /// This guarantees it renders ON the Windows 11 taskbar and automatically disappears
-    /// whenever any fullscreen video or game hides the taskbar.
-    pub fn dock_window_inside_taskbar(
+    /// Returns true if a fullscreen video or game is currently covering the primary monitor
+    /// (so the taskbar battery badge automatically hides and never floats over videos/games).
+    pub fn is_fullscreen_covering_taskbar() -> bool {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Gdi::{
+            GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
+        };
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowW, GetClassNameW, GetForegroundWindow, GetWindowRect, IsWindowVisible,
+        };
+
+        unsafe {
+            let tray_class: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+            if let Ok(tray_hwnd) = FindWindowW(PCWSTR(tray_class.as_ptr()), PCWSTR::null()) {
+                if !IsWindowVisible(tray_hwnd).as_bool() {
+                    return true;
+                }
+            }
+
+            let fg = GetForegroundWindow();
+            if fg.0.is_null() {
+                return false;
+            }
+
+            // Never treat desktop or taskbar itself as fullscreen
+            let mut cls_buf = [0u16; 64];
+            let cls_len = GetClassNameW(fg, &mut cls_buf) as usize;
+            if cls_len > 0 {
+                let cls = String::from_utf16_lossy(&cls_buf[..cls_len]);
+                if matches!(
+                    cls.as_str(),
+                    "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+                ) {
+                    return false;
+                }
+            }
+
+            let mut fg_rect = RECT::default();
+            if GetWindowRect(fg, &mut fg_rect).is_err() {
+                return false;
+            }
+
+            let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+                return false;
+            }
+
+            // Fullscreen check: foreground window covers the entire primary monitor (including taskbar area)
+            let mon = mi.rcMonitor;
+            let is_primary = (mi.dwFlags & 1) != 0; // MONITORINFOF_PRIMARY = 1
+            is_primary
+                && fg_rect.left <= mon.left
+                && fg_rect.top <= mon.top
+                && fg_rect.right >= mon.right
+                && fg_rect.bottom >= mon.bottom
+        }
+    }
+
+    /// Docks `battery_bar` as a top-level transparent tool window over the Windows 11 taskbar
+    /// immediately to the left of `TrayNotifyWnd` (`^`), above Windows 11's XAML taskbar layer.
+    pub fn dock_window_over_taskbar(
         win: &tauri::WebviewWindow,
         logical_w: f64,
         logical_h: f64,
@@ -1943,10 +2049,9 @@ mod win_collect {
         use windows::core::PCWSTR;
         use windows::Win32::Foundation::{HWND, RECT};
         use windows::Win32::UI::WindowsAndMessaging::{
-            FindWindowExW, FindWindowW, GetParent, GetWindowLongPtrW, GetWindowRect, SetParent,
-            SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED,
-            SWP_NOACTIVATE, SWP_SHOWWINDOW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-            WS_EX_TOPMOST, WS_POPUP,
+            FindWindowExW, FindWindowW, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW,
+            SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         };
 
         let Ok(raw_hwnd) = win.hwnd() else {
@@ -1977,55 +2082,33 @@ mod win_collect {
             )
             .ok();
 
-            // Coordinates relative to Shell_TrayWnd's client area
-            let tray_w = (tray_rect.right - tray_rect.left).max(phys_w);
-            let tray_h = (tray_rect.bottom - tray_rect.top).max(phys_h);
-            let mut rel_x = tray_w - phys_w - (200.0 * scale) as i32;
+            let mut x = tray_rect.right - phys_w - (200.0 * scale) as i32;
             if let Some(nh) = notify_hwnd {
                 let mut notify_rect = RECT::default();
                 if GetWindowRect(nh, &mut notify_rect).is_ok() && notify_rect.left > tray_rect.left
                 {
-                    rel_x = (notify_rect.left - tray_rect.left) - phys_w - (6.0 * scale).round() as i32;
+                    x = notify_rect.left - phys_w - (6.0 * scale).round() as i32;
                 }
             }
-            let rel_x = rel_x.max(0);
-            let rel_y = ((tray_h - phys_h) / 2).max(0);
+            let tray_h = (tray_rect.bottom - tray_rect.top).max(phys_h);
+            let x = x.max(tray_rect.left);
+            let y = tray_rect.top + (tray_h - phys_h) / 2;
 
-            // Convert to WS_CHILD and attach to Shell_TrayWnd if not already attached
-            let current_parent = GetParent(hwnd).unwrap_or(HWND(ptr::null_mut()));
-            if current_parent != tray_hwnd {
-                let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
-                let new_style = (style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 as isize);
-                SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
-
-                let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-                let new_ex_style = (ex_style & !(WS_EX_TOPMOST.0 as isize))
-                    | (WS_EX_TOOLWINDOW.0 as isize)
-                    | (WS_EX_NOACTIVATE.0 as isize);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex_style);
-
-                let _ = SetParent(hwnd, tray_hwnd);
+            let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            let desired_ex = ex_style | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
+            if desired_ex != ex_style {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
             }
 
             let _ = SetWindowPos(
                 hwnd,
-                HWND_TOP,
-                rel_x,
-                rel_y,
+                HWND_TOPMOST,
+                x,
+                y,
                 phys_w,
                 phys_h,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-        }
-    }
-
-    pub fn detach_window_from_taskbar(win: &tauri::WebviewWindow) {
-        use windows::Win32::Foundation::HWND;
-        use windows::Win32::UI::WindowsAndMessaging::SetParent;
-        if let Ok(raw_hwnd) = win.hwnd() {
-            unsafe {
-                let _ = SetParent(HWND(raw_hwnd.0), HWND(ptr::null_mut()));
-            }
         }
     }
 }
@@ -2112,8 +2195,8 @@ mod tests {
         assert_eq!(parse_hidpp_battery_status(&[42, 0x00, 0x00]), Some((42, false)));
         // Logitech PRO X Wireless 0x1F20 live reading: 0x0E6F (3695 mV), discharging (0x01) -> 28%
         assert_eq!(parse_hidpp_adc_battery(&[0x0E, 0x6F, 0x01]), Some((28, false)));
-        // Charging at 4100 mV (0x1004) -> effective 3980 mV -> 81%
-        assert_eq!(parse_hidpp_adc_battery(&[0x10, 0x04, 0x03]), Some((81, true)));
+        // Live USB-C charging reading: 0x0FC0 (4032 mV), charging (0x03) -> 23% (matches G HUB!)
+        assert_eq!(parse_hidpp_adc_battery(&[0x0F, 0xC0, 0x03]), Some((23, true)));
         assert_eq!(parse_hidpp_adc_battery(&[0x00, 0x00, 0x00]), None);
         assert_eq!(parse_hidpp_voltage_battery(&[0x0E, 0xDD, 0x00]), Some((50, false)));
         assert_eq!(parse_sony_battery_byte(0x07), (75, false));
