@@ -41,18 +41,41 @@ export function BatteryBarApp() {
   const [snap, setSnap] = useState<WirelessBatterySnapshot | null>(null);
 
   useEffect(() => {
-    invoke<WirelessBatterySnapshot>("get_wireless_battery_snapshot")
-      .then(setSnap)
-      .catch(() => {});
-
+    let cancelled = false;
     let unlisten: (() => void) | null = null;
+    const timers: number[] = [];
+
+    const fetchLatest = () => {
+      invoke<WirelessBatterySnapshot>("get_wireless_battery_snapshot")
+        .then((s) => {
+          if (!cancelled) setSnap(s);
+        })
+        .catch(() => {});
+    };
+
+    // Register event listener BEFORE initial fetch so we never miss the first scan emit
     listen<WirelessBatterySnapshot>("wireless-battery-updated", (event) => {
-      setSnap(event.payload);
-    }).then((fn) => {
-      unlisten = fn;
-    });
+      if (!cancelled) setSnap(event.payload);
+    })
+      .then((fn) => {
+        if (cancelled) {
+          fn();
+        } else {
+          unlisten = fn;
+          fetchLatest();
+        }
+      })
+      .catch(() => {
+        fetchLatest();
+      });
+
+    // Follow-up sync after initial background HID/Bluetooth scan finishes (~2-4s)
+    timers.push(window.setTimeout(fetchLatest, 2000));
+    timers.push(window.setTimeout(fetchLatest, 4500));
 
     return () => {
+      cancelled = true;
+      timers.forEach((id) => window.clearTimeout(id));
       if (unlisten) unlisten();
     };
   }, []);

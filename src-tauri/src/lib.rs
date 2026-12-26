@@ -924,6 +924,7 @@ fn graceful_shutdown(app: &AppHandle) {
     if let Some(wb) = app.try_state::<Arc<WirelessBatteryController>>() {
         wb.shutdown();
     }
+    wireless_battery::detach_battery_bar_on_exit(app);
     if let Some(controller) = app.try_state::<Arc<PollingController>>() {
         controller.shutdown();
     }

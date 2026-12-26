@@ -429,8 +429,10 @@ fn hide_battery_tray_icon(app: &AppHandle) {
     }
 }
 
-/// Docks the transparent `battery_bar` micro-pill directly on the Windows taskbar
-/// immediately to the left of the notification area (`TrayNotifyWnd` / `^` chevron).
+/// Docks the transparent `battery_bar` micro-pill directly INSIDE the Windows taskbar
+/// (`Shell_TrayWnd` via `SetParent`) immediately to the left of `TrayNotifyWnd` (`^`).
+/// Because it is a child of `Shell_TrayWnd`, it stays visible on the desktop taskbar and
+/// automatically disappears whenever a fullscreen video or game hides the taskbar!
 pub fn sync_battery_bar_window(app: &AppHandle, snap: &WirelessBatterySnapshot) {
     let Some(win) = app.get_webview_window("battery_bar") else {
         return;
@@ -455,23 +457,23 @@ pub fn sync_battery_bar_window(app: &AppHandle, snap: &WirelessBatterySnapshot) 
 
     #[cfg(windows)]
     {
-        if let Some((x, y, phys_w, phys_h)) =
-            win_collect::compute_taskbar_dock_rect(&win, logical_w, logical_h)
-        {
-            let _ = win.set_size(tauri::PhysicalSize::new(phys_w, phys_h));
-            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
-        } else {
-            let _ = win.set_size(tauri::LogicalSize::new(logical_w, logical_h));
-        }
+        win_collect::dock_window_inside_taskbar(&win, logical_w, logical_h);
     }
 
     #[cfg(not(windows))]
     {
         let _ = win.set_size(tauri::LogicalSize::new(logical_w, logical_h));
+        let _ = win.show();
     }
+}
 
-    let _ = win.set_always_on_top(true);
-    let _ = win.show();
+pub fn detach_battery_bar_on_exit(app: &AppHandle) {
+    #[cfg(windows)]
+    if let Some(win) = app.get_webview_window("battery_bar") {
+        win_collect::detach_window_from_taskbar(&win);
+    }
+    #[cfg(not(windows))]
+    let _ = app;
 }
 
 // ============================================================================
@@ -1926,19 +1928,28 @@ mod win_collect {
         }
     }
 
-    /// Computes physical (x, y, w, h) to dock the `battery_bar` window directly on the Windows
-    /// taskbar immediately to the left of the notification area (`TrayNotifyWnd` / `^`).
-    pub fn compute_taskbar_dock_rect(
+    /// Embeds `battery_bar` as a child window of `Shell_TrayWnd` (`SetParent`), positioned
+    /// immediately to the left of `TrayNotifyWnd` (`^` chevron).
+    /// This guarantees it renders ON the Windows 11 taskbar and automatically disappears
+    /// whenever any fullscreen video or game hides the taskbar.
+    pub fn dock_window_inside_taskbar(
         win: &tauri::WebviewWindow,
         logical_w: f64,
         logical_h: f64,
-    ) -> Option<(i32, i32, u32, u32)> {
+    ) {
         use windows::core::PCWSTR;
-        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Foundation::{HWND, RECT};
         use windows::Win32::UI::WindowsAndMessaging::{
-            FindWindowExW, FindWindowW, GetWindowRect,
+            FindWindowExW, FindWindowW, GetParent, GetWindowLongPtrW, GetWindowRect, SetParent,
+            SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GWL_STYLE, HWND_TOP, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_SHOWWINDOW, WS_CHILD, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            WS_EX_TOPMOST, WS_POPUP,
         };
 
+        let Ok(raw_hwnd) = win.hwnd() else {
+            return;
+        };
+        let hwnd = HWND(raw_hwnd.0);
         let scale = win.scale_factor().unwrap_or(1.0);
         let phys_w = (logical_w * scale).round().max(48.0) as i32;
         let phys_h = (logical_h * scale).round().max(24.0) as i32;
@@ -1947,9 +1958,13 @@ mod win_collect {
         let notify_class: Vec<u16> = "TrayNotifyWnd\0".encode_utf16().collect();
 
         unsafe {
-            let tray_hwnd = FindWindowW(PCWSTR(tray_class.as_ptr()), PCWSTR::null()).ok()?;
+            let Ok(tray_hwnd) = FindWindowW(PCWSTR(tray_class.as_ptr()), PCWSTR::null()) else {
+                return;
+            };
             let mut tray_rect = RECT::default();
-            GetWindowRect(tray_hwnd, &mut tray_rect).ok()?;
+            if GetWindowRect(tray_hwnd, &mut tray_rect).is_err() {
+                return;
+            }
 
             let notify_hwnd = FindWindowExW(
                 tray_hwnd,
@@ -1959,18 +1974,55 @@ mod win_collect {
             )
             .ok();
 
-            let mut x = tray_rect.right - phys_w - (200.0 * scale) as i32;
+            // Coordinates relative to Shell_TrayWnd's client area
+            let tray_w = (tray_rect.right - tray_rect.left).max(phys_w);
+            let tray_h = (tray_rect.bottom - tray_rect.top).max(phys_h);
+            let mut rel_x = tray_w - phys_w - (200.0 * scale) as i32;
             if let Some(nh) = notify_hwnd {
                 let mut notify_rect = RECT::default();
-                if GetWindowRect(nh, &mut notify_rect).is_ok() && notify_rect.left > tray_rect.left {
-                    x = notify_rect.left - phys_w - (6.0 * scale).round() as i32;
+                if GetWindowRect(nh, &mut notify_rect).is_ok() && notify_rect.left > tray_rect.left
+                {
+                    rel_x = (notify_rect.left - tray_rect.left) - phys_w - (6.0 * scale).round() as i32;
                 }
             }
+            let rel_x = rel_x.max(0);
+            let rel_y = ((tray_h - phys_h) / 2).max(0);
 
-            let tray_h = (tray_rect.bottom - tray_rect.top).max(phys_h);
-            let y = tray_rect.top + (tray_h - phys_h) / 2;
+            // Convert to WS_CHILD and attach to Shell_TrayWnd if not already attached
+            let current_parent = GetParent(hwnd).unwrap_or(HWND(ptr::null_mut()));
+            if current_parent != tray_hwnd {
+                let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                let new_style = (style & !(WS_POPUP.0 as isize)) | (WS_CHILD.0 as isize);
+                SetWindowLongPtrW(hwnd, GWL_STYLE, new_style);
 
-            Some((x.max(tray_rect.left), y, phys_w as u32, phys_h as u32))
+                let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+                let new_ex_style = (ex_style & !(WS_EX_TOPMOST.0 as isize))
+                    | (WS_EX_TOOLWINDOW.0 as isize)
+                    | (WS_EX_NOACTIVATE.0 as isize);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, new_ex_style);
+
+                let _ = SetParent(hwnd, tray_hwnd);
+            }
+
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOP,
+                rel_x,
+                rel_y,
+                phys_w,
+                phys_h,
+                SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_FRAMECHANGED,
+            );
+        }
+    }
+
+    pub fn detach_window_from_taskbar(win: &tauri::WebviewWindow) {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::SetParent;
+        if let Ok(raw_hwnd) = win.hwnd() {
+            unsafe {
+                let _ = SetParent(HWND(raw_hwnd.0), HWND(ptr::null_mut()));
+            }
         }
     }
 }
@@ -2063,5 +2115,11 @@ mod tests {
         assert_eq!(parse_sony_battery_byte(0x07), (75, false));
         assert_eq!(parse_sony_battery_byte(0x15), (55, true));
         assert_eq!(parse_sony_battery_byte(0x20), (100, false));
+    }
+
+    #[test]
+    fn live_scan_smoke_does_not_panic() {
+        let devs = scan_all_wireless_devices(20);
+        println!("LIVE WIRELESS DEVICES FOUND: {:?}", devs);
     }
 }
