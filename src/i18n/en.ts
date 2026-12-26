@@ -82,7 +82,8 @@ export const en = {
     emptyState:
       "No wireless battery-reporting devices detected yet. Connect a Bluetooth headset/mouse/keyboard, Xbox controller, DualSense, or Logitech 2.4GHz peripheral and click Rescan.",
     trayPreviewLabel: "Taskbar Badge",
-    supportedProtocols: "Bluetooth / BLE • Xbox XInput • Logitech HID++ 2.0 • DualSense/DS4",
+    supportedProtocols:
+      "Logitech G HUB • Razer Synapse • SteelSeries • Corsair • HyperX • Bluetooth • Xbox • DualSense",
   },
   onboarding: {
     badge: "Quick Setup",

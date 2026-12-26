@@ -84,7 +84,8 @@ export const pt: TranslationDict = {
     emptyState:
       "Nenhum dispositivo wireless com leitura de bateria detetado. Liga um headset/rato/teclado Bluetooth, comando Xbox, DualSense ou periférico Logitech 2.4GHz e clica em Atualizar.",
     trayPreviewLabel: "Ícone na Barra",
-    supportedProtocols: "Bluetooth / BLE • Xbox XInput • Logitech HID++ 2.0 • DualSense/DS4",
+    supportedProtocols:
+      "Logitech G HUB • Razer Synapse • SteelSeries • Corsair • HyperX • Bluetooth • Xbox • DualSense",
   },
   onboarding: {
     badge: "Configuração Rápida",

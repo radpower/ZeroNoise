@@ -1076,6 +1076,176 @@ fn read_lghub_battery_mirror() -> HashMap<String, LgHubBatteryEntry> {
     merged
 }
 
+/// Entry mirrored from Razer Synapse 3 or Synapse 4 local runtime logs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RazerSynapseBatteryEntry {
+    pub name: String,
+    pub battery_percent: u8,
+    pub is_charging: bool,
+}
+
+/// Parses Razer Synapse 3 (`Razer Synapse 3.log`) and Synapse 4 (`systray_systrayv2.log`)
+/// log lines for live battery percentage & charging status updates.
+pub fn parse_razer_synapse_log(text: &str) -> Vec<RazerSynapseBatteryEntry> {
+    let mut by_name: HashMap<String, RazerSynapseBatteryEntry> = HashMap::new();
+    let mut current_device = "Razer Wireless Device".to_string();
+
+    for line in text.lines() {
+        let low = line.to_ascii_lowercase();
+        if !low.contains("battery") && !low.contains("charging") && !low.contains("device") {
+            continue;
+        }
+
+        // Try to capture device name from JSON `"name":"Razer ..."` or `DeviceName: Razer ...`
+        if let Some(idx) = line.find("\"name\"") {
+            let tail = &line[idx + 6..];
+            if let Some(colon) = tail.find(':') {
+                let after = tail[colon + 1..].trim_start();
+                if let Some(rest) = after.strip_prefix('"') {
+                    if let Some(end_q) = rest.find('"') {
+                        let cand = rest[..end_q].trim();
+                        if cand.len() >= 3 && cand.to_ascii_lowercase().contains("razer") {
+                            current_device = cand.to_string();
+                        }
+                    }
+                }
+            }
+        }
+
+        if !low.contains("battery") {
+            continue;
+        }
+
+        // Extract battery percentage from patterns like:
+        // "batteryPercentage":84, "battery": 84, BatteryLevel: 84, Battery: 84%
+        let pct_opt = extract_numeric_after_keys(
+            line,
+            &[
+                "\"batteryPercentage\"",
+                "\"battery_percentage\"",
+                "\"batteryLevel\"",
+                "\"battery\"",
+                "BatteryPercentage",
+                "BatteryLevel",
+                "Battery:",
+                "battery:",
+            ],
+        );
+
+        if let Some(pct) = pct_opt.filter(|&p| p <= 100) {
+            let is_charging = low.contains("\"ischarging\":true")
+                || low.contains("\"ischarging\": true")
+                || low.contains("\"charging\":true")
+                || low.contains("\"charging\": true")
+                || low.contains("charging: true")
+                || low.contains("chargingstatus: 1")
+                || low.contains("ischarging=true");
+
+            by_name.insert(
+                current_device.to_ascii_lowercase(),
+                RazerSynapseBatteryEntry {
+                    name: current_device.clone(),
+                    battery_percent: pct,
+                    is_charging,
+                },
+            );
+        }
+    }
+
+    by_name.into_values().collect()
+}
+
+fn extract_numeric_after_keys(line: &str, keys: &[&str]) -> Option<u8> {
+    for key in keys {
+        if let Some(idx) = line.find(key) {
+            let tail = &line[idx + key.len()..];
+            let trimmed = tail.trim_start_matches(|c: char| c == ':' || c == '=' || c == ' ' || c == '"');
+            let digits: String = trimmed
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if !digits.is_empty() {
+                if let Ok(v) = digits.parse::<u16>() {
+                    if v <= 100 {
+                        return Some(v as u8);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Builds a 91-byte Razer HID Feature Report (Report ID 0x00 + 90-byte OpenRazer frame)
+/// with exact XOR checksum across bytes [2..=87] of the 90-byte frame.
+pub fn build_razer_feature_report(tx_id: u8, cmd_class: u8, cmd_id: u8, data_size: u8) -> [u8; 91] {
+    let mut pkt = [0u8; 91];
+    // pkt[0] = 0x00 (HID Report ID)
+    // 90-byte frame starts at pkt[1..=90]
+    pkt[1] = 0x00; // status: new command
+    pkt[2] = tx_id; // transaction ID (0x1F or 0x3F or 0xFF)
+    pkt[3] = 0x00; // remaining packets high
+    pkt[4] = 0x00; // remaining packets low
+    pkt[5] = 0x00; // protocol type
+    pkt[6] = data_size; // data size
+    pkt[7] = cmd_class; // command class (0x07 = power)
+    pkt[8] = cmd_id; // command id (0x80 = battery level, 0x84 = charging)
+    let mut crc = 0u8;
+    for &b in &pkt[3..=88] {
+        crc ^= b;
+    }
+    pkt[89] = crc;
+    pkt
+}
+
+#[cfg(windows)]
+fn read_razer_synapse_mirror() -> Vec<RazerSynapseBatteryEntry> {
+    use std::io::{Read, Seek, SeekFrom};
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let Ok(local_app_data) = std::env::var("LOCALAPPDATA") else {
+        return Vec::new();
+    };
+    let base = std::path::PathBuf::from(local_app_data).join("Razer");
+    let candidates = [
+        base.join("RazerAppEngine")
+            .join("User Data")
+            .join("Logs")
+            .join("systray_systrayv2.log"),
+        base.join("SynapseAppEngine")
+            .join("User Data")
+            .join("Logs")
+            .join("systray_systrayv2.log"),
+        base.join("Synapse3")
+            .join("Log")
+            .join("Razer Synapse 3.log"),
+    ];
+
+    let mut out = Vec::new();
+    for path in candidates {
+        let Ok(mut file) = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x7)
+            .open(&path)
+        else {
+            continue;
+        };
+        // Only read the last 256 KB so parsing stays <2ms even on huge log files
+        if let Ok(meta) = file.metadata() {
+            let len = meta.len();
+            if len > 262_144 {
+                let _ = file.seek(SeekFrom::Start(len - 262_144));
+            }
+        }
+        let mut buf = Vec::new();
+        if file.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+            let text = String::from_utf8_lossy(&buf);
+            out.extend(parse_razer_synapse_log(&text));
+        }
+    }
+    out
+}
+
 // ============================================================================
 // Master Collector (Windows Native)
 // ============================================================================
@@ -1093,9 +1263,10 @@ pub fn scan_all_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice
         }
 
         let lghub_mirror = read_lghub_battery_mirror();
+        let razer_mirror = read_razer_synapse_mirror();
 
         for mut dev in win_collect::collect_hid_wireless_devices(low_threshold) {
-            // If Logitech G HUB is running on this PC, mirror its exact percentage & charging state 1:1
+            // 1. Logitech G HUB 1:1 mirror (when G HUB is installed)
             if dev.id.starts_with("hidpp:") && !lghub_mirror.is_empty() {
                 let matched = lghub_mirror
                     .values()
@@ -1112,6 +1283,26 @@ pub fn scan_all_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice
                     dev.is_charging = ghub.is_charging;
                     dev.is_low = !dev.is_charging && dev.battery_percent <= low_threshold;
                     dev.transport = "G HUB / 2.4GHz".to_string();
+                }
+            }
+
+            // 2. Razer Synapse 3/4 mirror (when Synapse is installed)
+            if dev.id.starts_with("razer:") && !razer_mirror.is_empty() {
+                let matched = razer_mirror
+                    .iter()
+                    .find(|e| lghub_slug_matches_device_name(&e.name, &dev.name))
+                    .or_else(|| {
+                        if razer_mirror.len() == 1 {
+                            razer_mirror.first()
+                        } else {
+                            None
+                        }
+                    });
+                if let Some(syn) = matched {
+                    dev.battery_percent = syn.battery_percent;
+                    dev.is_charging = syn.is_charging;
+                    dev.is_low = !dev.is_charging && dev.battery_percent <= low_threshold;
+                    dev.transport = "Synapse / 2.4GHz".to_string();
                 }
             }
 
@@ -1549,6 +1740,8 @@ mod win_collect {
     type HidDGetProductStringFn = unsafe extern "system" fn(*mut c_void, *mut u16, u32) -> u8;
     type HidDGetPreparsedDataFn = unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> u8;
     type HidDFreePreparsedDataFn = unsafe extern "system" fn(*mut c_void) -> u8;
+    type HidDSetFeatureFn = unsafe extern "system" fn(*mut c_void, *const u8, u32) -> u8;
+    type HidDGetFeatureFn = unsafe extern "system" fn(*mut c_void, *mut u8, u32) -> u8;
     type HidPGetCapsFn = unsafe extern "system" fn(*mut c_void, *mut HidpCaps) -> i32;
 
     type SetupDiGetClassDevsWFn =
@@ -1915,6 +2108,8 @@ mod win_collect {
             else {
                 return Vec::new();
             };
+            let set_feature = hid_lib.get::<HidDSetFeatureFn>(b"HidD_SetFeature\0").ok();
+            let get_feature = hid_lib.get::<HidDGetFeatureFn>(b"HidD_GetFeature\0").ok();
             let Ok(get_caps) = hid_lib.get::<HidPGetCapsFn>(b"HidP_GetCaps\0") else {
                 return Vec::new();
             };
@@ -1960,6 +2155,7 @@ mod win_collect {
 
             let mut results: HashMap<String, WirelessBatteryDevice> = HashMap::new();
             let mut visited_logi_receivers = std::collections::HashSet::<(u16, u16, u16)>::new();
+            let mut visited_vendor_pids = std::collections::HashSet::<(u16, u16)>::new();
             let mut idx = 0u32;
 
             loop {
@@ -2146,6 +2342,250 @@ mod win_collect {
                                         is_low: !is_charging && pct <= low_threshold,
                                     },
                                 );
+                            }
+                        }
+                    }
+                }
+
+                // C) Razer Wireless Peripherals (VID 0x1532, 90-byte OpenRazer Feature Report)
+                if attrs.vendor_id == 0x1532
+                    && caps.feature_report_byte_length >= 90
+                    && visited_vendor_pids.insert((attrs.vendor_id, attrs.product_id))
+                {
+                    if let (Some(sf), Some(gf)) = (&set_feature, &get_feature) {
+                        if let Some(rw) = open_hid(&path_wide, GENERIC_READ | GENERIC_WRITE, false)
+                        {
+                            let mut found_pct: Option<u8> = None;
+                            let mut found_charging = false;
+                            for tx in [0x1F_u8, 0x3F_u8, 0xFF_u8] {
+                                let req = build_razer_feature_report(tx, 0x07, 0x80, 0x02);
+                                if sf(rw.0, req.as_ptr(), req.len() as u32) != 0 {
+                                    std::thread::sleep(Duration::from_millis(25));
+                                    let mut resp = [0u8; 91];
+                                    if gf(rw.0, resp.as_mut_ptr(), resp.len() as u32) != 0
+                                        && resp[1] == 0x02
+                                        && resp[7] == 0x07
+                                        && resp[8] == 0x80
+                                    {
+                                        let raw_bat = resp[10]; // 0..=255
+                                        let pct = ((raw_bat as f32 / 255.0) * 100.0)
+                                            .round()
+                                            .clamp(0.0, 100.0) as u8;
+                                        found_pct = Some(pct);
+
+                                        let chg_req =
+                                            build_razer_feature_report(tx, 0x07, 0x84, 0x02);
+                                        if sf(rw.0, chg_req.as_ptr(), chg_req.len() as u32) != 0 {
+                                            std::thread::sleep(Duration::from_millis(20));
+                                            let mut chg_resp = [0u8; 91];
+                                            if gf(
+                                                rw.0,
+                                                chg_resp.as_mut_ptr(),
+                                                chg_resp.len() as u32,
+                                            ) != 0
+                                                && chg_resp[1] == 0x02
+                                            {
+                                                found_charging = chg_resp[10] != 0;
+                                            }
+                                        }
+                                        break;
+                                    }
+                                }
+                            }
+
+                            if let Some(pct) = found_pct {
+                                let name = if !prod_name.is_empty() {
+                                    prod_name.clone()
+                                } else {
+                                    "Razer Wireless Device".to_string()
+                                };
+                                let category = categorize_device_name(&name);
+                                let id =
+                                    format!("razer:{:04x}:{:04x}", attrs.vendor_id, attrs.product_id);
+                                results.insert(
+                                    id.clone(),
+                                    WirelessBatteryDevice {
+                                        id,
+                                        name,
+                                        category,
+                                        transport: "2.4GHz HID".to_string(),
+                                        battery_percent: pct,
+                                        is_charging: found_charging,
+                                        is_low: !found_charging && pct <= low_threshold,
+                                    },
+                                );
+                            }
+                        }
+                    }
+                }
+
+                // D) SteelSeries Wireless Headsets (VID 0x1038 — Arctis Nova 7/Pro, Arctis 7/7+/9)
+                if attrs.vendor_id == 0x1038
+                    && caps.usage_page >= 0xFF00
+                    && caps.output_report_byte_length >= 31
+                    && visited_vendor_pids.insert((attrs.vendor_id, attrs.product_id))
+                {
+                    if let Some(rw) = open_hid(&path_wide, GENERIC_READ | GENERIC_WRITE, true) {
+                        let out_len = caps.output_report_byte_length as usize;
+                        let in_len = (caps.input_report_byte_length as usize).max(64);
+                        let is_nova = matches!(
+                            attrs.product_id,
+                            0x2202 | 0x2206 | 0x220A | 0x220E | 0x223A | 0x12E0 | 0x12E5
+                        );
+                        let mut cmd = vec![0u8; out_len];
+                        if is_nova {
+                            cmd[0] = 0x00;
+                            cmd[1] = 0xB0;
+                        } else {
+                            cmd[0] = 0x06;
+                            cmd[1] = 0x18;
+                        }
+                        if overlapped_write(rw.0, &cmd, 80) {
+                            let mut resp = vec![0u8; in_len];
+                            if let Some(n) = overlapped_read(rw.0, &mut resp, 100) {
+                                let parsed = if is_nova && n >= 4 && resp[1] != 0 {
+                                    let pct = match resp[2] {
+                                        0 => 10,
+                                        1 => 25,
+                                        2 => 50,
+                                        3 => 75,
+                                        4 => 100,
+                                        v if v <= 100 => v,
+                                        _ => 0,
+                                    };
+                                    Some((pct, resp[3] == 1))
+                                } else if !is_nova && n >= 3 && resp[2] <= 100 {
+                                    Some((resp[2], false))
+                                } else {
+                                    None
+                                };
+                                if let Some((pct, is_charging)) = parsed {
+                                    let name = if !prod_name.is_empty() {
+                                        prod_name.clone()
+                                    } else {
+                                        "SteelSeries Arctis Wireless".to_string()
+                                    };
+                                    let category = categorize_device_name(&name);
+                                    let id = format!(
+                                        "steelseries:{:04x}:{:04x}",
+                                        attrs.vendor_id, attrs.product_id
+                                    );
+                                    results.insert(
+                                        id.clone(),
+                                        WirelessBatteryDevice {
+                                            id,
+                                            name,
+                                            category,
+                                            transport: "2.4GHz HID".to_string(),
+                                            battery_percent: pct,
+                                            is_charging,
+                                            is_low: !is_charging && pct <= low_threshold,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // E) Corsair Wireless Headsets (VID 0x1B1C — Void / Void Pro / Void Elite / HS70)
+                if attrs.vendor_id == 0x1B1C
+                    && (caps.usage_page == 0xFF42 || caps.usage_page == 0xFF00)
+                    && caps.output_report_byte_length >= 32
+                    && visited_vendor_pids.insert((attrs.vendor_id, attrs.product_id))
+                {
+                    if let Some(rw) = open_hid(&path_wide, GENERIC_READ | GENERIC_WRITE, true) {
+                        let mut cmd = vec![0u8; caps.output_report_byte_length as usize];
+                        cmd[0] = 0xC9;
+                        cmd[1] = 0x64;
+                        if overlapped_write(rw.0, &cmd, 80) {
+                            let mut resp = vec![0u8; (caps.input_report_byte_length as usize).max(64)];
+                            if let Some(n) = overlapped_read(rw.0, &mut resp, 100) {
+                                if n >= 5 && resp[0] == 100 && resp[4] != 0 {
+                                    let raw = resp[2];
+                                    let is_charging = (raw & 0x80) != 0;
+                                    let pct = (raw & 0x7F).min(100);
+                                    let name = if !prod_name.is_empty() {
+                                        prod_name.clone()
+                                    } else {
+                                        "Corsair Wireless Headset".to_string()
+                                    };
+                                    let category = categorize_device_name(&name);
+                                    let id = format!(
+                                        "corsair:{:04x}:{:04x}",
+                                        attrs.vendor_id, attrs.product_id
+                                    );
+                                    results.insert(
+                                        id.clone(),
+                                        WirelessBatteryDevice {
+                                            id,
+                                            name,
+                                            category,
+                                            transport: "2.4GHz HID".to_string(),
+                                            battery_percent: pct,
+                                            is_charging,
+                                            is_low: !is_charging && pct <= low_threshold,
+                                        },
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // F) HyperX Wireless Headsets (VID 0x03F0 / 0x0951 — Cloud Alpha / Cloud II Wireless)
+                if ((attrs.vendor_id == 0x03F0 && matches!(attrs.product_id, 0x098D | 0x018B))
+                    || (attrs.vendor_id == 0x0951 && attrs.product_id == 0x1718))
+                    && caps.usage_page >= 0xFF00
+                    && caps.output_report_byte_length >= 31
+                    && visited_vendor_pids.insert((attrs.vendor_id, attrs.product_id))
+                {
+                    if let Some(rw) = open_hid(&path_wide, GENERIC_READ | GENERIC_WRITE, true) {
+                        let is_alpha = attrs.vendor_id == 0x03F0 && attrs.product_id == 0x098D;
+                        let mut cmd = vec![0u8; caps.output_report_byte_length as usize];
+                        if is_alpha {
+                            cmd[0] = 0x21;
+                            cmd[1] = 0xBB;
+                            cmd[2] = 0x0B;
+                        } else {
+                            cmd[0] = 0x06;
+                            cmd[1] = 0xFF;
+                            cmd[2] = 0xBB;
+                            cmd[3] = 0x02;
+                        }
+                        if overlapped_write(rw.0, &cmd, 80) {
+                            let mut resp = vec![0u8; (caps.input_report_byte_length as usize).max(64)];
+                            if let Some(n) = overlapped_read(rw.0, &mut resp, 100) {
+                                let pct_opt = if is_alpha && n >= 4 && resp[3] <= 100 {
+                                    Some(resp[3])
+                                } else if !is_alpha && n >= 8 && resp[7] <= 100 {
+                                    Some(resp[7])
+                                } else {
+                                    None
+                                };
+                                if let Some(pct) = pct_opt {
+                                    let name = if !prod_name.is_empty() {
+                                        prod_name.clone()
+                                    } else {
+                                        "HyperX Cloud Wireless".to_string()
+                                    };
+                                    let id = format!(
+                                        "hyperx:{:04x}:{:04x}",
+                                        attrs.vendor_id, attrs.product_id
+                                    );
+                                    results.insert(
+                                        id.clone(),
+                                        WirelessBatteryDevice {
+                                            id,
+                                            name,
+                                            category: "Headset".to_string(),
+                                            transport: "2.4GHz HID".to_string(),
+                                            battery_percent: pct,
+                                            is_charging: false,
+                                            is_low: pct <= low_threshold,
+                                        },
+                                    );
+                                }
                             }
                         }
                     }
@@ -2409,6 +2849,26 @@ mod tests {
             "proxwirelessheadset",
             "PRO X Wireless Gaming Headset"
         ));
+    }
+
+    #[test]
+    fn parses_razer_synapse_log_and_builds_valid_openrazer_crc() {
+        let log = r#"
+        2026-12-26 16:00:01 INFO {"name":"Razer Viper V3 Pro","batteryPercentage":74,"isCharging":false}
+        2026-12-26 16:05:01 INFO {"name":"Razer Viper V3 Pro","batteryPercentage":79,"isCharging":true}
+        "#;
+        let parsed = parse_razer_synapse_log(log);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].name, "Razer Viper V3 Pro");
+        assert_eq!(parsed[0].battery_percent, 79);
+        assert!(parsed[0].is_charging);
+
+        let pkt = build_razer_feature_report(0x1F, 0x07, 0x80, 0x02);
+        assert_eq!(pkt[2], 0x1F);
+        assert_eq!(pkt[7], 0x07);
+        assert_eq!(pkt[8], 0x80);
+        // XOR of 0x02 ^ 0x07 ^ 0x80 = 0x85
+        assert_eq!(pkt[89], 0x85);
     }
 
     #[test]
