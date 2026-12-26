@@ -360,6 +360,8 @@ fn default_low_battery_threshold() -> u8 {
 pub struct WirelessBatterySettings {
     #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub show_taskbar_badge: bool,
     #[serde(default)]
     pub pinned_device_id: Option<String>,
     #[serde(default = "default_wireless_poll_secs")]
@@ -374,6 +376,7 @@ impl Default for WirelessBatterySettings {
     fn default() -> Self {
         Self {
             enabled: true,
+            show_taskbar_badge: true,
             pinned_device_id: None,
             poll_interval_secs: default_wireless_poll_secs(),
             low_battery_threshold: default_low_battery_threshold(),

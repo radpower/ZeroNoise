@@ -77,6 +77,7 @@ export const pt: TranslationDict = {
     pinToTaskbar: "Fixar",
     charging: "A carregar",
     lowBattery: "Fraca",
+    showTaskbarBadge: "Mostrar diretamente na Barra de Tarefas (sempre visível)",
     hideWhenEmpty: "Esconder ícone quando não houver dispositivos wireless ligados",
     lowThreshold: "Alerta Fraca",
     pollInterval: "Intervalo",

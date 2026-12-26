@@ -40,6 +40,7 @@ pub struct WirelessBatteryDevice {
 #[serde(rename_all = "camelCase")]
 pub struct WirelessBatterySnapshot {
     pub enabled: bool,
+    pub show_taskbar_badge: bool,
     pub devices: Vec<WirelessBatteryDevice>,
     pub active_device_id: Option<String>,
     pub pinned_device_id: Option<String>,
@@ -124,6 +125,7 @@ impl WirelessBatteryController {
             build_snapshot(&guard.settings, &guard.devices, now)
         };
         sync_battery_tray_icon(app, &snap);
+        sync_battery_bar_window(app, &snap);
         let _ = app.emit("wireless-battery-updated", &snap);
         snap
     }
@@ -141,11 +143,12 @@ pub fn start_wireless_battery_watcher<F, G>(
     let open_cb = Arc::new(on_open_main);
     let pin_cb = Arc::new(on_pin_device);
 
-    // Ensure tray icon is initialized on startup according to saved preferences.
+    // Ensure tray icon & taskbar badge are initialized on startup according to saved preferences.
     let initial_snap = controller.snapshot();
     if initial_snap.enabled && !initial_snap.hide_when_empty {
         ensure_battery_tray_created(&app, &initial_snap, open_cb.clone(), pin_cb.clone());
     }
+    sync_battery_bar_window(&app, &initial_snap);
 
     let _ = std::thread::Builder::new()
         .name("zeronoise-wireless-battery".into())
@@ -188,6 +191,7 @@ pub fn start_wireless_battery_watcher<F, G>(
                         build_snapshot(&guard.settings, &guard.devices, guard.last_updated_epoch)
                     };
                     hide_battery_tray_icon(&app);
+                    sync_battery_bar_window(&app, &snap);
                     let _ = app.emit("wireless-battery-updated", &snap);
                     continue;
                 }
@@ -207,6 +211,7 @@ pub fn start_wireless_battery_watcher<F, G>(
                     ensure_battery_tray_created(&app, &snap, open_cb.clone(), pin_cb.clone());
                     sync_battery_tray_icon(&app, &snap);
                 }
+                sync_battery_bar_window(&app, &snap);
 
                 let _ = app.emit("wireless-battery-updated", &snap);
             }
@@ -258,6 +263,7 @@ fn build_snapshot(
 
     WirelessBatterySnapshot {
         enabled: settings.enabled,
+        show_taskbar_badge: settings.show_taskbar_badge,
         devices: updated_devices,
         active_device_id,
         pinned_device_id: settings.pinned_device_id.clone(),
@@ -421,6 +427,51 @@ fn hide_battery_tray_icon(app: &AppHandle) {
     if let Some(tray) = app.tray_by_id(BATTERY_TRAY_ID) {
         let _ = tray.set_visible(false);
     }
+}
+
+/// Docks the transparent `battery_bar` micro-pill directly on the Windows taskbar
+/// immediately to the left of the notification area (`TrayNotifyWnd` / `^` chevron).
+pub fn sync_battery_bar_window(app: &AppHandle, snap: &WirelessBatterySnapshot) {
+    let Some(win) = app.get_webview_window("battery_bar") else {
+        return;
+    };
+
+    let should_show =
+        snap.enabled && snap.show_taskbar_badge && !(snap.hide_when_empty && snap.devices.is_empty());
+
+    if !should_show {
+        let _ = win.hide();
+        return;
+    }
+
+    // Compute compact logical width based on how many devices we show (up to 3 badges side-by-side)
+    let visible_count = snap.devices.len().clamp(1, 3);
+    let logical_w: f64 = if snap.devices.is_empty() {
+        68.0
+    } else {
+        (visible_count as f64) * 74.0 + 8.0
+    };
+    let logical_h: f64 = 32.0;
+
+    #[cfg(windows)]
+    {
+        if let Some((x, y, phys_w, phys_h)) =
+            win_collect::compute_taskbar_dock_rect(&win, logical_w, logical_h)
+        {
+            let _ = win.set_size(tauri::PhysicalSize::new(phys_w, phys_h));
+            let _ = win.set_position(tauri::PhysicalPosition::new(x, y));
+        } else {
+            let _ = win.set_size(tauri::LogicalSize::new(logical_w, logical_h));
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = win.set_size(tauri::LogicalSize::new(logical_w, logical_h));
+    }
+
+    let _ = win.set_always_on_top(true);
+    let _ = win.show();
 }
 
 // ============================================================================
@@ -724,6 +775,70 @@ pub fn parse_hidpp_unified_battery(params: &[u8]) -> Option<(u8, bool)> {
         return None;
     };
     Some((pct.min(100), is_charging))
+}
+
+/// Converts Logitech Li-Po headset battery voltage (mV) to 0..=100% using a calibrated curve
+/// matching Logitech G HUB / HeadsetControl for PRO X Wireless, G733, G535, G935, etc.
+pub fn voltage_mv_to_percent(mv: u16) -> u8 {
+    const CURVE: &[(u16, u8)] = &[
+        (3400, 0),
+        (3550, 5),
+        (3630, 15),
+        (3680, 26),
+        (3720, 31),
+        (3765, 40),
+        (3800, 50),
+        (3835, 60),
+        (3875, 70),
+        (3920, 80),
+        (3975, 90),
+        (4050, 100),
+    ];
+    if mv <= CURVE[0].0 {
+        return 0;
+    }
+    if mv >= CURVE[CURVE.len() - 1].0 {
+        return 100;
+    }
+    for pair in CURVE.windows(2) {
+        let (v0, p0) = pair[0];
+        let (v1, p1) = pair[1];
+        if mv >= v0 && mv <= v1 {
+            let frac = (mv - v0) as f32 / (v1 - v0) as f32;
+            return (p0 as f32 + frac * (p1 - p0) as f32).round().clamp(0.0, 100.0) as u8;
+        }
+    }
+    50
+}
+
+/// Parses Logitech HID++ 2.0 `0x1F20` (ADC Measurement, used by PRO X Wireless / G733 / G535 / G935)
+/// response bytes [4..7].
+pub fn parse_hidpp_adc_battery(params: &[u8]) -> Option<(u8, bool)> {
+    if params.len() < 3 {
+        return None;
+    }
+    let mv = u16::from_be_bytes([params[0], params[1]]);
+    let status = params[2];
+    // status 0x00 or mv < 2500 indicates headset is powered off / disconnected from dongle
+    if status == 0x00 || mv < 2500 || mv > 4600 {
+        return None;
+    }
+    let is_charging = status == 0x03 || status == 0x02;
+    Some((voltage_mv_to_percent(mv), is_charging))
+}
+
+/// Parses Logitech HID++ 2.0 `0x1001` (Battery Voltage) response bytes [4..7].
+pub fn parse_hidpp_voltage_battery(params: &[u8]) -> Option<(u8, bool)> {
+    if params.len() < 3 {
+        return None;
+    }
+    let mv = u16::from_be_bytes([params[0], params[1]]);
+    if !(2500..=4600).contains(&mv) {
+        return None;
+    }
+    let flags = params[2];
+    let is_charging = (flags & 0x80) != 0;
+    Some((voltage_mv_to_percent(mv), is_charging))
 }
 
 /// Parses Logitech HID++ 2.0 `0x1000` (Battery Status) response bytes [4..7].
@@ -1446,6 +1561,38 @@ mod win_collect {
             }
         }
 
+        // 3. Fallback to Battery Voltage (0x1001)
+        if battery.is_none() {
+            if let Some(resp) =
+                hidpp_exchange(handle, report_id, report_len, dev_idx, 0x00, 0x00, &[0x10, 0x01])
+            {
+                let feat_idx = resp[4];
+                if feat_idx != 0 {
+                    if let Some(bat_resp) =
+                        hidpp_exchange(handle, report_id, report_len, dev_idx, feat_idx, 0x00, &[])
+                    {
+                        battery = parse_hidpp_voltage_battery(&bat_resp[4..]);
+                    }
+                }
+            }
+        }
+
+        // 4. Fallback to ADC Measurement (0x1F20 — Logitech PRO X Wireless, G733, G535, G935)
+        if battery.is_none() {
+            if let Some(resp) =
+                hidpp_exchange(handle, report_id, report_len, dev_idx, 0x00, 0x00, &[0x1F, 0x20])
+            {
+                let feat_idx = resp[4];
+                if feat_idx != 0 {
+                    if let Some(bat_resp) =
+                        hidpp_exchange(handle, report_id, report_len, dev_idx, feat_idx, 0x00, &[])
+                    {
+                        battery = parse_hidpp_adc_battery(&bat_resp[4..]);
+                    }
+                }
+            }
+        }
+
         let (pct, is_charging) = battery?;
 
         // Try to read real device name via HID++ 0x0005 (GetDeviceNameType)
@@ -1581,7 +1728,7 @@ mod win_collect {
             }
 
             let mut results: HashMap<String, WirelessBatteryDevice> = HashMap::new();
-            let mut visited_logi_receivers = std::collections::HashSet::<(u16, u16)>::new();
+            let mut visited_logi_receivers = std::collections::HashSet::<(u16, u16, u16)>::new();
             let mut idx = 0u32;
 
             loop {
@@ -1673,11 +1820,15 @@ mod win_collect {
 
                 drop(query_handle);
 
-                // A) Logitech HID++ 2.0 (VID 0x046D, UsagePage 0xFF00, Long/Short report)
+                // A) Logitech HID++ 2.0 (VID 0x046D, UsagePage 0xFF00 or 0xFF43 headsets, Long/Short report)
                 if attrs.vendor_id == 0x046D
-                    && caps.usage_page == 0xFF00
+                    && (caps.usage_page == 0xFF00 || caps.usage_page == 0xFF43)
                     && (caps.output_report_byte_length == 20 || caps.output_report_byte_length == 7)
-                    && visited_logi_receivers.insert((attrs.vendor_id, attrs.product_id))
+                    && visited_logi_receivers.insert((
+                        attrs.vendor_id,
+                        attrs.product_id,
+                        caps.usage_page,
+                    ))
                 {
                     let report_id = if caps.output_report_byte_length >= 20 {
                         0x11
@@ -1774,6 +1925,54 @@ mod win_collect {
             results.into_values().collect()
         }
     }
+
+    /// Computes physical (x, y, w, h) to dock the `battery_bar` window directly on the Windows
+    /// taskbar immediately to the left of the notification area (`TrayNotifyWnd` / `^`).
+    pub fn compute_taskbar_dock_rect(
+        win: &tauri::WebviewWindow,
+        logical_w: f64,
+        logical_h: f64,
+    ) -> Option<(i32, i32, u32, u32)> {
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            FindWindowExW, FindWindowW, GetWindowRect,
+        };
+
+        let scale = win.scale_factor().unwrap_or(1.0);
+        let phys_w = (logical_w * scale).round().max(48.0) as i32;
+        let phys_h = (logical_h * scale).round().max(24.0) as i32;
+
+        let tray_class: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
+        let notify_class: Vec<u16> = "TrayNotifyWnd\0".encode_utf16().collect();
+
+        unsafe {
+            let tray_hwnd = FindWindowW(PCWSTR(tray_class.as_ptr()), PCWSTR::null()).ok()?;
+            let mut tray_rect = RECT::default();
+            GetWindowRect(tray_hwnd, &mut tray_rect).ok()?;
+
+            let notify_hwnd = FindWindowExW(
+                tray_hwnd,
+                None,
+                PCWSTR(notify_class.as_ptr()),
+                PCWSTR::null(),
+            )
+            .ok();
+
+            let mut x = tray_rect.right - phys_w - (200.0 * scale) as i32;
+            if let Some(nh) = notify_hwnd {
+                let mut notify_rect = RECT::default();
+                if GetWindowRect(nh, &mut notify_rect).is_ok() && notify_rect.left > tray_rect.left {
+                    x = notify_rect.left - phys_w - (6.0 * scale).round() as i32;
+                }
+            }
+
+            let tray_h = (tray_rect.bottom - tray_rect.top).max(phys_h);
+            let y = tray_rect.top + (tray_h - phys_h) / 2;
+
+            Some((x.max(tray_rect.left), y, phys_w as u32, phys_h as u32))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1856,6 +2055,11 @@ mod tests {
         assert_eq!(parse_hidpp_unified_battery(&[78, 0x04, 0x00]), Some((78, false)));
         assert_eq!(parse_hidpp_unified_battery(&[52, 0x04, 0x01]), Some((52, true)));
         assert_eq!(parse_hidpp_battery_status(&[42, 0x00, 0x00]), Some((42, false)));
+        // Logitech PRO X Wireless 0x1F20 live reading: 0x0E6F (3695 mV), discharging (0x01) -> 28%
+        assert_eq!(parse_hidpp_adc_battery(&[0x0E, 0x6F, 0x01]), Some((28, false)));
+        assert_eq!(parse_hidpp_adc_battery(&[0x0F, 0x87, 0x03]), Some((90, true)));
+        assert_eq!(parse_hidpp_adc_battery(&[0x00, 0x00, 0x00]), None);
+        assert_eq!(parse_hidpp_voltage_battery(&[0x0E, 0xD8, 0x00]), Some((50, false)));
         assert_eq!(parse_sony_battery_byte(0x07), (75, false));
         assert_eq!(parse_sony_battery_byte(0x15), (55, true));
         assert_eq!(parse_sony_battery_byte(0x20), (100, false));

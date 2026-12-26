@@ -310,6 +310,7 @@ export type AppLanguage = "en" | "pt";
 
 export interface WirelessBatterySettings {
   enabled: boolean;
+  showTaskbarBadge: boolean;
   pinnedDeviceId: string | null;
   pollIntervalSecs: number;
   lowBatteryThreshold: number;
@@ -328,6 +329,7 @@ export interface WirelessBatteryDevice {
 
 export interface WirelessBatterySnapshot {
   enabled: boolean;
+  showTaskbarBadge: boolean;
   devices: WirelessBatteryDevice[];
   activeDeviceId: string | null;
   pinnedDeviceId: string | null;

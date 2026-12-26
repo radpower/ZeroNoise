@@ -75,6 +75,7 @@ export const en = {
     pinToTaskbar: "Pin",
     charging: "Charging",
     lowBattery: "Low",
+    showTaskbarBadge: "Show directly on Windows Taskbar (always visible)",
     hideWhenEmpty: "Hide icon when no wireless devices are connected",
     lowThreshold: "Low Alert",
     pollInterval: "Interval",

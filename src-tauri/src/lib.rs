@@ -1497,6 +1497,7 @@ fn update_wireless_battery_settings(
 ) -> Result<WirelessBatterySnapshot, String> {
     let clamped = WirelessBatterySettings {
         enabled: settings.enabled,
+        show_taskbar_badge: settings.show_taskbar_badge,
         pinned_device_id: settings.pinned_device_id,
         poll_interval_secs: settings.poll_interval_secs.clamp(15, 300),
         low_battery_threshold: settings.low_battery_threshold.clamp(5, 50),
@@ -3120,6 +3121,10 @@ pub fn run() {
             if let Some(overlay) = app.get_webview_window("overlay") {
                 let _ = overlay.set_shadow(false);
                 let _ = overlay.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
+            }
+            if let Some(battery_bar) = app.get_webview_window("battery_bar") {
+                let _ = battery_bar.set_shadow(false);
+                let _ = battery_bar.set_background_color(Some(tauri::window::Color(0, 0, 0, 0)));
             }
             apply_overlay_layout(app.handle(), &prefs.overlay);
             apply_crosshair_window(app.handle(), &prefs.crosshair);

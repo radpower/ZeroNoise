@@ -34,6 +34,7 @@ const isTauriRuntime = () =>
 
 const PREVIEW_SNAPSHOT: WirelessBatterySnapshot = {
   enabled: true,
+  showTaskbarBadge: true,
   activeDeviceId: "xinput:0",
   pinnedDeviceId: null,
   lowBatteryThreshold: 20,
@@ -120,6 +121,7 @@ export function WirelessBatteryCard({
       ? PREVIEW_SNAPSHOT
       : {
           enabled: true,
+          showTaskbarBadge: true,
           devices: [],
           activeDeviceId: null,
           pinnedDeviceId: null,
@@ -188,6 +190,7 @@ export function WirelessBatteryCard({
     async (patch: Partial<WirelessBatterySettings>) => {
       const next: WirelessBatterySettings = {
         enabled: patch.enabled ?? snapshot.enabled,
+        showTaskbarBadge: patch.showTaskbarBadge ?? snapshot.showTaskbarBadge,
         pinnedDeviceId:
           patch.pinnedDeviceId !== undefined
             ? patch.pinnedDeviceId
@@ -202,6 +205,7 @@ export function WirelessBatteryCard({
         setSnapshot((prev) => ({
           ...prev,
           enabled: next.enabled,
+          showTaskbarBadge: next.showTaskbarBadge,
           pinnedDeviceId: next.pinnedDeviceId,
           pollIntervalSecs: next.pollIntervalSecs,
           lowBatteryThreshold: next.lowBatteryThreshold,
@@ -412,17 +416,31 @@ export function WirelessBatteryCard({
 
       {/* Compact Tray Settings Strip */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-white/[0.06] text-[12px]">
-        <label className="inline-flex items-center gap-2 text-zinc-400 cursor-pointer select-none">
-          <input
-            type="checkbox"
-            checked={snapshot.hideWhenEmpty}
-            onChange={(e) =>
-              applySettings({ hideWhenEmpty: e.target.checked })
-            }
-            className="accent-emerald-500 rounded cursor-pointer"
-          />
-          <span>{wb.hideWhenEmpty}</span>
-        </label>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="inline-flex items-center gap-2 text-zinc-300 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={snapshot.showTaskbarBadge}
+              onChange={(e) =>
+                applySettings({ showTaskbarBadge: e.target.checked })
+              }
+              className="accent-emerald-500 rounded cursor-pointer"
+            />
+            <span>{wb.showTaskbarBadge}</span>
+          </label>
+
+          <label className="inline-flex items-center gap-2 text-zinc-400 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={snapshot.hideWhenEmpty}
+              onChange={(e) =>
+                applySettings({ hideWhenEmpty: e.target.checked })
+              }
+              className="accent-emerald-500 rounded cursor-pointer"
+            />
+            <span>{wb.hideWhenEmpty}</span>
+          </label>
+        </div>
 
         <div className="flex flex-wrap items-center gap-3">
           {snapshot.pinnedDeviceId && (
