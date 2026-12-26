@@ -1500,7 +1500,7 @@ fn update_wireless_battery_settings(
         enabled: settings.enabled,
         show_taskbar_badge: settings.show_taskbar_badge,
         pinned_device_id: settings.pinned_device_id,
-        poll_interval_secs: settings.poll_interval_secs.clamp(5, 300),
+        poll_interval_secs: settings.poll_interval_secs.clamp(3, 300),
         low_battery_threshold: settings.low_battery_threshold.clamp(5, 50),
         hide_when_empty: settings.hide_when_empty,
     };

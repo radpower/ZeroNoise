@@ -200,7 +200,7 @@ pub fn start_wireless_battery_watcher<F, G>(
                     continue;
                 }
 
-                let poll_interval = Duration::from_secs(settings.poll_interval_secs.clamp(5, 300));
+                let poll_interval = Duration::from_secs(settings.poll_interval_secs.clamp(3, 300));
                 let should_scan = forced || last_scan.elapsed() >= poll_interval;
 
                 if should_scan {
@@ -281,7 +281,7 @@ fn build_snapshot(
         active_device_id,
         pinned_device_id: settings.pinned_device_id.clone(),
         low_battery_threshold: threshold,
-        poll_interval_secs: settings.poll_interval_secs.clamp(5, 300),
+        poll_interval_secs: settings.poll_interval_secs.clamp(3, 300),
         hide_when_empty: settings.hide_when_empty,
         last_updated_epoch,
     }
@@ -1037,25 +1037,89 @@ fn lghub_slug_matches_device_name(slug: &str, device_name: &str) -> bool {
     matched * 2 >= tokens.len()
 }
 
+/// Parses an ISO-8601 UTC timestamp (`YYYY-MM-DDTHH:MM:SSZ`) into Unix epoch seconds.
+pub fn parse_iso8601_utc_epoch(ts: &str) -> Option<u64> {
+    let bytes = ts.as_bytes();
+    if bytes.len() < 19 || bytes[4] != b'-' || bytes[7] != b'-' || bytes[10] != b'T' {
+        return None;
+    }
+    let year: i64 = ts.get(0..4)?.parse().ok()?;
+    let month: u32 = ts.get(5..7)?.parse().ok()?;
+    let day: u32 = ts.get(8..10)?.parse().ok()?;
+    let hour: u64 = ts.get(11..13)?.parse().ok()?;
+    let min: u64 = ts.get(14..16)?.parse().ok()?;
+    let sec: u64 = ts.get(17..19)?.parse().ok()?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 || sec > 59
+    {
+        return None;
+    }
+    // Howard Hinnant's civil-from-days inverse algorithm (exact for all Gregorian dates)
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = month as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + (day as u64) - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days_since_epoch = era * 146_097 + (doe as i64) - 719_468;
+    if days_since_epoch < 0 {
+        return None;
+    }
+    Some((days_since_epoch as u64) * 86_400 + hour * 3_600 + min * 60 + sec)
+}
+
 #[cfg(windows)]
 fn read_lghub_battery_mirror() -> HashMap<String, LgHubBatteryEntry> {
     use std::io::Read;
     use std::os::windows::fs::OpenOptionsExt;
+    use std::sync::OnceLock;
+
+    type CacheKey = (u64, u64, u64, u64); // (db_len, db_mtime, wal_len, wal_mtime)
+    static CACHE: OnceLock<Mutex<Option<(CacheKey, HashMap<String, LgHubBatteryEntry>)>>> =
+        OnceLock::new();
 
     let Ok(local_app_data) = std::env::var("LOCALAPPDATA") else {
         return HashMap::new();
     };
     let dir = std::path::PathBuf::from(local_app_data).join("LGHUB");
-    let mut merged: HashMap<String, LgHubBatteryEntry> = HashMap::new();
+    let db_path = dir.join("settings.db");
+    let wal_path = dir.join("settings.db-wal");
 
-    // Read settings.db first, then settings.db-wal (which has the newest live frames).
-    // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE (0x7) avoids any lock conflict with G HUB.
-    for fname in ["settings.db", "settings.db-wal"] {
-        let path = dir.join(fname);
+    let file_sig = |p: &std::path::Path| -> (u64, u64) {
+        std::fs::metadata(p)
+            .map(|m| {
+                let mt = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                (m.len(), mt)
+            })
+            .unwrap_or((0, 0))
+    };
+
+    let (db_len, db_mt) = file_sig(&db_path);
+    let (wal_len, wal_mt) = file_sig(&wal_path);
+    if db_len == 0 && wal_len == 0 {
+        return HashMap::new();
+    }
+    let key: CacheKey = (db_len, db_mt, wal_len, wal_mt);
+
+    let cache_mutex = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache_mutex.lock() {
+        if let Some((cached_key, cached_map)) = guard.as_ref() {
+            if *cached_key == key {
+                return cached_map.clone();
+            }
+        }
+    }
+
+    let mut merged: HashMap<String, LgHubBatteryEntry> = HashMap::new();
+    for path in [&db_path, &wal_path] {
         let Ok(mut file) = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(0x7)
-            .open(&path)
+            .open(path)
         else {
             continue;
         };
@@ -1073,6 +1137,9 @@ fn read_lghub_battery_mirror() -> HashMap<String, LgHubBatteryEntry> {
         }
     }
 
+    if let Ok(mut guard) = cache_mutex.lock() {
+        *guard = Some((key, merged.clone()));
+    }
     merged
 }
 
@@ -1221,8 +1288,19 @@ fn read_razer_synapse_mirror() -> Vec<RazerSynapseBatteryEntry> {
             .join("Razer Synapse 3.log"),
     ];
 
+    let now = now_epoch_secs();
     let mut out = Vec::new();
     for path in candidates {
+        // Ignore stale Synapse log files (> 5 minutes old, e.g. when Synapse isn't running)
+        let is_fresh = std::fs::metadata(&path)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| now.saturating_sub(d.as_secs()) <= 300)
+            .unwrap_or(false);
+        if !is_fresh {
+            continue;
+        }
         let Ok(mut file) = std::fs::OpenOptions::new()
             .read(true)
             .share_mode(0x7)
@@ -1262,11 +1340,14 @@ pub fn scan_all_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice
             by_id.insert(dev.id.clone(), dev);
         }
 
+        let now_secs = now_epoch_secs();
         let lghub_mirror = read_lghub_battery_mirror();
         let razer_mirror = read_razer_synapse_mirror();
 
         for mut dev in win_collect::collect_hid_wireless_devices(low_threshold) {
-            // 1. Logitech G HUB 1:1 mirror (when G HUB is installed)
+            // 1. Logitech G HUB 1:1 mirror (when G HUB has a fresh <=180s reading)
+            // IMPORTANT: Always keep live hardware HID++ `dev.is_charging` (instant when plugging/unplugging),
+            // because G HUB only flushes settings.db-wal ~once per minute and its `isCharging` flag can lag.
             if dev.id.starts_with("hidpp:") && !lghub_mirror.is_empty() {
                 let matched = lghub_mirror
                     .values()
@@ -1279,14 +1360,18 @@ pub fn scan_all_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice
                         }
                     });
                 if let Some(ghub) = matched {
-                    dev.battery_percent = ghub.battery_percent;
-                    dev.is_charging = ghub.is_charging;
-                    dev.is_low = !dev.is_charging && dev.battery_percent <= low_threshold;
-                    dev.transport = "G HUB / 2.4GHz".to_string();
+                    let is_fresh = parse_iso8601_utc_epoch(&ghub.time)
+                        .map(|ts| now_secs.saturating_sub(ts) <= 180)
+                        .unwrap_or(false);
+                    if is_fresh {
+                        dev.battery_percent = ghub.battery_percent;
+                        dev.is_low = !dev.is_charging && dev.battery_percent <= low_threshold;
+                        dev.transport = "G HUB / 2.4GHz".to_string();
+                    }
                 }
             }
 
-            // 2. Razer Synapse 3/4 mirror (when Synapse is installed)
+            // 2. Razer Synapse 3/4 mirror (fresh <=300s log; preserve live OpenRazer HID is_charging)
             if dev.id.starts_with("razer:") && !razer_mirror.is_empty() {
                 let matched = razer_mirror
                     .iter()
@@ -1300,7 +1385,6 @@ pub fn scan_all_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice
                     });
                 if let Some(syn) = matched {
                     dev.battery_percent = syn.battery_percent;
-                    dev.is_charging = syn.is_charging;
                     dev.is_low = !dev.is_charging && dev.battery_percent <= low_threshold;
                     dev.transport = "Synapse / 2.4GHz".to_string();
                 }
@@ -1393,11 +1477,22 @@ mod win_collect {
         pid: 2,
     };
 
+    const DEVPKEY_DEVICE_IS_CONNECTED: DevPropKey = DevPropKey {
+        fmtid: Guid {
+            data1: 0x83DA6326,
+            data2: 0x97A6,
+            data3: 0x4088,
+            data4: [0x94, 0x53, 0xA1, 0x92, 0x3F, 0x57, 0x3B, 0x29],
+        },
+        pid: 15,
+    };
+
     const CR_SUCCESS: u32 = 0;
     const CM_GETIDLIST_FILTER_PRESENT: u32 = 0x0000_0100;
     const DEVPROP_TYPE_BYTE: u32 = 0x0000_0003;
     const DEVPROP_TYPE_UINT32: u32 = 0x0000_0007;
     const DEVPROP_TYPE_GUID: u32 = 0x0000_000D;
+    const DEVPROP_TYPE_BOOLEAN: u32 = 0x0000_0011;
     const DEVPROP_TYPE_STRING: u32 = 0x0000_0012;
 
     type CmGetDeviceIdListSizeW =
@@ -1534,6 +1629,26 @@ mod win_collect {
                     wide_z.push(0);
                     let mut dev_inst = 0u32;
                     if locate_node(&mut dev_inst, wide_z.as_ptr(), 0) == CR_SUCCESS {
+                        // Skip offline/disconnected Bluetooth ghost devices that retain cached battery %
+                        let mut conn_type = 0u32;
+                        let mut conn_val = [0u8; 4];
+                        let mut conn_len = conn_val.len() as u32;
+                        if get_prop(
+                            dev_inst,
+                            &DEVPKEY_DEVICE_IS_CONNECTED,
+                            &mut conn_type,
+                            conn_val.as_mut_ptr(),
+                            &mut conn_len,
+                            0,
+                        ) == CR_SUCCESS
+                            && conn_type == DEVPROP_TYPE_BOOLEAN
+                            && conn_len >= 1
+                            && conn_val[0] == 0
+                        {
+                            start = end + 1;
+                            continue;
+                        }
+
                         let mut prop_type = 0u32;
                         let mut bat_buf = [0u8; 8];
                         let mut bat_len = bat_buf.len() as u32;
@@ -2615,6 +2730,20 @@ mod win_collect {
                 if !IsWindowVisible(tray_hwnd).as_bool() {
                     return true;
                 }
+                // Hide when Windows Auto-Hide Taskbar is collapsed off-screen
+                let mut tr = RECT::default();
+                if GetWindowRect(tray_hwnd, &mut tr).is_ok() {
+                    let hmon_tray = MonitorFromWindow(tray_hwnd, MONITOR_DEFAULTTOPRIMARY);
+                    let mut mi_tray = MONITORINFO {
+                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                        ..Default::default()
+                    };
+                    if GetMonitorInfoW(hmon_tray, &mut mi_tray).as_bool()
+                        && (tr.top >= mi_tray.rcMonitor.bottom - 6 || (tr.bottom - tr.top) < 12)
+                    {
+                        return true;
+                    }
+                }
             }
 
             let fg = GetForegroundWindow();
@@ -2849,6 +2978,10 @@ mod tests {
             "proxwirelessheadset",
             "PRO X Wireless Gaming Headset"
         ));
+        // Verify ISO-8601 UTC timestamp parser
+        assert_eq!(parse_iso8601_utc_epoch("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(parse_iso8601_utc_epoch("2026-12-26T17:11:34Z"), Some(1_798_305_094));
+        assert_eq!(parse_iso8601_utc_epoch("invalid"), None);
     }
 
     #[test]

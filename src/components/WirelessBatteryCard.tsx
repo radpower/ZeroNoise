@@ -38,7 +38,7 @@ const PREVIEW_SNAPSHOT: WirelessBatterySnapshot = {
   activeDeviceId: "xinput:0",
   pinnedDeviceId: null,
   lowBatteryThreshold: 20,
-  pollIntervalSecs: 10,
+  pollIntervalSecs: 5,
   hideWhenEmpty: false,
   lastUpdatedEpoch: Math.floor(Date.now() / 1000),
   devices: [
@@ -126,7 +126,7 @@ export function WirelessBatteryCard({
           activeDeviceId: null,
           pinnedDeviceId: null,
           lowBatteryThreshold: 20,
-          pollIntervalSecs: 10,
+          pollIntervalSecs: 5,
           hideWhenEmpty: false,
           lastUpdatedEpoch: 0,
         }
@@ -479,7 +479,7 @@ export function WirelessBatteryCard({
               }
               className="bg-zinc-900 border border-white/[0.1] rounded-lg px-2 py-1 text-[11.5px] text-zinc-200 focus:outline-none focus:border-emerald-500/40"
             >
-              {[5, 10, 15, 30, 60].map((v) => (
+              {[3, 5, 10, 15, 30, 60].map((v) => (
                 <option key={v} value={v}>
                   {v}s
                 </option>
