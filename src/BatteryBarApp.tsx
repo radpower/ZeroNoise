@@ -7,34 +7,101 @@ import {
   Headphones,
   Keyboard,
   Mouse,
-  Zap,
 } from "lucide-react";
 import type {
   WirelessBatteryDevice,
   WirelessBatterySnapshot,
 } from "./types/system";
 
-function iconFor(category: string) {
+function DeviceIcon({ category }: { category: string }) {
+  const cls = "w-[13px] h-[13px] text-white/80 shrink-0";
   switch (category) {
     case "Mouse":
-      return Mouse;
+      return <Mouse className={cls} strokeWidth={1.75} />;
     case "Keyboard":
-      return Keyboard;
+      return <Keyboard className={cls} strokeWidth={1.75} />;
     case "Headset":
     case "Earbuds":
-      return Headphones;
+      return <Headphones className={cls} strokeWidth={1.75} />;
     case "Controller":
-      return Gamepad2;
+      return <Gamepad2 className={cls} strokeWidth={1.75} />;
     default:
-      return Bluetooth;
+      return <Bluetooth className={cls} strokeWidth={1.75} />;
   }
 }
 
-function colorFor(dev: WirelessBatteryDevice): string {
-  if (dev.isCharging) return "#22D3EE";
-  if (dev.isLow) return "#EF4444";
-  if (dev.batteryPercent < 50) return "#F59E0B";
-  return "#10B981";
+/** Crisp Windows 11 Fluent horizontal battery SVG with proportional fill and charging bolt */
+function FluentBatteryIcon({
+  percent,
+  isCharging,
+  isLow,
+}: {
+  percent: number;
+  isCharging: boolean;
+  isLow: boolean;
+}) {
+  const clamped = Math.max(0, Math.min(100, percent));
+  // Inner fill area: x=2.2, max width=11.6
+  const fillWidth = Math.max(clamped > 0 ? 1.4 : 0, (11.6 * clamped) / 100);
+
+  const fillColor = isCharging
+    ? "#34D399" // Emerald-400 when charging
+    : isLow
+      ? "#F87171" // Red-400 when low
+      : clamped < 30
+        ? "#FBBF24" // Amber-400 when getting low
+        : "rgba(255, 255, 255, 0.92)"; // Native Windows 11 white
+
+  const strokeColor =
+    isLow && !isCharging ? "rgba(248, 113, 113, 0.9)" : "rgba(255, 255, 255, 0.72)";
+
+  return (
+    <svg
+      width="19"
+      height="11"
+      viewBox="0 0 19 11"
+      fill="none"
+      className="shrink-0"
+      aria-hidden="true"
+    >
+      {/* Battery body outline */}
+      <rect
+        x="0.75"
+        y="1"
+        width="14.5"
+        height="9"
+        rx="2"
+        stroke={strokeColor}
+        strokeWidth="1.15"
+      />
+      {/* Proportional charge fill */}
+      {fillWidth > 0 && (
+        <rect
+          x="2.2"
+          y="2.45"
+          width={fillWidth}
+          height="6.1"
+          rx="0.9"
+          fill={fillColor}
+        />
+      )}
+      {/* Battery positive terminal */}
+      <path
+        d="M16.5 3.6C17.15 3.6 17.6 4.05 17.6 4.7V6.3C17.6 6.95 17.15 7.4 16.5 7.4V3.6Z"
+        fill={strokeColor}
+      />
+      {/* Crisp charging bolt overlay */}
+      {isCharging && (
+        <path
+          d="M8.8 1.6L5.8 5.9H8.1L7.2 9.4L10.3 5.1H8.0L8.8 1.6Z"
+          fill="#09090B"
+          stroke="#FFFFFF"
+          strokeWidth="0.6"
+          strokeLinejoin="round"
+        />
+      )}
+    </svg>
+  );
 }
 
 export function BatteryBarApp() {
@@ -53,7 +120,6 @@ export function BatteryBarApp() {
         .catch(() => {});
     };
 
-    // Register event listener BEFORE initial fetch so we never miss the first scan emit
     listen<WirelessBatterySnapshot>("wireless-battery-updated", (event) => {
       if (!cancelled) setSnap(event.payload);
     })
@@ -69,9 +135,9 @@ export function BatteryBarApp() {
         fetchLatest();
       });
 
-    // Follow-up sync after initial background HID/Bluetooth scan finishes (~2-4s)
-    timers.push(window.setTimeout(fetchLatest, 2000));
-    timers.push(window.setTimeout(fetchLatest, 4500));
+    // Ensure initial background scan result is reflected immediately
+    timers.push(window.setTimeout(fetchLatest, 1500));
+    timers.push(window.setTimeout(fetchLatest, 3500));
 
     return () => {
       cancelled = true;
@@ -81,7 +147,6 @@ export function BatteryBarApp() {
   }, []);
 
   const devices = snap?.devices ?? [];
-  // Prioritize pinned device first, then lowest battery devices (up to 3 badges)
   const ordered: WirelessBatteryDevice[] = (() => {
     if (devices.length === 0) return [];
     const pinId = snap?.pinnedDeviceId;
@@ -104,49 +169,54 @@ export function BatteryBarApp() {
     <div
       onClick={handleClick}
       onContextMenu={handleContextMenu}
-      className="w-screen h-screen flex items-center justify-end pr-0.5 select-none bg-transparent cursor-pointer"
+      style={{
+        fontFamily:
+          '"Segoe UI Variable Text", "Segoe UI", "Plus Jakarta Sans", system-ui, sans-serif',
+      }}
+      className="w-screen h-screen flex items-center justify-end select-none bg-transparent cursor-default"
     >
-      <div className="h-[30px] px-2 rounded-lg bg-[#14161B]/92 hover:bg-[#1C1F26]/95 border border-white/[0.10] flex items-center gap-2 transition-colors">
+      {/* Native Windows 11 Fluent tray item: transparent at rest, subtle acrylic hover */}
+      <div className="h-[34px] px-2 rounded-[4px] bg-transparent hover:bg-white/[0.07] active:bg-white/[0.04] flex items-center gap-2.5 transition-colors duration-150">
         {ordered.length === 0 ? (
           <div
-            className="flex items-center gap-1.5 text-zinc-400"
-            title="ZeroNoise Wireless Battery — No devices detected (Right-click to rescan)"
+            className="flex items-center gap-1.5 text-white/60"
+            title="ZeroNoise Wireless Battery — No wireless devices detected (Right-click to refresh)"
           >
-            <Bluetooth className="w-3.5 h-3.5 text-zinc-400" />
-            <span className="font-mono text-[11.5px] font-semibold leading-none">
+            <Bluetooth className="w-[13px] h-[13px]" strokeWidth={1.75} />
+            <span className="text-[12px] font-medium tabular-nums leading-none">
               --%
             </span>
           </div>
         ) : (
-          ordered.map((dev, idx) => {
-            const Icon = iconFor(dev.category);
-            const accent = colorFor(dev);
-            return (
-              <div
-                key={dev.id}
-                className={`flex items-center gap-1 ${
-                  idx > 0 ? "pl-2 border-l border-white/[0.08]" : ""
-                }`}
-                title={`${dev.name}: ${dev.batteryPercent}% (${dev.transport})${
-                  dev.isCharging ? " ⚡" : ""
-                }`}
+          ordered.map((dev, idx) => (
+            <div
+              key={dev.id}
+              className={`flex items-center gap-1.5 ${
+                idx > 0 ? "pl-2.5 border-l border-white/[0.12]" : ""
+              }`}
+              title={`${dev.name} — ${dev.batteryPercent}% (${dev.transport})${
+                dev.isCharging ? " • Charging" : ""
+              } · Right-click to refresh`}
+            >
+              <DeviceIcon category={dev.category} />
+              <FluentBatteryIcon
+                percent={dev.batteryPercent}
+                isCharging={dev.isCharging}
+                isLow={dev.isLow}
+              />
+              <span
+                className="text-[12px] font-medium tabular-nums leading-none tracking-[-0.01em]"
+                style={{
+                  color:
+                    dev.isLow && !dev.isCharging
+                      ? "#FCA5A5"
+                      : "rgba(255, 255, 255, 0.92)",
+                }}
               >
-                <Icon
-                  className="w-3.5 h-3.5 shrink-0"
-                  style={{ color: accent }}
-                />
-                <span
-                  className="font-mono text-[11.5px] font-bold leading-none tracking-tight"
-                  style={{ color: dev.isLow && !dev.isCharging ? "#FCA5A5" : "#F4F4F5" }}
-                >
-                  {dev.batteryPercent}%
-                </span>
-                {dev.isCharging && (
-                  <Zap className="w-2.5 h-2.5 text-cyan-400 shrink-0" />
-                )}
-              </div>
-            );
-          })
+                {dev.batteryPercent}%
+              </span>
+            </div>
+          ))
         )}
       </div>
     </div>

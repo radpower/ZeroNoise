@@ -348,7 +348,7 @@ fn default_duck_percent() -> u8 {
 }
 
 fn default_wireless_poll_secs() -> u64 {
-    45
+    10
 }
 
 fn default_low_battery_threshold() -> u8 {

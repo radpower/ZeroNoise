@@ -167,7 +167,7 @@ pub fn start_wireless_battery_watcher<F, G>(
                                 .unwrap_or_else(|e| e.into_inner());
                         } else {
                             let wait = Duration::from_secs(
-                                guard.settings.poll_interval_secs.clamp(15, 300),
+                                guard.settings.poll_interval_secs.clamp(5, 300),
                             );
                             let (g, _) = controller
                                 .wakeup
@@ -268,7 +268,7 @@ fn build_snapshot(
         active_device_id,
         pinned_device_id: settings.pinned_device_id.clone(),
         low_battery_threshold: threshold,
-        poll_interval_secs: settings.poll_interval_secs.clamp(15, 300),
+        poll_interval_secs: settings.poll_interval_secs.clamp(5, 300),
         hide_when_empty: settings.hide_when_empty,
         last_updated_epoch,
     }
@@ -449,11 +449,11 @@ pub fn sync_battery_bar_window(app: &AppHandle, snap: &WirelessBatterySnapshot) 
     // Compute compact logical width based on how many devices we show (up to 3 badges side-by-side)
     let visible_count = snap.devices.len().clamp(1, 3);
     let logical_w: f64 = if snap.devices.is_empty() {
-        68.0
+        66.0
     } else {
-        (visible_count as f64) * 74.0 + 8.0
+        (visible_count as f64) * 90.0 + 10.0
     };
-    let logical_h: f64 = 32.0;
+    let logical_h: f64 = 36.0;
 
     #[cfg(windows)]
     {
@@ -615,34 +615,30 @@ pub fn render_battery_tray_icon(
         }
     };
 
-    // Dark OLED pill background with subtle colored border (legible on both dark & light taskbars)
-    let border_col = [accent[0], accent[1], accent[2], 195];
-    fill_rounded_rect(&mut buf, 1, 1, 30, 30, 6, border_col);
-    fill_rounded_rect(&mut buf, 2, 2, 29, 29, 5, [12, 14, 18, 245]);
-
-    // Draw percentage digits in upper region (y = 5..19)
+    // Clean borderless Windows 11 Fluent icon: transparent canvas, crisp digits + sleek bottom bar
+    // Draw percentage digits in upper region (y = 3..17)
     if label.len() >= 3 {
         // "100": 3 chars * 5px + 2 * 2px spacing = 19px wide, scale_y = 2 (14px tall)
-        draw_text_scaled(&mut buf, &label, 16, 5, 1, 2, 2, text_color);
+        draw_text_scaled(&mut buf, &label, 16, 4, 1, 2, 2, text_color);
     } else {
         // 1-2 digits or "--": 2x2 bold crisp digits (each 10x14, total 22px wide)
-        draw_text_scaled(&mut buf, &label, 16, 5, 2, 2, 2, text_color);
+        draw_text_scaled(&mut buf, &label, 16, 4, 2, 2, 2, text_color);
     }
 
-    // Bottom battery charge bar (x = 4..27, y = 23..27)
-    let bar_x0 = 4;
-    let bar_x1 = 27;
+    // Sleek minimal battery bar along bottom (x = 3..28, y = 23..27)
+    let bar_x0 = 3;
+    let bar_x1 = 28;
     let bar_w = bar_x1 - bar_x0 + 1;
-    fill_rounded_rect(&mut buf, bar_x0, 23, bar_x1, 27, 1, [39, 39, 46, 255]);
+    fill_rounded_rect(&mut buf, bar_x0, 23, bar_x1, 27, 2, [255, 255, 255, 42]);
     if fill_pct > 0 {
-        let filled_w = ((bar_w as f32 * (fill_pct as f32 / 100.0)).round() as i32).clamp(2, bar_w);
+        let filled_w = ((bar_w as f32 * (fill_pct as f32 / 100.0)).round() as i32).clamp(3, bar_w);
         fill_rounded_rect(
             &mut buf,
             bar_x0,
             23,
             bar_x0 + filled_w - 1,
             27,
-            1,
+            2,
             accent,
         );
     }
@@ -783,18 +779,19 @@ pub fn parse_hidpp_unified_battery(params: &[u8]) -> Option<(u8, bool)> {
 /// matching Logitech G HUB / HeadsetControl for PRO X Wireless, G733, G535, G935, etc.
 pub fn voltage_mv_to_percent(mv: u16) -> u8 {
     const CURVE: &[(u16, u8)] = &[
-        (3400, 0),
-        (3550, 5),
-        (3630, 15),
-        (3680, 26),
-        (3720, 31),
-        (3765, 40),
-        (3800, 50),
-        (3835, 60),
-        (3875, 70),
-        (3920, 80),
-        (3975, 90),
-        (4050, 100),
+        (3450, 0),
+        (3560, 5),
+        (3620, 15),
+        (3665, 22),
+        (3695, 28),
+        (3735, 35),
+        (3770, 42),
+        (3805, 50),
+        (3850, 60),
+        (3910, 70),
+        (3975, 80),
+        (4055, 90),
+        (4150, 100),
     ];
     if mv <= CURVE[0].0 {
         return 0;
@@ -826,7 +823,13 @@ pub fn parse_hidpp_adc_battery(params: &[u8]) -> Option<(u8, bool)> {
         return None;
     }
     let is_charging = status == 0x03 || status == 0x02;
-    Some((voltage_mv_to_percent(mv), is_charging))
+    // Under USB-C charging, terminal voltage rises ~120 mV above resting open-circuit voltage
+    let effective_mv = if is_charging {
+        mv.saturating_sub(120)
+    } else {
+        mv
+    };
+    Some((voltage_mv_to_percent(effective_mv), is_charging))
 }
 
 /// Parses Logitech HID++ 2.0 `0x1001` (Battery Voltage) response bytes [4..7].
@@ -2047,9 +2050,9 @@ mod tests {
             assert_eq!(img.width(), 32);
             assert_eq!(img.height(), 32);
             assert_eq!(img.rgba().len(), 32 * 32 * 4);
-            // Center pill pixel should be opaque
-            let center_alpha = img.rgba()[((16 * 32 + 16) * 4) + 3];
-            assert!(center_alpha > 200);
+            // Bottom battery bar pixel (x=16, y=25) should be opaque
+            let bar_alpha = img.rgba()[((25 * 32 + 16) * 4) + 3];
+            assert!(bar_alpha > 30);
         }
     }
 
@@ -2109,9 +2112,10 @@ mod tests {
         assert_eq!(parse_hidpp_battery_status(&[42, 0x00, 0x00]), Some((42, false)));
         // Logitech PRO X Wireless 0x1F20 live reading: 0x0E6F (3695 mV), discharging (0x01) -> 28%
         assert_eq!(parse_hidpp_adc_battery(&[0x0E, 0x6F, 0x01]), Some((28, false)));
-        assert_eq!(parse_hidpp_adc_battery(&[0x0F, 0x87, 0x03]), Some((90, true)));
+        // Charging at 4100 mV (0x1004) -> effective 3980 mV -> 81%
+        assert_eq!(parse_hidpp_adc_battery(&[0x10, 0x04, 0x03]), Some((81, true)));
         assert_eq!(parse_hidpp_adc_battery(&[0x00, 0x00, 0x00]), None);
-        assert_eq!(parse_hidpp_voltage_battery(&[0x0E, 0xD8, 0x00]), Some((50, false)));
+        assert_eq!(parse_hidpp_voltage_battery(&[0x0E, 0xDD, 0x00]), Some((50, false)));
         assert_eq!(parse_sony_battery_byte(0x07), (75, false));
         assert_eq!(parse_sony_battery_byte(0x15), (55, true));
         assert_eq!(parse_sony_battery_byte(0x20), (100, false));
