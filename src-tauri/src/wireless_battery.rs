@@ -918,6 +918,164 @@ pub fn parse_sony_battery_byte(byte: u8) -> (u8, bool) {
     (pct, is_charging)
 }
 
+/// Entry mirrored directly from Logitech G HUB's local `settings.db` / `settings.db-wal`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LgHubBatteryEntry {
+    pub slug: String,
+    pub battery_percent: u8,
+    pub is_charging: bool,
+    pub time: String,
+}
+
+/// Scans raw bytes from G HUB's `settings.db` / `settings.db-wal` for `"battery/<slug>/percentage"`
+/// JSON blocks and returns the entry with the latest ISO-8601 `time` for each device slug.
+pub fn parse_lghub_battery_entries(data: &[u8]) -> HashMap<String, LgHubBatteryEntry> {
+    let mut latest: HashMap<String, LgHubBatteryEntry> = HashMap::new();
+    let needle = b"\"battery/";
+    let mut pos = 0usize;
+
+    while pos + needle.len() < data.len() {
+        let Some(rel) = data[pos..]
+            .windows(needle.len())
+            .position(|w| w == needle)
+        else {
+            break;
+        };
+        let start = pos + rel;
+        pos = start + needle.len();
+
+        // Find end of key: "/percentage""
+        let search_end = (pos + 96).min(data.len());
+        let Ok(key_slice) = std::str::from_utf8(&data[pos..search_end]) else {
+            continue;
+        };
+        let Some(pct_idx) = key_slice.find("/percentage\"") else {
+            continue;
+        };
+        let slug = key_slice[..pct_idx].trim().to_ascii_lowercase();
+        if slug.is_empty() || slug.contains('/') || slug.contains('"') {
+            continue;
+        }
+
+        // Find the JSON object '{ ... }' right after the key
+        let after_key = pos + pct_idx + "/percentage\"".len();
+        let obj_limit = (after_key + 320).min(data.len());
+        let obj_bytes = &data[after_key..obj_limit];
+        let Some(brace_open) = obj_bytes.iter().position(|&b| b == b'{') else {
+            continue;
+        };
+        let Some(brace_close_rel) = obj_bytes[brace_open..].iter().position(|&b| b == b'}') else {
+            continue;
+        };
+        let json_bytes = &obj_bytes[brace_open..=brace_open + brace_close_rel];
+        let Ok(val) = serde_json::from_slice::<serde_json::Value>(json_bytes) else {
+            continue;
+        };
+
+        let Some(pct_f) = val.get("percentage").and_then(|v| v.as_f64()) else {
+            continue;
+        };
+        let pct = pct_f.round().clamp(0.0, 100.0) as u8;
+        let is_charging = val
+            .get("isCharging")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let time = val
+            .get("time")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+
+        let should_replace = match latest.get(&slug) {
+            None => true,
+            Some(prev) => time >= prev.time,
+        };
+        if should_replace {
+            latest.insert(
+                slug.clone(),
+                LgHubBatteryEntry {
+                    slug,
+                    battery_percent: pct,
+                    is_charging,
+                    time,
+                },
+            );
+        }
+    }
+
+    latest
+}
+
+fn lghub_slug_matches_device_name(slug: &str, device_name: &str) -> bool {
+    let norm_slug: String = slug
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    let norm_name: String = device_name
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_lowercase())
+        .collect();
+    if norm_slug.is_empty() || norm_name.is_empty() {
+        return false;
+    }
+    if norm_name.contains(&norm_slug) || norm_slug.contains(&norm_name) {
+        return true;
+    }
+    // Token check: e.g. "PRO X Wireless Gaming Headset" vs "proxwirelessheadset"
+    let tokens: Vec<String> = device_name
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_ascii_lowercase())
+        .filter(|t| !matches!(t.as_str(), "gaming" | "logitech" | "g" | "lightspeed"))
+        .collect();
+    if tokens.is_empty() {
+        return false;
+    }
+    let matched = tokens.iter().filter(|t| norm_slug.contains(t.as_str())).count();
+    matched * 2 >= tokens.len()
+}
+
+#[cfg(windows)]
+fn read_lghub_battery_mirror() -> HashMap<String, LgHubBatteryEntry> {
+    use std::io::Read;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    let Ok(local_app_data) = std::env::var("LOCALAPPDATA") else {
+        return HashMap::new();
+    };
+    let dir = std::path::PathBuf::from(local_app_data).join("LGHUB");
+    let mut merged: HashMap<String, LgHubBatteryEntry> = HashMap::new();
+
+    // Read settings.db first, then settings.db-wal (which has the newest live frames).
+    // FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE (0x7) avoids any lock conflict with G HUB.
+    for fname in ["settings.db", "settings.db-wal"] {
+        let path = dir.join(fname);
+        let Ok(mut file) = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0x7)
+            .open(&path)
+        else {
+            continue;
+        };
+        let mut buf = Vec::new();
+        if file.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+            for (slug, entry) in parse_lghub_battery_entries(&buf) {
+                let should_replace = match merged.get(&slug) {
+                    None => true,
+                    Some(prev) => entry.time >= prev.time,
+                };
+                if should_replace {
+                    merged.insert(slug, entry);
+                }
+            }
+        }
+    }
+
+    merged
+}
+
 // ============================================================================
 // Master Collector (Windows Native)
 // ============================================================================
@@ -933,7 +1091,30 @@ pub fn scan_all_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice
         for dev in win_collect::collect_xinput_devices(low_threshold) {
             by_id.insert(dev.id.clone(), dev);
         }
-        for dev in win_collect::collect_hid_wireless_devices(low_threshold) {
+
+        let lghub_mirror = read_lghub_battery_mirror();
+
+        for mut dev in win_collect::collect_hid_wireless_devices(low_threshold) {
+            // If Logitech G HUB is running on this PC, mirror its exact percentage & charging state 1:1
+            if dev.id.starts_with("hidpp:") && !lghub_mirror.is_empty() {
+                let matched = lghub_mirror
+                    .values()
+                    .find(|e| lghub_slug_matches_device_name(&e.slug, &dev.name))
+                    .or_else(|| {
+                        if lghub_mirror.len() == 1 {
+                            lghub_mirror.values().next()
+                        } else {
+                            None
+                        }
+                    });
+                if let Some(ghub) = matched {
+                    dev.battery_percent = ghub.battery_percent;
+                    dev.is_charging = ghub.is_charging;
+                    dev.is_low = !dev.is_charging && dev.battery_percent <= low_threshold;
+                    dev.transport = "G HUB / 2.4GHz".to_string();
+                }
+            }
+
             // Avoid duplicating a Bluetooth device already detected via CfgMgr32
             let already_named = by_id
                 .values()
@@ -2202,6 +2383,32 @@ mod tests {
         assert_eq!(parse_sony_battery_byte(0x07), (75, false));
         assert_eq!(parse_sony_battery_byte(0x15), (55, true));
         assert_eq!(parse_sony_battery_byte(0x20), (100, false));
+    }
+
+    #[test]
+    fn parses_lghub_wal_and_picks_latest_timestamp() {
+        let sample = br#"
+        garbage"battery/proxwirelessheadset/percentage": {
+            "isCharging": true,
+            "millivolts": 4087,
+            "percentage": 53.1384087,
+            "time": "2026-12-26T16:25:34Z"
+        }moregarbage
+        "battery/proxwirelessheadset/percentage": {
+            "millivolts": 3687,
+            "percentage": 25,
+            "time": "2026-12-26T15:38:34Z"
+        }
+        "#;
+        let map = parse_lghub_battery_entries(sample);
+        let entry = map.get("proxwirelessheadset").expect("entry found");
+        assert_eq!(entry.battery_percent, 53);
+        assert!(entry.is_charging);
+        assert_eq!(entry.time, "2026-12-26T16:25:34Z");
+        assert!(lghub_slug_matches_device_name(
+            "proxwirelessheadset",
+            "PRO X Wireless Gaming Headset"
+        ));
     }
 
     #[test]
