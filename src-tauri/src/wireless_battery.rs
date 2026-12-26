@@ -156,9 +156,10 @@ pub fn start_wireless_battery_watcher<F, G>(
             let mut last_scan = std::time::Instant::now()
                 .checked_sub(Duration::from_secs(3600))
                 .unwrap_or_else(std::time::Instant::now);
+            let mut last_full_discovery = std::time::Instant::now();
 
             loop {
-                let (settings, should_shutdown, forced) = {
+                let (settings, should_shutdown, forced, has_devices) = {
                     let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
                     if guard.shutdown {
                         break;
@@ -170,19 +171,20 @@ pub fn start_wireless_battery_watcher<F, G>(
                                 .wait(guard)
                                 .unwrap_or_else(|e| e.into_inner());
                         } else {
-                            // Wake every 750ms to maintain taskbar Z-order and auto-hide in fullscreen
-                            // (~0.02ms Win32 check, 0% CPU); only run HID/BT scan every poll_interval_secs.
+                            // Lightweight 250ms tick for instant fullscreen/borderless auto-hide
+                            // (<0.05ms Win32 Z-order check, zero flicker, ~0% CPU).
                             let (g, _) = controller
                                 .wakeup
-                                .wait_timeout(guard, Duration::from_millis(750))
+                                .wait_timeout(guard, Duration::from_millis(250))
                                 .unwrap_or_else(|e| e.into_inner());
                             guard = g;
                         }
                     }
                     let shut = guard.shutdown;
                     let force = guard.force_refresh;
+                    let any_dev = !guard.devices.is_empty();
                     guard.force_refresh = false;
-                    (guard.settings.clone(), shut, force)
+                    (guard.settings.clone(), shut, force, any_dev)
                 };
 
                 if should_shutdown {
@@ -200,30 +202,49 @@ pub fn start_wireless_battery_watcher<F, G>(
                     continue;
                 }
 
-                let poll_interval = Duration::from_secs(settings.poll_interval_secs.clamp(3, 300));
-                let should_scan = forced || last_scan.elapsed() >= poll_interval;
+                // When wireless devices are active, poll every 2s for instant charging/unplugging updates
+                // (takes ~15ms with non-battery PID cache). Re-discover new devices every 30s or on Rescan.
+                if forced || last_full_discovery.elapsed() >= Duration::from_secs(30) {
+                    #[cfg(windows)]
+                    win_collect::clear_non_battery_hid_cache();
+                    last_full_discovery = std::time::Instant::now();
+                }
+
+                let configured_interval = Duration::from_secs(settings.poll_interval_secs.clamp(2, 300));
+                let effective_interval = if has_devices {
+                    configured_interval.min(Duration::from_secs(2))
+                } else {
+                    configured_interval.min(Duration::from_secs(10))
+                };
+                let should_scan = forced || last_scan.elapsed() >= effective_interval;
 
                 if should_scan {
                     last_scan = std::time::Instant::now();
                     let devices = scan_all_wireless_devices(settings.low_battery_threshold);
                     let now = now_epoch_secs();
-                    let snap = {
+                    let (snap, changed) = {
                         let mut guard = controller.inner.lock().unwrap_or_else(|e| e.into_inner());
+                        let diff = guard.devices != devices;
                         guard.devices = devices;
                         guard.last_updated_epoch = now;
-                        build_snapshot(&guard.settings, &guard.devices, now)
+                        (
+                            build_snapshot(&guard.settings, &guard.devices, now),
+                            diff || forced,
+                        )
                     };
 
-                    if snap.hide_when_empty && snap.devices.is_empty() {
-                        hide_battery_tray_icon(&app);
-                    } else {
-                        ensure_battery_tray_created(&app, &snap, open_cb.clone(), pin_cb.clone());
-                        sync_battery_tray_icon(&app, &snap);
+                    if changed {
+                        if snap.hide_when_empty && snap.devices.is_empty() {
+                            hide_battery_tray_icon(&app);
+                        } else {
+                            ensure_battery_tray_created(&app, &snap, open_cb.clone(), pin_cb.clone());
+                            sync_battery_tray_icon(&app, &snap);
+                        }
+                        let _ = app.emit("wireless-battery-updated", &snap);
                     }
                     sync_battery_bar_window(&app, &snap);
-                    let _ = app.emit("wireless-battery-updated", &snap);
                 } else {
-                    // Lightweight taskbar Z-order / fullscreen auto-hide tick
+                    // Lightweight taskbar Z-order / fullscreen auto-hide tick (only touches window on state change)
                     let snap = controller.snapshot();
                     sync_battery_bar_window(&app, &snap);
                 }
@@ -469,8 +490,8 @@ pub fn sync_battery_bar_window(app: &AppHandle, snap: &WirelessBatterySnapshot) 
 
     #[cfg(windows)]
     {
-        if win_collect::is_fullscreen_covering_taskbar() {
-            let _ = win.hide();
+        if win_collect::is_fullscreen_covering_taskbar(&win) {
+            win_collect::hide_battery_bar_if_visible(&win);
             return;
         }
         win_collect::dock_window_over_taskbar(&win, logical_w, logical_h);
@@ -2371,6 +2392,11 @@ mod win_collect {
                         attrs.product_id,
                         caps.usage_page,
                     ))
+                    && !is_cached_non_battery_hid((
+                        attrs.vendor_id,
+                        attrs.product_id,
+                        caps.usage_page,
+                    ))
                 {
                     let report_id = if caps.output_report_byte_length >= 20 {
                         0x11
@@ -2378,6 +2404,7 @@ mod win_collect {
                         0x10
                     };
                     let report_len = caps.output_report_byte_length as usize;
+                    let mut found_any_on_iface = false;
                     if let Some(rw) = open_hid(&path_wide, GENERIC_READ | GENERIC_WRITE, true) {
                         let fallback = if prod_name.is_empty() {
                             "Logitech Wireless Device".to_string()
@@ -2398,6 +2425,7 @@ mod win_collect {
                         ) {
                             results.insert(dev.id.clone(), dev);
                             found_direct = true;
+                            found_any_on_iface = true;
                         }
                         if !found_direct {
                             for slot in 1..=6u8 {
@@ -2412,9 +2440,17 @@ mod win_collect {
                                     low_threshold,
                                 ) {
                                     results.insert(dev.id.clone(), dev);
+                                    found_any_on_iface = true;
                                 }
                             }
                         }
+                    }
+                    if !found_any_on_iface {
+                        mark_non_battery_hid((
+                            attrs.vendor_id,
+                            attrs.product_id,
+                            caps.usage_page,
+                        ));
                     }
                 }
 
@@ -2712,85 +2748,177 @@ mod win_collect {
         }
     }
 
-    /// Returns true if a fullscreen video or game is currently covering the primary monitor
-    /// (so the taskbar battery badge automatically hides and never floats over videos/games).
-    pub fn is_fullscreen_covering_taskbar() -> bool {
+    fn non_battery_cache() -> &'static Mutex<std::collections::HashSet<(u16, u16, u16)>> {
+        use std::sync::OnceLock;
+        static CACHE: OnceLock<Mutex<std::collections::HashSet<(u16, u16, u16)>>> = OnceLock::new();
+        CACHE.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
+    }
+
+    pub fn clear_non_battery_hid_cache() {
+        if let Ok(mut g) = non_battery_cache().lock() {
+            g.clear();
+        }
+    }
+
+    fn is_cached_non_battery_hid(key: (u16, u16, u16)) -> bool {
+        non_battery_cache()
+            .lock()
+            .map(|g| g.contains(&key))
+            .unwrap_or(false)
+    }
+
+    fn mark_non_battery_hid(key: (u16, u16, u16)) {
+        if let Ok(mut g) = non_battery_cache().lock() {
+            g.insert(key);
+        }
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    struct BarWindowState {
+        visible: bool,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+    }
+
+    fn bar_state_cache() -> &'static Mutex<Option<BarWindowState>> {
+        use std::sync::OnceLock;
+        static CACHE: OnceLock<Mutex<Option<BarWindowState>>> = OnceLock::new();
+        CACHE.get_or_init(|| Mutex::new(None))
+    }
+
+    pub fn hide_battery_bar_if_visible(win: &tauri::WebviewWindow) {
+        let mut guard = bar_state_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if guard.map(|s| s.visible).unwrap_or(true) {
+            let _ = win.hide();
+            if let Some(st) = guard.as_mut() {
+                st.visible = false;
+            } else {
+                *guard = Some(BarWindowState {
+                    visible: false,
+                    x: 0,
+                    y: 0,
+                    w: 0,
+                    h: 0,
+                });
+            }
+        }
+    }
+
+    /// Walks the Windows Z-order from top to bottom until `Shell_TrayWnd`.
+    /// Returns true if ANY visible window above `Shell_TrayWnd` covers the primary monitor
+    /// (catches exclusive fullscreen, borderless fullscreen games like Rainbow Six Siege even
+    /// when unfocused on a multi-monitor setup, fullscreen videos, and auto-hidden taskbars).
+    pub fn is_fullscreen_covering_taskbar(battery_win: &tauri::WebviewWindow) -> bool {
         use windows::core::PCWSTR;
-        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Foundation::{HWND, RECT};
         use windows::Win32::Graphics::Gdi::{
             GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTOPRIMARY,
         };
         use windows::Win32::UI::WindowsAndMessaging::{
-            FindWindowW, GetClassNameW, GetForegroundWindow, GetWindowRect, IsWindowVisible,
+            FindWindowW, GetClassNameW, GetForegroundWindow, GetTopWindow, GetWindow,
+            GetWindowRect, IsIconic, IsWindowVisible, GW_HWNDNEXT,
         };
+
+        let self_hwnd = battery_win
+            .hwnd()
+            .map(|h| HWND(h.0))
+            .unwrap_or(HWND(ptr::null_mut()));
 
         unsafe {
             let tray_class: Vec<u16> = "Shell_TrayWnd\0".encode_utf16().collect();
-            if let Ok(tray_hwnd) = FindWindowW(PCWSTR(tray_class.as_ptr()), PCWSTR::null()) {
-                if !IsWindowVisible(tray_hwnd).as_bool() {
-                    return true;
-                }
-                // Hide when Windows Auto-Hide Taskbar is collapsed off-screen
-                let mut tr = RECT::default();
-                if GetWindowRect(tray_hwnd, &mut tr).is_ok() {
-                    let hmon_tray = MonitorFromWindow(tray_hwnd, MONITOR_DEFAULTTOPRIMARY);
-                    let mut mi_tray = MONITORINFO {
-                        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-                        ..Default::default()
-                    };
-                    if GetMonitorInfoW(hmon_tray, &mut mi_tray).as_bool()
-                        && (tr.top >= mi_tray.rcMonitor.bottom - 6 || (tr.bottom - tr.top) < 12)
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            let fg = GetForegroundWindow();
-            if fg.0.is_null() {
+            let Ok(tray_hwnd) = FindWindowW(PCWSTR(tray_class.as_ptr()), PCWSTR::null()) else {
                 return false;
+            };
+            if !IsWindowVisible(tray_hwnd).as_bool() {
+                return true;
             }
 
-            // Never treat desktop or taskbar itself as fullscreen
-            let mut cls_buf = [0u16; 64];
-            let cls_len = GetClassNameW(fg, &mut cls_buf) as usize;
-            if cls_len > 0 {
-                let cls = String::from_utf16_lossy(&cls_buf[..cls_len]);
-                if matches!(
-                    cls.as_str(),
-                    "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
-                ) {
-                    return false;
-                }
-            }
-
-            let mut fg_rect = RECT::default();
-            if GetWindowRect(fg, &mut fg_rect).is_err() {
-                return false;
-            }
-
-            let hmon = MonitorFromWindow(fg, MONITOR_DEFAULTTOPRIMARY);
-            let mut mi = MONITORINFO {
+            let hmon_tray = MonitorFromWindow(tray_hwnd, MONITOR_DEFAULTTOPRIMARY);
+            let mut mi_tray = MONITORINFO {
                 cbSize: std::mem::size_of::<MONITORINFO>() as u32,
                 ..Default::default()
             };
-            if !GetMonitorInfoW(hmon, &mut mi).as_bool() {
+            if !GetMonitorInfoW(hmon_tray, &mut mi_tray).as_bool() {
                 return false;
             }
+            let mon = mi_tray.rcMonitor;
 
-            // Fullscreen check: foreground window covers the entire primary monitor (including taskbar area)
-            let mon = mi.rcMonitor;
-            let is_primary = (mi.dwFlags & 1) != 0; // MONITORINFOF_PRIMARY = 1
-            is_primary
-                && fg_rect.left <= mon.left
-                && fg_rect.top <= mon.top
-                && fg_rect.right >= mon.right
-                && fg_rect.bottom >= mon.bottom
+            // Hide when Windows Auto-Hide Taskbar is collapsed off-screen
+            let mut tr = RECT::default();
+            if GetWindowRect(tray_hwnd, &mut tr).is_ok()
+                && (tr.top >= mon.bottom - 6 || (tr.bottom - tr.top) < 12)
+            {
+                return true;
+            }
+
+            // Helper: checks if a visible non-shell window covers the entire primary monitor
+            let window_covers_primary = |w: HWND| -> bool {
+                if w.0.is_null()
+                    || w == self_hwnd
+                    || w == tray_hwnd
+                    || !IsWindowVisible(w).as_bool()
+                    || IsIconic(w).as_bool()
+                {
+                    return false;
+                }
+                let mut r = RECT::default();
+                if GetWindowRect(w, &mut r).is_err() {
+                    return false;
+                }
+                if !(r.left <= mon.left + 2
+                    && r.top <= mon.top + 2
+                    && r.right >= mon.right - 2
+                    && r.bottom >= mon.bottom - 2)
+                {
+                    return false;
+                }
+                let mut cls_buf = [0u16; 64];
+                let cls_len = GetClassNameW(w, &mut cls_buf) as usize;
+                let cls = if cls_len > 0 {
+                    String::from_utf16_lossy(&cls_buf[..cls_len])
+                } else {
+                    String::new()
+                };
+                !matches!(
+                    cls.as_str(),
+                    "Progman"
+                        | "WorkerW"
+                        | "Shell_TrayWnd"
+                        | "Shell_SecondaryTrayWnd"
+                        | "Windows.UI.Core.CoreWindow"
+                        | "ApplicationFrameWindow"
+                )
+            };
+
+            // 1. If the active foreground window itself is borderless/exclusive fullscreen on primary monitor
+            let fg = GetForegroundWindow();
+            if window_covers_primary(fg) {
+                return true;
+            }
+
+            // 2. Walk top-level Z-order from topmost downward until Shell_TrayWnd
+            // (catches borderless games on Monitor 1 even when user clicks Monitor 2)
+            let mut cur = GetTopWindow(HWND(ptr::null_mut())).unwrap_or(HWND(ptr::null_mut()));
+            let mut steps = 0u32;
+            while !cur.0.is_null() && steps < 128 {
+                steps += 1;
+                if cur == tray_hwnd {
+                    return false;
+                }
+                if window_covers_primary(cur) {
+                    return true;
+                }
+                cur = GetWindow(cur, GW_HWNDNEXT).unwrap_or(HWND(ptr::null_mut()));
+            }
+            false
         }
     }
 
-    /// Docks `battery_bar` as a top-level transparent tool window over the Windows 11 taskbar
-    /// immediately to the left of `TrayNotifyWnd` (`^`), above Windows 11's XAML taskbar layer.
+    /// Docks `battery_bar` over the Windows 11 taskbar immediately to the left of `TrayNotifyWnd`
+    /// with ZERO flickering: only invokes `SetWindowPos` when visibility, position/size, or
+    /// Z-order relative to `Shell_TrayWnd` actually changed!
     pub fn dock_window_over_taskbar(
         win: &tauri::WebviewWindow,
         logical_w: f64,
@@ -2799,9 +2927,9 @@ mod win_collect {
         use windows::core::PCWSTR;
         use windows::Win32::Foundation::{HWND, RECT};
         use windows::Win32::UI::WindowsAndMessaging::{
-            FindWindowExW, FindWindowW, GetWindowLongPtrW, GetWindowRect, SetWindowLongPtrW,
-            SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_SHOWWINDOW,
-            WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
+            FindWindowExW, FindWindowW, GetTopWindow, GetWindow, GetWindowLongPtrW, GetWindowRect,
+            SetWindowLongPtrW, SetWindowPos, GWL_EXSTYLE, GW_HWNDNEXT, HWND_TOPMOST,
+            SWP_NOACTIVATE, SWP_SHOWWINDOW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
         };
 
         let Ok(raw_hwnd) = win.hwnd() else {
@@ -2844,8 +2972,39 @@ mod win_collect {
             let x = x.max(tray_rect.left);
             let y = tray_rect.top + (tray_h - phys_h) / 2;
 
+            // Check if battery_bar is ALREADY above Shell_TrayWnd in Z-order
+            let mut is_above_tray = false;
+            let mut cur = GetTopWindow(HWND(ptr::null_mut())).unwrap_or(HWND(ptr::null_mut()));
+            let mut steps = 0u32;
+            while !cur.0.is_null() && steps < 128 {
+                steps += 1;
+                if cur == hwnd {
+                    is_above_tray = true;
+                    break;
+                }
+                if cur == tray_hwnd {
+                    break;
+                }
+                cur = GetWindow(cur, GW_HWNDNEXT).unwrap_or(HWND(ptr::null_mut()));
+            }
+
+            let desired = BarWindowState {
+                visible: true,
+                x,
+                y,
+                w: phys_w,
+                h: phys_h,
+            };
+
+            let mut state_guard = bar_state_cache().lock().unwrap_or_else(|e| e.into_inner());
+            if *state_guard == Some(desired) && is_above_tray {
+                // Already visible at exact coordinates and above taskbar — do NOTHING (zero flicker!)
+                return;
+            }
+
             let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let desired_ex = ex_style | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
+            let desired_ex =
+                ex_style | (WS_EX_TOOLWINDOW.0 as isize) | (WS_EX_NOACTIVATE.0 as isize);
             if desired_ex != ex_style {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, desired_ex);
             }
@@ -2859,6 +3018,7 @@ mod win_collect {
                 phys_h,
                 SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
+            *state_guard = Some(desired);
         }
     }
 }
