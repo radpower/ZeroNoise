@@ -1309,6 +1309,37 @@ fn extract_numeric_after_keys(line: &str, keys: &[&str]) -> Option<u8> {
     None
 }
 
+/// Builds a 64-byte Razer wireless headset HID report (Report ID 0x02, UsagePage 0xFF14)
+/// used by Razer Kraken V4 / Kraken V4 Pro / BlackShark V2/V3 Wireless.
+/// `cmd = 0x21` queries battery (0..=100 at resp[13]); `cmd = 0x2A` queries charging (0/1 at resp[13]).
+pub fn build_razer_headset_64_report(tx_id: u8, cmd: u8) -> [u8; 64] {
+    let mut pkt = [0u8; 64];
+    pkt[0] = 0x02; // Report ID
+    pkt[2] = tx_id; // Transaction ID (e.g. 0x60)
+    pkt[6] = 0x04; // Data size
+    pkt[9] = 0x80; // Direction: host -> device request
+    pkt[10] = cmd; // 0x21 = Battery, 0x2A = Charging
+    let mut crc = 0u8;
+    for &b in &pkt[2..=61] {
+        crc ^= b;
+    }
+    pkt[62] = crc;
+    pkt
+}
+
+/// Parses a 64-byte Razer headset response packet for `cmd` (`0x21` battery or `0x2A` charging).
+pub fn parse_razer_headset_64_response(resp: &[u8], expected_cmd: u8) -> Option<u8> {
+    if resp.len() < 14 || resp[0] != 0x02 || resp[10] != expected_cmd {
+        return None;
+    }
+    let val = resp[13];
+    if expected_cmd == 0x21 && val > 100 {
+        // 0xFF indicates headset is off / RF link not established
+        return None;
+    }
+    Some(val)
+}
+
 /// Builds a 91-byte Razer HID Feature Report (Report ID 0x00 + 90-byte OpenRazer frame)
 /// with exact XOR checksum across bytes [2..=87] of the 90-byte frame.
 pub fn build_razer_feature_report(tx_id: u8, cmd_class: u8, cmd_id: u8, data_size: u8) -> [u8; 91] {
@@ -2735,6 +2766,100 @@ mod win_collect {
                     }
                 }
 
+                // C2) Razer Wireless Headsets 64-byte Report ID 0x02 protocol (VID 0x1532, UsagePage 0xFF14 / >= 0xFF00)
+                //     Supports Razer Kraken V4 / Kraken V4 Pro / BlackShark V2/V3 Wireless natively without Synapse!
+                if attrs.vendor_id == 0x1532
+                    && (caps.usage_page == 0xFF14 || caps.usage_page >= 0xFF00)
+                    && caps.output_report_byte_length >= 64
+                    && caps.input_report_byte_length >= 64
+                    && !results.contains_key(&format!(
+                        "razer:{:04x}:{:04x}",
+                        attrs.vendor_id, attrs.product_id
+                    ))
+                    && !is_cached_non_battery_hid((
+                        attrs.vendor_id,
+                        attrs.product_id,
+                        caps.usage_page,
+                    ))
+                {
+                    let mut found_pct: Option<u8> = None;
+                    let mut found_charging = false;
+
+                    if let Some(rw) = open_hid(&path_wide, GENERIC_READ | GENERIC_WRITE, true) {
+                        let out_len = caps.output_report_byte_length as usize;
+                        let in_len = caps.input_report_byte_length as usize;
+
+                        let req_bat = build_razer_headset_64_report(0x60, 0x21);
+                        let mut out_buf = vec![0u8; out_len];
+                        out_buf[..64].copy_from_slice(&req_bat);
+
+                        if overlapped_write(rw.0, &out_buf, 100) {
+                            let mut in_buf = vec![0u8; in_len];
+                            for _ in 0..4 {
+                                if let Some(n) = overlapped_read(rw.0, &mut in_buf, 120) {
+                                    if let Some(pct) =
+                                        parse_razer_headset_64_response(&in_buf[..n], 0x21)
+                                    {
+                                        found_pct = Some(pct);
+                                        break;
+                                    }
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+
+                        if found_pct.is_some() {
+                            let req_chg = build_razer_headset_64_report(0x61, 0x2A);
+                            let mut out_chg = vec![0u8; out_len];
+                            out_chg[..64].copy_from_slice(&req_chg);
+                            if overlapped_write(rw.0, &out_chg, 100) {
+                                let mut in_buf = vec![0u8; in_len];
+                                for _ in 0..4 {
+                                    if let Some(n) = overlapped_read(rw.0, &mut in_buf, 120) {
+                                        if let Some(chg) =
+                                            parse_razer_headset_64_response(&in_buf[..n], 0x2A)
+                                        {
+                                            found_charging = chg != 0;
+                                            break;
+                                        }
+                                    } else {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if let Some(pct) = found_pct {
+                        let name = if !prod_name.is_empty() {
+                            prod_name.clone()
+                        } else {
+                            "Razer Wireless Headset".to_string()
+                        };
+                        let category = categorize_device_name(&name);
+                        let id = format!("razer:{:04x}:{:04x}", attrs.vendor_id, attrs.product_id);
+                        results.insert(
+                            id.clone(),
+                            WirelessBatteryDevice {
+                                id,
+                                name,
+                                category,
+                                transport: "2.4GHz HID".to_string(),
+                                battery_percent: pct,
+                                is_charging: found_charging,
+                                is_low: !found_charging && pct <= low_threshold,
+                            },
+                        );
+                    } else {
+                        mark_non_battery_hid((
+                            attrs.vendor_id,
+                            attrs.product_id,
+                            caps.usage_page,
+                        ));
+                    }
+                }
+
                 // D) SteelSeries Wireless Headsets (VID 0x1038 — Arctis Nova 7/Pro, Arctis 7/7+/9)
                 if attrs.vendor_id == 0x1038
                     && caps.usage_page >= 0xFF00
@@ -3336,6 +3461,23 @@ mod tests {
         assert_eq!(pkt[8], 0x80);
         // XOR of 0x02 ^ 0x07 ^ 0x80 = 0x85
         assert_eq!(pkt[89], 0x85);
+
+        // Verify Razer Kraken V4 / V4 Pro 64-byte Report ID 0x02 packet & parser
+        let k_pkt = build_razer_headset_64_report(0x60, 0x21);
+        assert_eq!(k_pkt[0], 0x02);
+        assert_eq!(k_pkt[9], 0x80);
+        assert_eq!(k_pkt[10], 0x21);
+        // XOR of 0x60 ^ 0x04 ^ 0x80 ^ 0x21 = 0xC5
+        assert_eq!(k_pkt[62], 0xC5);
+
+        let mut k_resp = [0u8; 64];
+        k_resp[0] = 0x02;
+        k_resp[9] = 0x02;
+        k_resp[10] = 0x21;
+        k_resp[13] = 83;
+        assert_eq!(parse_razer_headset_64_response(&k_resp, 0x21), Some(83));
+        k_resp[13] = 0xFF;
+        assert_eq!(parse_razer_headset_64_response(&k_resp, 0x21), None);
     }
 
     #[test]
