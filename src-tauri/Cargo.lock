@@ -5202,7 +5202,7 @@ dependencies = [
 
 [[package]]
 name = "zeronoise"
-version = "2.3.2"
+version = "2.3.3"
 dependencies = [
  "libloading 0.8.9",
  "serde",

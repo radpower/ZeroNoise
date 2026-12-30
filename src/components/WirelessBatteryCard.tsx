@@ -120,7 +120,7 @@ export function WirelessBatteryCard({
     previewMode
       ? PREVIEW_SNAPSHOT
       : {
-          enabled: true,
+          enabled: false,
           showTaskbarBadge: true,
           devices: [],
           activeDeviceId: null,

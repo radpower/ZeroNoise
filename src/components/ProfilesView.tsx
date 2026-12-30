@@ -952,6 +952,42 @@ export function ProfilesView({
                       />
                     </button>
                   </div>
+
+                  <div className="flex items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 bg-white/[0.02] border border-white/[0.06]">
+                    <div>
+                      <div className="text-[12.5px] font-medium text-zinc-200">
+                        {t.wirelessBattery.title}
+                      </div>
+                      <p className="text-[11px] text-zinc-500">
+                        {t.wirelessBattery.subtitle}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const cur = prefs.wirelessBattery ?? {
+                          enabled: false,
+                          showTaskbarBadge: true,
+                          pinnedDeviceId: null,
+                          pollIntervalSecs: 5,
+                          lowBatteryThreshold: 20,
+                          hideWhenEmpty: false,
+                        };
+                        handleUpdatePrefs({
+                          wirelessBattery: { ...cur, enabled: !cur.enabled },
+                        });
+                      }}
+                      className={`w-10 h-5.5 rounded-full transition-colors relative shrink-0 cursor-pointer ${
+                        prefs.wirelessBattery?.enabled ? "bg-emerald-500" : "bg-zinc-700"
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-white absolute top-0.75 transition-transform ${
+                          prefs.wirelessBattery?.enabled ? "translate-x-5" : "translate-x-0.75"
+                        }`}
+                      />
+                    </button>
+                  </div>
                 </div>
               </div>
 

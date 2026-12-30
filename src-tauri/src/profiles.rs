@@ -358,7 +358,7 @@ fn default_low_battery_threshold() -> u8 {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct WirelessBatterySettings {
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub enabled: bool,
     #[serde(default = "default_true")]
     pub show_taskbar_badge: bool,
@@ -375,7 +375,7 @@ pub struct WirelessBatterySettings {
 impl Default for WirelessBatterySettings {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: false,
             show_taskbar_badge: true,
             pinned_device_id: None,
             poll_interval_secs: default_wireless_poll_secs(),

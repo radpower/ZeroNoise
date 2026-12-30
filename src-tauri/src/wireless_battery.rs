@@ -1172,51 +1172,50 @@ pub struct RazerSynapseBatteryEntry {
     pub is_charging: bool,
 }
 
-/// Parses Razer Synapse 3 (`Razer Synapse 3.log`) and Synapse 4 (`systray_systrayv2.log`)
-/// log lines for live battery percentage & charging status updates.
+/// Parses Razer Synapse 3 (`Razer Synapse 3.log`) and Synapse 4 (`systray_systrayv2*.log`)
+/// log lines for live battery percentage & charging status updates (JSON and key=value formats).
 pub fn parse_razer_synapse_log(text: &str) -> Vec<RazerSynapseBatteryEntry> {
     let mut by_name: HashMap<String, RazerSynapseBatteryEntry> = HashMap::new();
     let mut current_device = "Razer Wireless Device".to_string();
 
     for line in text.lines() {
         let low = line.to_ascii_lowercase();
-        if !low.contains("battery") && !low.contains("charging") && !low.contains("device") {
+        if !low.contains("battery")
+            && !low.contains("charging")
+            && !low.contains("power")
+            && !low.contains("razer")
+        {
             continue;
         }
 
-        // Try to capture device name from JSON `"name":"Razer ..."` or `DeviceName: Razer ...`
-        if let Some(idx) = line.find("\"name\"") {
-            let tail = &line[idx + 6..];
-            if let Some(colon) = tail.find(':') {
-                let after = tail[colon + 1..].trim_start();
-                if let Some(rest) = after.strip_prefix('"') {
-                    if let Some(end_q) = rest.find('"') {
-                        let cand = rest[..end_q].trim();
-                        if cand.len() >= 3 && cand.to_ascii_lowercase().contains("razer") {
-                            current_device = cand.to_string();
-                        }
-                    }
-                }
-            }
+        // Capture device name from JSON ("name":"Razer ...", "deviceName":"Razer ...")
+        // or key-value (Name="Razer ...", Device connected: Razer ...)
+        if let Some(found_name) = extract_razer_device_name(line) {
+            current_device = found_name;
         }
 
-        if !low.contains("battery") {
+        if !low.contains("battery") && !low.contains("powerlevel") {
             continue;
         }
 
-        // Extract battery percentage from patterns like:
-        // "batteryPercentage":84, "battery": 84, BatteryLevel: 84, Battery: 84%
         let pct_opt = extract_numeric_after_keys(
             line,
             &[
                 "\"batteryPercentage\"",
                 "\"battery_percentage\"",
                 "\"batteryLevel\"",
+                "\"battery_level\"",
+                "\"powerLevel\"",
                 "\"battery\"",
                 "BatteryPercentage",
                 "BatteryLevel",
+                "Battery Level",
+                "GetBatteryLevel",
+                "Battery=",
                 "Battery:",
+                "battery=",
                 "battery:",
+                "level=",
             ],
         );
 
@@ -1226,8 +1225,12 @@ pub fn parse_razer_synapse_log(text: &str) -> Vec<RazerSynapseBatteryEntry> {
                 || low.contains("\"charging\":true")
                 || low.contains("\"charging\": true")
                 || low.contains("charging: true")
-                || low.contains("chargingstatus: 1")
-                || low.contains("ischarging=true");
+                || low.contains("charging=true")
+                || low.contains("ischarging=true")
+                || low.contains("ischarging: true")
+                || low.contains("powerstate=charging")
+                || low.contains("\"powerstate\":\"charging\"")
+                || low.contains("chargingstatus: 1");
 
             by_name.insert(
                 current_device.to_ascii_lowercase(),
@@ -1241,6 +1244,48 @@ pub fn parse_razer_synapse_log(text: &str) -> Vec<RazerSynapseBatteryEntry> {
     }
 
     by_name.into_values().collect()
+}
+
+fn extract_razer_device_name(line: &str) -> Option<String> {
+    // 1. JSON or quoted attribute: "name":"Razer ...", "deviceName":"Razer ...", Name="Razer ..."
+    for key in ["\"deviceName\"", "\"name\"", "Name=", "DeviceName="] {
+        if let Some(idx) = line.find(key) {
+            let tail = &line[idx + key.len()..];
+            let trimmed = tail.trim_start_matches(|c: char| c == ':' || c == '=' || c == ' ');
+            if let Some(rest) = trimmed.strip_prefix('"') {
+                if let Some(end_q) = rest.find('"') {
+                    let cand = rest[..end_q].trim();
+                    if cand.len() >= 4
+                        && (cand.to_ascii_lowercase().contains("razer")
+                            || cand.to_ascii_lowercase().contains("kraken")
+                            || cand.to_ascii_lowercase().contains("blackshark")
+                            || cand.to_ascii_lowercase().contains("barracuda")
+                            || cand.to_ascii_lowercase().contains("viper")
+                            || cand.to_ascii_lowercase().contains("deathadder")
+                            || cand.to_ascii_lowercase().contains("basilisk"))
+                    {
+                        return Some(cand.to_string());
+                    }
+                }
+            }
+        }
+    }
+    // 2. Plain text: "Device connected: Razer Kraken V4 | ..."
+    if let Some(idx) = line.find("Razer ") {
+        let rest = &line[idx..];
+        let end = rest
+            .find(['|', ',', '"', ']', ')', '\r', '\n'])
+            .unwrap_or(rest.len());
+        let cand = rest[..end].trim();
+        if cand.len() >= 8
+            && cand.len() <= 56
+            && !cand.to_ascii_lowercase().contains("synapse")
+            && !cand.to_ascii_lowercase().contains("appengine")
+        {
+            return Some(cand.to_string());
+        }
+    }
+    None
 }
 
 fn extract_numeric_after_keys(line: &str, keys: &[&str]) -> Option<u8> {
@@ -1295,7 +1340,7 @@ fn read_razer_synapse_mirror() -> Vec<RazerSynapseBatteryEntry> {
         return Vec::new();
     };
     let base = std::path::PathBuf::from(local_app_data).join("Razer");
-    let candidates = [
+    let mut candidates: Vec<std::path::PathBuf> = vec![
         base.join("RazerAppEngine")
             .join("User Data")
             .join("Logs")
@@ -1309,15 +1354,36 @@ fn read_razer_synapse_mirror() -> Vec<RazerSynapseBatteryEntry> {
             .join("Razer Synapse 3.log"),
     ];
 
+    // Also pick up rotated Synapse 4 logs (`systray_systrayv2_*.log`, `background-manager*.log`)
+    for dir in [
+        base.join("RazerAppEngine").join("User Data").join("Logs"),
+        base.join("SynapseAppEngine").join("User Data").join("Logs"),
+    ] {
+        if let Ok(rd) = std::fs::read_dir(&dir) {
+            for entry in rd.flatten() {
+                let fname = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                if fname.ends_with(".log")
+                    && (fname.starts_with("systray_systrayv2")
+                        || fname.starts_with("background-manager"))
+                {
+                    let p = entry.path();
+                    if !candidates.contains(&p) {
+                        candidates.push(p);
+                    }
+                }
+            }
+        }
+    }
+
     let now = now_epoch_secs();
-    let mut out = Vec::new();
+    let mut by_name: HashMap<String, RazerSynapseBatteryEntry> = HashMap::new();
     for path in candidates {
-        // Ignore stale Synapse log files (> 5 minutes old, e.g. when Synapse isn't running)
+        // Allow up to 4 hours mtime (wireless headsets only log on battery % change; gated by USB presence)
         let is_fresh = std::fs::metadata(&path)
             .and_then(|m| m.modified())
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| now.saturating_sub(d.as_secs()) <= 300)
+            .map(|d| now.saturating_sub(d.as_secs()) <= 14_400)
             .unwrap_or(false);
         if !is_fresh {
             continue;
@@ -1339,10 +1405,12 @@ fn read_razer_synapse_mirror() -> Vec<RazerSynapseBatteryEntry> {
         let mut buf = Vec::new();
         if file.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
             let text = String::from_utf8_lossy(&buf);
-            out.extend(parse_razer_synapse_log(&text));
+            for e in parse_razer_synapse_log(&text) {
+                by_name.insert(e.name.to_ascii_lowercase(), e);
+            }
         }
     }
-    out
+    by_name.into_values().collect()
 }
 
 // ============================================================================
@@ -1365,7 +1433,10 @@ pub fn scan_all_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice
         let lghub_mirror = read_lghub_battery_mirror();
         let razer_mirror = read_razer_synapse_mirror();
 
-        for mut dev in win_collect::collect_hid_wireless_devices(low_threshold) {
+        let (hid_devices, connected_razer_names, has_connected_logi) =
+            win_collect::collect_hid_wireless_devices(low_threshold);
+
+        for mut dev in hid_devices {
             // 1. Logitech G HUB 1:1 mirror (when G HUB has a fresh <=180s reading)
             // IMPORTANT: Always keep live hardware HID++ `dev.is_charging` (instant when plugging/unplugging),
             // because G HUB only flushes settings.db-wal ~once per minute and its `isCharging` flag can lag.
@@ -1392,7 +1463,7 @@ pub fn scan_all_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice
                 }
             }
 
-            // 2. Razer Synapse 3/4 mirror (fresh <=300s log; preserve live OpenRazer HID is_charging)
+            // 2. Razer Synapse 3/4 mirror (preserve live OpenRazer HID is_charging)
             if dev.id.starts_with("razer:") && !razer_mirror.is_empty() {
                 let matched = razer_mirror
                     .iter()
@@ -1417,6 +1488,80 @@ pub fn scan_all_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice
                 .any(|existing| existing.name.eq_ignore_ascii_case(&dev.name));
             if !already_named {
                 by_id.insert(dev.id.clone(), dev);
+            }
+        }
+
+        // 3. Standalone Razer Synapse 3/4 devices (e.g., Razer Kraken V4 / V4 Pro / BlackShark V2 Pro
+        //    which use 64-byte vendor HID instead of 90-byte OpenRazer reports) — gated by physical
+        //    VID 0x1532 USB/HID presence so disconnected devices never appear as ghosts!
+        if !connected_razer_names.is_empty() && !razer_mirror.is_empty() {
+            for syn in &razer_mirror {
+                let resolved_name = if syn.name == "Razer Wireless Device"
+                    && connected_razer_names.len() == 1
+                {
+                    connected_razer_names[0].clone()
+                } else {
+                    syn.name.clone()
+                };
+                let already_present = by_id.values().any(|existing| {
+                    existing.name.eq_ignore_ascii_case(&resolved_name)
+                        || lghub_slug_matches_device_name(&syn.name, &existing.name)
+                });
+                if !already_present {
+                    let id = format!(
+                        "synapse:{}",
+                        resolved_name
+                            .chars()
+                            .filter(|c| c.is_ascii_alphanumeric())
+                            .map(|c| c.to_ascii_lowercase())
+                            .collect::<String>()
+                    );
+                    let category = categorize_device_name(&resolved_name);
+                    by_id.insert(
+                        id.clone(),
+                        WirelessBatteryDevice {
+                            id,
+                            name: resolved_name,
+                            category,
+                            transport: "Razer Synapse".to_string(),
+                            battery_percent: syn.battery_percent,
+                            is_charging: syn.is_charging,
+                            is_low: !syn.is_charging && syn.battery_percent <= low_threshold,
+                        },
+                    );
+                }
+            }
+        }
+
+        // 4. Standalone Logitech G HUB fallback for newer Lightspeed models not exposed on 0xFF00/0xFF43
+        //    (strictly gated by physical VID 0x046D presence AND fresh <=180s G HUB timestamp)
+        if has_connected_logi && !lghub_mirror.is_empty() {
+            for ghub in lghub_mirror.values() {
+                let is_fresh = parse_iso8601_utc_epoch(&ghub.time)
+                    .map(|ts| now_secs.saturating_sub(ts) <= 180)
+                    .unwrap_or(false);
+                if !is_fresh {
+                    continue;
+                }
+                let already_present = by_id
+                    .values()
+                    .any(|existing| lghub_slug_matches_device_name(&ghub.slug, &existing.name));
+                if !already_present {
+                    let id = format!("lghub:{}", ghub.slug);
+                    let category = categorize_device_name(&ghub.slug);
+                    by_id.insert(
+                        id.clone(),
+                        WirelessBatteryDevice {
+                            id,
+                            name: format!("Logitech {}", ghub.slug),
+                            category,
+                            transport: "G HUB".to_string(),
+                            battery_percent: ghub.battery_percent,
+                            is_charging: ghub.is_charging,
+                            is_low: !ghub.is_charging && ghub.battery_percent <= low_threshold,
+                        },
+                    );
+                }
             }
         }
 
@@ -2214,61 +2359,63 @@ mod win_collect {
         })
     }
 
-    pub fn collect_hid_wireless_devices(low_threshold: u8) -> Vec<WirelessBatteryDevice> {
+    pub fn collect_hid_wireless_devices(
+        low_threshold: u8,
+    ) -> (Vec<WirelessBatteryDevice>, Vec<String>, bool) {
         let Ok(hid_lib) = (unsafe { libloading::Library::new("hid.dll") }) else {
-            return Vec::new();
+            return (Vec::new(), Vec::new(), false);
         };
         let Ok(setup_lib) = (unsafe { libloading::Library::new("setupapi.dll") }) else {
-            return Vec::new();
+            return (Vec::new(), Vec::new(), false);
         };
 
         unsafe {
             let Ok(get_hid_guid) = hid_lib.get::<HidDGetHidGuidFn>(b"HidD_GetHidGuid\0") else {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             };
             let Ok(get_attrs) = hid_lib.get::<HidDGetAttributesFn>(b"HidD_GetAttributes\0") else {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             };
             let Ok(get_product) =
                 hid_lib.get::<HidDGetProductStringFn>(b"HidD_GetProductString\0")
             else {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             };
             let Ok(get_preparsed) =
                 hid_lib.get::<HidDGetPreparsedDataFn>(b"HidD_GetPreparsedData\0")
             else {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             };
             let Ok(free_preparsed) =
                 hid_lib.get::<HidDFreePreparsedDataFn>(b"HidD_FreePreparsedData\0")
             else {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             };
             let set_feature = hid_lib.get::<HidDSetFeatureFn>(b"HidD_SetFeature\0").ok();
             let get_feature = hid_lib.get::<HidDGetFeatureFn>(b"HidD_GetFeature\0").ok();
             let Ok(get_caps) = hid_lib.get::<HidPGetCapsFn>(b"HidP_GetCaps\0") else {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             };
 
             let Ok(get_class_devs) =
                 setup_lib.get::<SetupDiGetClassDevsWFn>(b"SetupDiGetClassDevsW\0")
             else {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             };
             let Ok(enum_ifaces) =
                 setup_lib.get::<SetupDiEnumDeviceInterfacesFn>(b"SetupDiEnumDeviceInterfaces\0")
             else {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             };
             let Ok(get_detail) = setup_lib
                 .get::<SetupDiGetDeviceInterfaceDetailWFn>(b"SetupDiGetDeviceInterfaceDetailW\0")
             else {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             };
             let Ok(destroy_list) =
                 setup_lib.get::<SetupDiDestroyDeviceInfoListFn>(b"SetupDiDestroyDeviceInfoList\0")
             else {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             };
 
             let mut hid_guid = Guid {
@@ -2286,10 +2433,12 @@ mod win_collect {
                 DIGCF_PRESENT | DIGCF_DEVICEINTERFACE,
             );
             if dev_info == INVALID_HANDLE_VALUE || dev_info == 0 {
-                return Vec::new();
+                return (Vec::new(), Vec::new(), false);
             }
 
             let mut results: HashMap<String, WirelessBatteryDevice> = HashMap::new();
+            let mut connected_razer_names: Vec<String> = Vec::new();
+            let mut has_connected_logi = false;
             let mut visited_logi_receivers = std::collections::HashSet::<(u16, u16, u16)>::new();
             let mut visited_vendor_pids = std::collections::HashSet::<(u16, u16)>::new();
             let mut idx = 0u32;
@@ -2382,6 +2531,22 @@ mod win_collect {
                 };
 
                 drop(query_handle);
+
+                if attrs.vendor_id == 0x046D {
+                    has_connected_logi = true;
+                } else if attrs.vendor_id == 0x1532 {
+                    let rname = if prod_name.is_empty() {
+                        "Razer Wireless Device".to_string()
+                    } else {
+                        prod_name.clone()
+                    };
+                    if !connected_razer_names
+                        .iter()
+                        .any(|n| n.eq_ignore_ascii_case(&rname))
+                    {
+                        connected_razer_names.push(rname);
+                    }
+                }
 
                 // A) Logitech HID++ 2.0 (VID 0x046D, UsagePage 0xFF00 or 0xFF43 headsets, Long/Short report)
                 if attrs.vendor_id == 0x046D
@@ -2744,7 +2909,11 @@ mod win_collect {
             }
 
             destroy_list(dev_info);
-            results.into_values().collect()
+            (
+                results.into_values().collect(),
+                connected_razer_names,
+                has_connected_logi,
+            )
         }
     }
 
@@ -3149,12 +3318,17 @@ mod tests {
         let log = r#"
         2026-12-26 16:00:01 INFO {"name":"Razer Viper V3 Pro","batteryPercentage":74,"isCharging":false}
         2026-12-26 16:05:01 INFO {"name":"Razer Viper V3 Pro","batteryPercentage":79,"isCharging":true}
+        [2026-12-30T19:40:00Z] [INFO] [SystrayV2] Device battery update: Name="Razer Kraken V4", Battery=64, IsCharging=false
         "#;
         let parsed = parse_razer_synapse_log(log);
-        assert_eq!(parsed.len(), 1);
-        assert_eq!(parsed[0].name, "Razer Viper V3 Pro");
-        assert_eq!(parsed[0].battery_percent, 79);
-        assert!(parsed[0].is_charging);
+        assert_eq!(parsed.len(), 2);
+        let viper = parsed.iter().find(|d| d.name == "Razer Viper V3 Pro").expect("viper");
+        assert_eq!(viper.battery_percent, 79);
+        assert!(viper.is_charging);
+        let kraken = parsed.iter().find(|d| d.name == "Razer Kraken V4").expect("kraken");
+        assert_eq!(kraken.battery_percent, 64);
+        assert!(!kraken.is_charging);
+        assert_eq!(categorize_device_name("Razer Kraken V4"), "Headset");
 
         let pkt = build_razer_feature_report(0x1F, 0x07, 0x80, 0x02);
         assert_eq!(pkt[2], 0x1F);
