@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from "react";
 import {
   Check,
   ChevronDown,
+  Copy,
   Eye,
   EyeOff,
   Minus,
   Search,
   Settings2,
   ShieldAlert,
+  Square,
   User,
   X,
 } from "lucide-react";
@@ -47,7 +49,29 @@ export function TitleBar({
   onOpenSearch,
 }: TitleBarProps) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [isMaximized, setIsMaximized] = useState(false);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    const win = getCurrentWindow();
+    let unlisten: (() => void) | null = null;
+    const syncMax = () => {
+      Promise.all([win.isMaximized(), win.isFullscreen()])
+        .then(([m, fs]) => setIsMaximized(m || fs))
+        .catch(() => {});
+    };
+    syncMax();
+    win
+      .onResized(() => syncMax())
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
 
   useEffect(() => {
     if (!menuOpen) return;
@@ -66,6 +90,23 @@ export function TitleBar({
   const handleMinimize = async () => {
     if (!isTauriRuntime()) return;
     await getCurrentWindow().minimize();
+  };
+
+  const handleToggleMaximize = async () => {
+    if (!isTauriRuntime()) return;
+    const win = getCurrentWindow();
+    try {
+      if (await win.isFullscreen()) {
+        await win.setFullscreen(false);
+        await win.unmaximize().catch(() => {});
+        setIsMaximized(false);
+        return;
+      }
+      await win.toggleMaximize();
+      setIsMaximized(await win.isMaximized());
+    } catch {
+      // ignore
+    }
   };
 
   const handleCloseToTray = async () => {
@@ -280,6 +321,20 @@ export function TitleBar({
             className="h-full w-10 rounded-none flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors cursor-pointer"
           >
             <Minus className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleToggleMaximize}
+            aria-label={isMaximized ? "Restore window" : "Maximize window"}
+            title={isMaximized ? "Restore" : "Maximize"}
+            className="h-full w-10 rounded-none flex items-center justify-center text-zinc-400 hover:text-zinc-100 hover:bg-white/[0.08] transition-colors cursor-pointer"
+          >
+            {isMaximized ? (
+              <Copy className="w-3 h-3 rotate-90" />
+            ) : (
+              <Square className="w-3 h-3" />
+            )}
           </button>
 
           <button

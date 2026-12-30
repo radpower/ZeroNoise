@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { X } from "lucide-react";
+
+const isTauriRuntime = () =>
+  typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 interface MonitorTestModalProps {
   open: boolean;
@@ -38,13 +42,34 @@ export function MonitorTestModal({ open, onClose }: MonitorTestModalProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const hudTimerRef = useRef<number | null>(null);
 
-  // Enter true fullscreen when opened
+  // Enter true fullscreen when opened and cleanly restore native Tauri window state on exit
   useEffect(() => {
     if (!open) return;
     setHudVisible(true);
-    const el = document.documentElement;
-    if (el.requestFullscreen) {
-      el.requestFullscreen().catch(() => {});
+
+    let wasMaximized = false;
+    let enteredNativeFs = false;
+
+    if (isTauriRuntime()) {
+      const win = getCurrentWindow();
+      win
+        .isMaximized()
+        .then((m) => {
+          wasMaximized = m;
+          return win.setFullscreen(true);
+        })
+        .then(() => {
+          enteredNativeFs = true;
+        })
+        .catch(() => {
+          const el = document.documentElement;
+          if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+        });
+    } else {
+      const el = document.documentElement;
+      if (el.requestFullscreen) {
+        el.requestFullscreen().catch(() => {});
+      }
     }
 
     const onKeyDown = (e: KeyboardEvent) => {
@@ -70,7 +95,7 @@ export function MonitorTestModal({ open, onClose }: MonitorTestModalProps) {
     };
 
     const onFsChange = () => {
-      if (!document.fullscreenElement && open) {
+      if (!enteredNativeFs && !document.fullscreenElement && open) {
         onClose();
       }
     };
@@ -86,6 +111,17 @@ export function MonitorTestModal({ open, onClose }: MonitorTestModalProps) {
       }
       if (document.fullscreenElement && document.exitFullscreen) {
         document.exitFullscreen().catch(() => {});
+      }
+      if (isTauriRuntime()) {
+        const win = getCurrentWindow();
+        win
+          .setFullscreen(false)
+          .then(() => {
+            if (!wasMaximized) {
+              return win.unmaximize().catch(() => {});
+            }
+          })
+          .catch(() => {});
       }
     };
   }, [open, onClose]);
